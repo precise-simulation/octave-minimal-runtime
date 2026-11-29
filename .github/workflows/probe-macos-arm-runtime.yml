@@ -1,0 +1,229 @@
+name: Probe macOS arm64 runtime
+
+on:
+  push:
+    branches:
+      - feat/macos-arm-investigation
+    paths:
+      - .github/workflows/probe-macos-arm-runtime.yml
+
+permissions:
+  contents: read
+
+env:
+  OCTAVE_VERSION: 11.3.0
+  OCTAVE_ARCHIVE: octave-11.3.0.tar.xz
+  OCTAVE_URL: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
+  OCTAVE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Record Apple Silicon runner baseline
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(uname -m)" = arm64
+          uname -a
+          sw_vers
+          sysctl -n machdep.cpu.brand_string || true
+          xcodebuild -version
+          clang --version
+          brew --version
+          df -h /
+
+      - name: Install headless Octave build dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          brew install \
+            arpack \
+            fftw \
+            gcc \
+            gnu-sed \
+            hdf5 \
+            libtool \
+            openblas \
+            pcre2 \
+            qhull \
+            rapidjson \
+            readline \
+            suite-sparse
+          brew list --versions \
+            arpack fftw gcc gnu-sed hdf5 libtool openblas pcre2 qhull rapidjson readline suite-sparse
+          df -h /
+
+      - name: Download and verify GNU Octave source
+        shell: bash
+        run: |
+          set -euxo pipefail
+          archive="$RUNNER_TEMP/$OCTAVE_ARCHIVE"
+          curl --fail --location --retry 4 --output "$archive" "$OCTAVE_URL"
+          printf '%s  %s\n' "$OCTAVE_SHA256" "$archive" | shasum -a 256 --check
+          source_dir="$RUNNER_TEMP/octave-$OCTAVE_VERSION-source"
+          mkdir -p "$source_dir"
+          tar -xJf "$archive" -C "$source_dir" --strip-components=1
+          printf 'OCTAVE_SOURCE=%s\n' "$source_dir" >> "$GITHUB_ENV"
+
+      - name: Configure headless Apple Silicon Octave
+        shell: bash
+        run: |
+          set -euxo pipefail
+          build_dir="$RUNNER_TEMP/octave-macos-build"
+          prefix="$RUNNER_TEMP/octave-macos-prefix"
+          mkdir -p "$build_dir"
+
+          gcc_prefix="$(brew --prefix gcc)"
+          gfortran="$(find "$gcc_prefix/bin" -maxdepth 1 -type f -name 'gfortran-*' | sort | tail -n 1)"
+          test -x "$gfortran"
+
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$gcc_prefix/bin:$PATH"
+          export CC=clang
+          export CXX=clang++
+          export FC="$gfortran"
+          export F77="$gfortran"
+          export CFLAGS='-O2 -g0'
+          export CXXFLAGS='-O2 -g0'
+          export FFLAGS='-O2 -g0'
+          export FCFLAGS='-O2 -g0'
+          export BLAS_LIBS="-L$(brew --prefix openblas)/lib -lopenblas"
+          export LAPACK_LIBS="$BLAS_LIBS"
+          export CPPFLAGS="-I$(brew --prefix hdf5)/include -I$(brew --prefix suite-sparse)/include"
+          export LDFLAGS="-L$(brew --prefix hdf5)/lib -L$(brew --prefix openblas)/lib"
+          export PKG_CONFIG_PATH="$(brew --prefix arpack)/lib/pkgconfig:$(brew --prefix fftw)/lib/pkgconfig:$(brew --prefix hdf5)/lib/pkgconfig:$(brew --prefix openblas)/lib/pkgconfig:$(brew --prefix pcre2)/lib/pkgconfig:$(brew --prefix qhull)/lib/pkgconfig:$(brew --prefix readline)/lib/pkgconfig:$(brew --prefix suite-sparse)/lib/pkgconfig"
+
+          "$gfortran" --version | sed -n '1p'
+          cd "$build_dir"
+          "$OCTAVE_SOURCE/configure" \
+            --prefix="$prefix" \
+            --disable-docs \
+            --disable-java \
+            --disable-static \
+            --enable-relocate-all \
+            --enable-shared \
+            --with-hdf5-includedir="$(brew --prefix hdf5)/include" \
+            --with-hdf5-libdir="$(brew --prefix hdf5)/lib" \
+            --with-x=no \
+            --without-qt \
+            --without-fltk \
+            --without-opengl \
+            --without-magick \
+            2>&1 | tee configure.out
+          printf 'MACOS_BUILD_DIR=%s\n' "$build_dir" >> "$GITHUB_ENV"
+          printf 'MACOS_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
+
+      - name: Build and install headless Apple Silicon Octave
+        shell: bash
+        run: |
+          set -euxo pipefail
+          make -C "$MACOS_BUILD_DIR" -j3
+          make -C "$MACOS_BUILD_DIR" install
+          test -x "$MACOS_PREFIX/bin/octave-cli"
+          file "$MACOS_PREFIX/bin/octave-cli"
+          df -h /
+
+      - name: Run numerical and MEX smoke tests
+        shell: bash
+        run: |
+          set -euxo pipefail
+          home="$RUNNER_TEMP/isolated-home"
+          mkdir -p "$home"
+          env -i \
+            HOME="$home" \
+            PATH="/usr/bin:/bin" \
+            LANG=C \
+            LC_ALL=C \
+            OCTAVE_HOME="$MACOS_PREFIX" \
+            OCTAVE_EXEC_HOME="$MACOS_PREFIX" \
+            "$MACOS_PREFIX/bin/octave-cli" \
+            --quiet --no-init-all --no-window-system \
+            --eval "assert(strcmp(OCTAVE_VERSION,'11.3.0')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); assert(~isempty(jsonencode(struct('a',1)))); disp('MACOS_NUMERICAL_RUNTIME=pass')"
+
+          probe="$RUNNER_TEMP/octave_runtime_mex_probe.c"
+          cat > "$probe" <<'EOF'
+          #include "mex.h"
+          void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
+            double x = nrhs ? mxGetScalar(prhs[0]) : 0.0;
+            if (nlhs) plhs[0] = mxCreateDoubleScalar(x + 1.0);
+          }
+          EOF
+          "$MACOS_PREFIX/bin/mkoctfile" --mex "$probe" -o "$RUNNER_TEMP/octave_runtime_mex_probe.mex"
+          env -i \
+            HOME="$home" \
+            PATH="/usr/bin:/bin" \
+            LANG=C \
+            LC_ALL=C \
+            OCTAVE_HOME="$MACOS_PREFIX" \
+            OCTAVE_EXEC_HOME="$MACOS_PREFIX" \
+            "$MACOS_PREFIX/bin/octave-cli" \
+            --quiet --no-init-all --no-window-system \
+            --eval "addpath('$RUNNER_TEMP'); y=octave_runtime_mex_probe(41); assert(y==42); disp('MACOS_MEX_RUNTIME=pass')"
+
+      - name: Inspect Mach-O dependency closure
+        shell: bash
+        run: |
+          set -euxo pipefail
+          evidence="$GITHUB_WORKSPACE/artifacts/macos-probe"
+          mkdir -p "$evidence"
+          cp "$MACOS_BUILD_DIR/configure.out" "$evidence/octave-11.3.0-macos-configure.txt"
+          file "$MACOS_PREFIX/bin/octave-cli" | tee "$evidence/octave-cli-file.txt"
+          otool -L "$MACOS_PREFIX/bin/octave-cli" | tee "$evidence/octave-cli-otool.txt"
+
+          python3 - "$MACOS_PREFIX" "$evidence/external-dylibs.txt" <<'PY'
+          import pathlib
+          import subprocess
+          import sys
+
+          root = pathlib.Path(sys.argv[1]).resolve()
+          output = pathlib.Path(sys.argv[2])
+          external = set()
+          macho = 0
+          for path in root.rglob('*'):
+              if not path.is_file() or path.is_symlink():
+                  continue
+              result = subprocess.run(['file', '-b', str(path)], text=True, capture_output=True)
+              if 'Mach-O' not in result.stdout:
+                  continue
+              macho += 1
+              deps = subprocess.run(['otool', '-L', str(path)], text=True, capture_output=True, check=True)
+              for line in deps.stdout.splitlines()[1:]:
+                  dep = line.strip().split(' (', 1)[0]
+                  if not dep or dep.startswith(('/usr/lib/', '/System/Library/')):
+                      continue
+                  if dep.startswith(('@rpath/', '@loader_path/', '@executable_path/')):
+                      continue
+                  try:
+                      dep_path = pathlib.Path(dep).resolve()
+                  except OSError:
+                      dep_path = pathlib.Path(dep)
+                  try:
+                      dep_path.relative_to(root)
+                      continue
+                  except ValueError:
+                      pass
+                  external.add(dep)
+          output.write_text('\n'.join(sorted(external)) + ('\n' if external else ''), encoding='utf-8')
+          print(f'macho_files={macho}')
+          print(f'external_dylibs={len(external)}')
+          for dep in sorted(external):
+              print(dep)
+          PY
+
+          du -sh "$MACOS_PREFIX" | tee "$evidence/installed-size.txt"
+          df -h / | tee "$evidence/disk-final.txt"
+
+      - name: Upload probe evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-runtime-macos-arm64-probe
+          path: artifacts/macos-probe
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 7
