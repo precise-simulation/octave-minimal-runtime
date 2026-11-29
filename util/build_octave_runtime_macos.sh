@@ -130,7 +130,6 @@ mkdir -p "$object_dir" "$probe_dir"
 
 configure_args=(
   "--prefix=$CONFIGURED_PREFIX"
-  "--srcdir=$canonical_source_dir"
   "--disable-docs"
   "--disable-java"
   "--disable-static"
