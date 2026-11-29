@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OCTAVE_VERSION="11.3.0"
+PROFILE="headless-cli-featool"
+CONFIGURED_PREFIX="/private/tmp/featool-octave"
+
+usage() {
+  cat <<'EOF'
+Usage: build_octave_runtime_macos.sh \
+  --source-dir DIR --build-dir DIR --destination DIR \
+  --source-archive NAME --source-sha256 SHA256 \
+  [--deployment-target VERSION] [--jobs N] [--validate]
+EOF
+}
+
+source_dir=""
+build_dir=""
+destination=""
+source_archive=""
+source_sha256=""
+deployment_target="15.0"
+jobs="$(sysctl -n hw.ncpu 2>/dev/null || printf '3')"
+validate=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --source-dir) source_dir="$2"; shift 2 ;;
+    --build-dir) build_dir="$2"; shift 2 ;;
+    --destination) destination="$2"; shift 2 ;;
+    --source-archive) source_archive="$2"; shift 2 ;;
+    --source-sha256) source_sha256="$2"; shift 2 ;;
+    --deployment-target) deployment_target="$2"; shift 2 ;;
+    --jobs) jobs="$2"; shift 2 ;;
+    --validate) validate=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+for required_name in source_dir build_dir destination source_archive source_sha256; do
+  if [[ -z "${!required_name}" ]]; then
+    printf 'error: --%s is required\n' "${required_name//_/-}" >&2
+    exit 2
+  fi
+done
+
+for command_name in bash brew clang clang++ codesign file install_name_tool make otool python3 strip; do
+  command -v "$command_name" >/dev/null 2>&1 || {
+    printf 'error: required command is missing: %s\n' "$command_name" >&2
+    exit 1
+  }
+done
+
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+runtime_tool="$script_dir/macos_runtime_tool.py"
+test -f "$runtime_tool"
+
+source_dir="$(cd "$source_dir" && pwd -P)"
+mkdir -p "$build_dir" "$destination"
+build_dir="$(cd "$build_dir" && pwd -P)"
+destination="$(cd "$destination" && pwd -P)"
+test -x "$source_dir/configure"
+
+canonical_source_dir="/private/tmp/octave-$OCTAVE_VERSION-source"
+if [[ -e "$canonical_source_dir" || -L "$canonical_source_dir" ]]; then
+  canonical_target="$(cd "$canonical_source_dir" 2>/dev/null && pwd -P || true)"
+  if [[ "$canonical_target" != "$source_dir" ]]; then
+    printf 'error: canonical source path already exists with a different target: %s\n' "$canonical_source_dir" >&2
+    exit 1
+  fi
+else
+  ln -s "$source_dir" "$canonical_source_dir"
+fi
+
+if [[ -n "$(find "$build_dir" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  printf 'error: build directory must be empty: %s\n' "$build_dir" >&2
+  exit 1
+fi
+if [[ -n "$(find "$destination" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  printf 'error: destination must be empty: %s\n' "$destination" >&2
+  exit 1
+fi
+if [[ -e "$CONFIGURED_PREFIX" ]]; then
+  printf 'error: configured prefix already exists: %s\n' "$CONFIGURED_PREFIX" >&2
+  exit 1
+fi
+
+gcc_prefix="$(brew --prefix gcc)"
+gfortran="$(find "$gcc_prefix/bin" -maxdepth 1 -type f -name 'gfortran-*' | sort | tail -n 1)"
+test -x "$gfortran"
+
+gnu_sed_prefix="$(brew --prefix gnu-sed)"
+arpack_prefix="$(brew --prefix arpack)"
+fast_float_prefix="$(brew --prefix fast_float)"
+fftw_prefix="$(brew --prefix fftw)"
+hdf5_prefix="$(brew --prefix hdf5)"
+openblas_prefix="$(brew --prefix openblas)"
+pcre2_prefix="$(brew --prefix pcre2)"
+qhull_prefix="$(brew --prefix qhull)"
+rapidjson_prefix="$(brew --prefix rapidjson)"
+readline_prefix="$(brew --prefix readline)"
+suitesparse_prefix="$(brew --prefix suite-sparse)"
+
+export PATH="$gnu_sed_prefix/libexec/gnubin:$gcc_prefix/bin:$PATH"
+export CC=clang
+export CXX=clang++
+export FC="$gfortran"
+export F77="$gfortran"
+export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
+common_flags="-O2 -g0 -mmacosx-version-min=$deployment_target"
+prefix_map_flags="-ffile-prefix-map=$source_dir=$canonical_source_dir -fdebug-prefix-map=$source_dir=$canonical_source_dir -ffile-prefix-map=$build_dir=/private/tmp/octave-build -fdebug-prefix-map=$build_dir=/private/tmp/octave-build"
+export CFLAGS="$common_flags $prefix_map_flags"
+export CXXFLAGS="$common_flags $prefix_map_flags"
+export FFLAGS="$common_flags $prefix_map_flags"
+export FCFLAGS="$common_flags $prefix_map_flags"
+export CPPFLAGS="-I$fast_float_prefix/include -I$hdf5_prefix/include -I$rapidjson_prefix/include -I$readline_prefix/include -I$suitesparse_prefix/include"
+export LDFLAGS="-mmacosx-version-min=$deployment_target -Wl,-headerpad_max_install_names -L$hdf5_prefix/lib -L$openblas_prefix/lib -L$readline_prefix/lib"
+export BLAS_LIBS="-L$openblas_prefix/lib -lopenblas"
+export LAPACK_LIBS="$BLAS_LIBS"
+export PKG_CONFIG_PATH="$arpack_prefix/lib/pkgconfig:$fftw_prefix/lib/pkgconfig:$hdf5_prefix/lib/pkgconfig:$openblas_prefix/lib/pkgconfig:$pcre2_prefix/lib/pkgconfig:$qhull_prefix/lib/pkgconfig:$readline_prefix/lib/pkgconfig:$suitesparse_prefix/lib/pkgconfig"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1780272000}"
+export TZ=UTC
+export LANG=C
+export LC_ALL=C
+
+object_dir="$build_dir/obj"
+probe_dir="$build_dir/probe"
+mkdir -p "$object_dir" "$probe_dir"
+
+configure_args=(
+  "--prefix=$CONFIGURED_PREFIX"
+  "--disable-docs"
+  "--disable-java"
+  "--disable-static"
+  "--enable-relocate-all"
+  "--enable-shared"
+  "--with-hdf5-includedir=$hdf5_prefix/include"
+  "--with-hdf5-libdir=$hdf5_prefix/lib"
+  "--with-x=no"
+  "--without-qt"
+  "--without-fltk"
+  "--without-opengl"
+  "--without-magick"
+)
+printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
+
+pushd "$object_dir" >/dev/null
+"$canonical_source_dir/configure" "${configure_args[@]}" 2>&1 | tee "$build_dir/configure.out"
+make -j"$jobs"
+make install
+popd >/dev/null
+test -x "$CONFIGURED_PREFIX/bin/octave-cli"
+
+cat > "$probe_dir/octave_runtime_mex_probe.c" <<'EOF'
+#include "mex.h"
+void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
+  double x = nrhs ? mxGetScalar(prhs[0]) : 0.0;
+  if (nlhs) plhs[0] = mxCreateDoubleScalar(x + 1.0);
+}
+EOF
+"$CONFIGURED_PREFIX/bin/mkoctfile" --mex "$probe_dir/octave_runtime_mex_probe.c" -o "$probe_dir/octave_runtime_mex_probe.mex"
+strip -x "$probe_dir/octave_runtime_mex_probe.mex"
+
+cp -a "$CONFIGURED_PREFIX/." "$destination/"
+rm -rf "$CONFIGURED_PREFIX"
+
+qualification_dir="$destination/share/featool/qualification"
+mkdir -p "$qualification_dir"
+cp "$probe_dir/octave_runtime_mex_probe.mex" "$qualification_dir/octave_runtime_mex_probe.mex"
+
+rm -rf "$destination/include" "$destination/share/doc" "$destination/share/info" "$destination/share/man" "$destination/share/applications" "$destination/share/icons" "$destination/share/metainfo" "$destination/share/octave/$OCTAVE_VERSION/doc" "$destination/share/octave/$OCTAVE_VERSION/etc/tests" "$destination/share/octave/$OCTAVE_VERSION/fonts" "$destination/share/octave/$OCTAVE_VERSION/locale"
+find "$destination" -type f \( -name '*.a' -o -name '*.la' \) -delete
+rm -rf "$destination/lib/pkgconfig" "$destination/lib/cmake"
+
+if [[ -d "$destination/bin" ]]; then
+  find "$destination/bin" -mindepth 1 -maxdepth 1 ! -name 'octave-cli' ! -name "octave-cli-$OCTAVE_VERSION" -exec rm -rf {} +
+fi
+
+mkdir -p "$destination/licenses"
+if [[ -f "$source_dir/COPYING" ]]; then
+  cp "$source_dir/COPYING" "$destination/licenses/GNU-Octave-COPYING"
+fi
+
+cat > "$destination/bin/featool-octave" <<'EOF'
+#!/bin/sh
+set -eu
+case "$0" in
+  /*) launcher_path="$0" ;;
+  *) launcher_path="$PWD/$0" ;;
+esac
+script_dir="$(CDPATH= cd -P -- "${launcher_path%/*}" && pwd)"
+runtime_root="$(CDPATH= cd -P -- "$script_dir/.." && pwd)"
+export OCTAVE_HOME="$runtime_root"
+export OCTAVE_EXEC_HOME="$runtime_root"
+export PATH="$runtime_root/bin:/usr/bin:/bin"
+unset OCTAVE_PATH OCTAVE_SITE_INITFILE OCTAVE_VERSION_INITFILE
+unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_INSERT_LIBRARIES
+exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
+EOF
+chmod 0755 "$destination/bin/featool-octave"
+
+python3 "$runtime_tool" prepare --runtime-root "$destination" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir"
+
+if [[ "$validate" -eq 1 ]]; then
+  python3 "$runtime_tool" verify --runtime-root "$destination" --expected-profile "$PROFILE" --smoke
+fi
+
+printf 'runtime_root=%s\n' "$destination"
+du -sh "$destination"

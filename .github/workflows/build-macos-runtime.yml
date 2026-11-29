@@ -1,0 +1,166 @@
+name: Build macOS arm64 runtime
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+    paths:
+      - .github/workflows/build-macos-runtime.yml
+      - util/build_octave_runtime_macos.sh
+      - util/macos_runtime_tool.py
+      - README.md
+  pull_request:
+    paths:
+      - .github/workflows/build-macos-runtime.yml
+      - util/build_octave_runtime_macos.sh
+      - util/macos_runtime_tool.py
+      - README.md
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OCTAVE_VERSION: 11.3.0
+  OCTAVE_ARCHIVE: octave-11.3.0.tar.xz
+  OCTAVE_URL: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
+  OCTAVE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
+  MACOSX_DEPLOYMENT_TARGET: '15.0'
+  SOURCE_DATE_EPOCH: '1780272000'
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Record Apple Silicon runner baseline
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(uname -m)" = arm64
+          {
+            printf 'runner_os=%s\n' "$RUNNER_OS"
+            printf 'runner_arch=%s\n' "$RUNNER_ARCH"
+            printf 'image_os=%s\n' "${ImageOS:-unknown}"
+            printf 'image_version=%s\n' "${ImageVersion:-unknown}"
+            uname -a
+            sw_vers
+            xcodebuild -version
+            clang --version
+            brew --version
+          } | tee "$RUNNER_TEMP/macos-build-baseline.txt"
+
+      - name: Install headless Octave build dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          brew install \
+            arpack \
+            fast_float \
+            fftw \
+            gcc \
+            gnu-sed \
+            gnu-tar \
+            hdf5 \
+            libtool \
+            openblas \
+            pcre2 \
+            qhull \
+            rapidjson \
+            readline \
+            suite-sparse \
+            zstd
+          brew list --versions | LC_ALL=C sort > "$RUNNER_TEMP/macos-build-packages.txt"
+
+      - name: Download and verify GNU Octave source
+        shell: bash
+        run: |
+          set -euxo pipefail
+          archive="$RUNNER_TEMP/$OCTAVE_ARCHIVE"
+          curl --fail --location --retry 4 --output "$archive" "$OCTAVE_URL"
+          printf '%s  %s\n' "$OCTAVE_SHA256" "$archive" | shasum -a 256 --check
+          source_dir="$RUNNER_TEMP/octave-$OCTAVE_VERSION-source"
+          mkdir -p "$source_dir"
+          tar -xJf "$archive" -C "$source_dir" --strip-components=1
+          printf 'OCTAVE_SOURCE=%s\n' "$source_dir" >> "$GITHUB_ENV"
+
+      - name: Build and validate relocatable macOS arm64 runtime
+        shell: bash
+        run: |
+          set -euxo pipefail
+          build_dir="$RUNNER_TEMP/octave-macos-build"
+          runtime_dir="$RUNNER_TEMP/featool-octave-macos-arm64"
+          mkdir -p "$build_dir" "$runtime_dir"
+          bash ./util/build_octave_runtime_macos.sh \
+            --source-dir "$OCTAVE_SOURCE" \
+            --build-dir "$build_dir" \
+            --destination "$runtime_dir" \
+            --source-archive "$OCTAVE_ARCHIVE" \
+            --source-sha256 "$OCTAVE_SHA256" \
+            --deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
+            --validate
+          printf 'MACOS_RUNTIME=%s\n' "$runtime_dir" >> "$GITHUB_ENV"
+          printf 'MACOS_BUILD_DIR=%s\n' "$build_dir" >> "$GITHUB_ENV"
+
+      - name: Create and verify runtime archive
+        shell: bash
+        run: |
+          set -euxo pipefail
+          output="$GITHUB_WORKSPACE/artifacts"
+          mkdir -p "$output"
+          archive="$output/featool-octave-runtime-macos-arm64.tar.zst"
+          gtar="$(brew --prefix gnu-tar)/libexec/gnubin/tar"
+
+          "$gtar" \
+            --sort=name \
+            --mtime="@$SOURCE_DATE_EPOCH" \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            -C "$MACOS_RUNTIME" \
+            -cf - . | zstd -19 -T0 -o "$archive"
+
+          (
+            cd "$output"
+            shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256"
+          )
+          cp "$MACOS_RUNTIME/runtime-manifest.json" \
+            "$output/featool-octave-runtime-macos-arm64.manifest.json"
+          cp "$MACOS_BUILD_DIR/configure.out" \
+            "$output/octave-11.3.0-macos-arm64-configure.txt"
+          cp "$RUNNER_TEMP/macos-build-baseline.txt" "$output/"
+          cp "$RUNNER_TEMP/macos-build-packages.txt" "$output/"
+
+          python3 ./util/macos_runtime_tool.py verify \
+            --runtime-root "$MACOS_RUNTIME" \
+            --expected-profile headless-cli-featool \
+            --archive "$archive" \
+            --smoke
+
+          du -sh "$MACOS_RUNTIME" "$archive"
+
+      - name: Upload macOS arm64 runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-runtime-macos-arm64
+          path: |
+            artifacts/featool-octave-runtime-macos-arm64.tar.zst
+            artifacts/featool-octave-runtime-macos-arm64.tar.zst.sha256
+            artifacts/featool-octave-runtime-macos-arm64.manifest.json
+            artifacts/octave-11.3.0-macos-arm64-configure.txt
+            artifacts/macos-build-baseline.txt
+            artifacts/macos-build-packages.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
