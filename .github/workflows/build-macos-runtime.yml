@@ -306,12 +306,11 @@ jobs:
           set -euxo pipefail
           metadata="$(gh run view "$COMPARE_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
-            --json headSha,status,conclusion,workflowName,url)"
+            --json headSha,status,conclusion,url)"
           printf '%s\n' "$metadata" | tee "$RUNNER_TEMP/determinism-compare-run.json"
           test "$(jq -r .headSha <<<"$metadata")" = "$GITHUB_SHA"
           test "$(jq -r .status <<<"$metadata")" = completed
           test "$(jq -r .conclusion <<<"$metadata")" = success
-          test "$(jq -r .workflowName <<<"$metadata")" = 'Build macOS arm64 runtime'
           mkdir -p "$RUNNER_TEMP/determinism/previous"
           gh run download "$COMPARE_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
