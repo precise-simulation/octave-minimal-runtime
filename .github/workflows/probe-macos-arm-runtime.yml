@@ -44,6 +44,7 @@ jobs:
           set -euxo pipefail
           brew install \
             arpack \
+            fast_float \
             fftw \
             gcc \
             gnu-sed \
@@ -56,7 +57,7 @@ jobs:
             readline \
             suite-sparse
           brew list --versions \
-            arpack fftw gcc gnu-sed hdf5 libtool openblas pcre2 qhull rapidjson readline suite-sparse
+            arpack fast_float fftw gcc gnu-sed hdf5 libtool openblas pcre2 qhull rapidjson readline suite-sparse
           df -h /
 
       - name: Download and verify GNU Octave source
@@ -94,7 +95,7 @@ jobs:
           export FCFLAGS='-O2 -g0'
           export BLAS_LIBS="-L$(brew --prefix openblas)/lib -lopenblas"
           export LAPACK_LIBS="$BLAS_LIBS"
-          export CPPFLAGS="-I$(brew --prefix hdf5)/include -I$(brew --prefix suite-sparse)/include"
+          export CPPFLAGS="-I$(brew --prefix fast_float)/include -I$(brew --prefix hdf5)/include -I$(brew --prefix suite-sparse)/include"
           export LDFLAGS="-L$(brew --prefix hdf5)/lib -L$(brew --prefix openblas)/lib"
           export PKG_CONFIG_PATH="$(brew --prefix arpack)/lib/pkgconfig:$(brew --prefix fftw)/lib/pkgconfig:$(brew --prefix hdf5)/lib/pkgconfig:$(brew --prefix openblas)/lib/pkgconfig:$(brew --prefix pcre2)/lib/pkgconfig:$(brew --prefix qhull)/lib/pkgconfig:$(brew --prefix readline)/lib/pkgconfig:$(brew --prefix suite-sparse)/lib/pkgconfig"
 
@@ -122,7 +123,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -C "$MACOS_BUILD_DIR" -j3
+          make -C "$MACOS_BUILD_DIR"
           make -C "$MACOS_BUILD_DIR" install
           test -x "$MACOS_PREFIX/bin/octave-cli"
           file "$MACOS_PREFIX/bin/octave-cli"
