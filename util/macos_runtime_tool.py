@@ -634,8 +634,13 @@ def build_provenance() -> dict[str, object]:
         "machine": first_line(["uname", "-m"]),
         "macos": first_line(["sw_vers", "-productVersion"]),
         "xcode": first_line(["xcodebuild", "-version"]),
+        "sdk": first_line(["xcrun", "--sdk", "macosx", "--show-sdk-version"]),
         "clang": first_line(["clang", "--version"]),
         "gfortran": first_line(["gfortran", "--version"]),
+        "runner_os": os.environ.get("RUNNER_OS", ""),
+        "runner_arch": os.environ.get("RUNNER_ARCH", ""),
+        "runner_image_os": os.environ.get("ImageOS", ""),
+        "runner_image_version": os.environ.get("ImageVersion", ""),
     }
     if shutil.which("brew") is not None:
         result = run(["brew", "list", "--versions"], check=False)
@@ -659,12 +664,14 @@ def write_manifest(
 ) -> dict[str, object]:
     root = args.runtime_root.resolve()
     entries = manifest_entries(root)
+    observed_max_minos = max(minos.values(), key=version_tuple) if minos else None
     manifest: dict[str, object] = {
         "format_version": 1,
         "artifact": ARTIFACT,
         "platform": PLATFORM,
         "profile": PROFILE,
         "octave_version": OCTAVE_VERSION,
+        "source_url": args.source_url,
         "source_archive": args.source_archive,
         "source_sha256": args.source_sha256.lower(),
         "configured_prefix": args.configured_prefix,
@@ -672,7 +679,16 @@ def write_manifest(
         "signing": "adhoc",
         "runtime_dependency_provenance": dependency_provenance,
         "runtime_dependencies": [item["path"] for item in dependency_provenance],
+        "bundled_dylibs": [item["path"] for item in dependency_provenance],
         "macho_minos": minos,
+        "observed_max_macos_minos": observed_max_minos,
+        "runtime_layout": {
+            "launcher": "bin/featool-octave",
+            "octave_cli": "bin/octave-cli",
+            "mkoctfile": "bin/mkoctfile",
+            "dependency_dir": DEPENDENCY_DIR.as_posix(),
+            "qualification_dir": "share/featool/qualification",
+        },
         "configure_args": read_configure_args(args.configure_args_file),
         "build_provenance": build_provenance(),
         **payload_totals(entries),
@@ -705,12 +721,21 @@ def run_smoke(root: Path) -> None:
     launcher = root / "bin/featool-octave"
     if not launcher.is_file():
         raise RuntimeErrorWithContext(f"runtime launcher is missing: {launcher}")
+    mkoctfile = root / "bin/mkoctfile"
+    if not mkoctfile.is_file():
+        raise RuntimeErrorWithContext(f"packaged mkoctfile is missing: {mkoctfile}")
     qualification = root / "share/featool/qualification"
-    with tempfile.TemporaryDirectory(prefix="featool-octave-macos-smoke-") as home:
+    mex_source = qualification / "octave_runtime_mex_probe.c"
+    if not mex_source.is_file():
+        raise RuntimeErrorWithContext(f"packaged MEX probe source is missing: {mex_source}")
+    with tempfile.TemporaryDirectory(prefix="featool-octave-macos-smoke-") as temp:
+        temp_root = Path(temp)
+        home = temp_root / "home"
+        home.mkdir()
         Path(home, ".octaverc").write_text(
             "error('ambient user startup file was loaded');\n", encoding="utf-8"
         )
-        environment = {"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+        environment = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
         expression = (
             "assert(strcmp(OCTAVE_VERSION,'11.3.0'));"
             "A=sparse([4 -1;-1 4]);b=[1;2];x=A\\b;assert(norm(A*x-b)<1e-12);"
@@ -729,8 +754,43 @@ def run_smoke(root: Path) -> None:
         if result.returncode != 0 or "MACOS_RUNTIME_RELOCATION_SMOKE=pass" not in combined:
             raise RuntimeErrorWithContext(f"relocation smoke failed ({result.returncode})\n{combined}")
 
+        built_mex = temp_root / "octave_runtime_mex_probe.mex"
+        compile_environment = dict(environment)
+        compile_environment.update(
+            {
+                "OCTAVE_HOME": str(root),
+                "OCTAVE_EXEC_HOME": str(root),
+                "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+            }
+        )
+        result = run(
+            [str(mkoctfile), "--mex", str(mex_source), "-o", str(built_mex)],
+            env=compile_environment,
+            check=False,
+        )
+        combined = result.stdout + result.stderr
+        if result.returncode != 0 or not built_mex.is_file():
+            raise RuntimeErrorWithContext(
+                f"packaged mkoctfile MEX build failed ({result.returncode})\n{combined}"
+            )
+        description = run(["file", "-b", str(built_mex)]).stdout.strip()
+        if "Mach-O" not in description or "arm64" not in description or "x86_64" in description:
+            raise RuntimeErrorWithContext(f"packaged mkoctfile produced unexpected MEX: {description}")
+        bad_dependencies = [
+            dependency
+            for dependency in linked_libraries(built_mex)
+            if dependency.startswith("/opt/homebrew/")
+            or dependency.startswith("/private/tmp/")
+            or dependency.startswith("/Users/runner/")
+        ]
+        if bad_dependencies:
+            raise RuntimeErrorWithContext(
+                "packaged mkoctfile produced MEX with external load paths: "
+                + ", ".join(bad_dependencies)
+            )
+
         mex_expression = (
-            f"addpath('{qualification.as_posix()}');"
+            f"addpath('{temp_root.as_posix()}');"
             "y=octave_runtime_mex_probe(41);assert(y==42);"
             "disp('MACOS_RUNTIME_MEX_SMOKE=pass')"
         )
@@ -847,6 +907,7 @@ def build_parser() -> argparse.ArgumentParser:
         "prepare", help="stage Mach-O closure, relocate, sign, and write manifest"
     )
     prepare_parser.add_argument("--runtime-root", type=Path, required=True)
+    prepare_parser.add_argument("--source-url", required=True)
     prepare_parser.add_argument("--source-archive", required=True)
     prepare_parser.add_argument("--source-sha256", required=True)
     prepare_parser.add_argument("--configured-prefix", required=True)

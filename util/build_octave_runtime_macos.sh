@@ -9,7 +9,7 @@ usage() {
   cat <<'EOF'
 Usage: build_octave_runtime_macos.sh \
   --source-dir DIR --build-dir DIR --destination DIR \
-  --source-archive NAME --source-sha256 SHA256 \
+  --source-url URL --source-archive NAME --source-sha256 SHA256 \
   [--deployment-target VERSION] [--jobs N] [--validate]
 EOF
 }
@@ -17,6 +17,7 @@ EOF
 source_dir=""
 build_dir=""
 destination=""
+source_url=""
 source_archive=""
 source_sha256=""
 deployment_target="15.0"
@@ -28,6 +29,7 @@ while [[ $# -gt 0 ]]; do
     --source-dir) source_dir="$2"; shift 2 ;;
     --build-dir) build_dir="$2"; shift 2 ;;
     --destination) destination="$2"; shift 2 ;;
+    --source-url) source_url="$2"; shift 2 ;;
     --source-archive) source_archive="$2"; shift 2 ;;
     --source-sha256) source_sha256="$2"; shift 2 ;;
     --deployment-target) deployment_target="$2"; shift 2 ;;
@@ -38,7 +40,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for required_name in source_dir build_dir destination source_archive source_sha256; do
+for required_name in source_dir build_dir destination source_url source_archive source_sha256; do
   if [[ -z "${!required_name}" ]]; then
     printf 'error: --%s is required\n' "${required_name//_/-}" >&2
     exit 2
@@ -167,14 +169,22 @@ rm -rf "$CONFIGURED_PREFIX"
 
 qualification_dir="$destination/share/featool/qualification"
 mkdir -p "$qualification_dir"
+cp "$probe_dir/octave_runtime_mex_probe.c" "$qualification_dir/octave_runtime_mex_probe.c"
 cp "$probe_dir/octave_runtime_mex_probe.mex" "$qualification_dir/octave_runtime_mex_probe.mex"
 
-rm -rf "$destination/include" "$destination/share/doc" "$destination/share/info" "$destination/share/man" "$destination/share/applications" "$destination/share/icons" "$destination/share/metainfo" "$destination/share/octave/$OCTAVE_VERSION/doc" "$destination/share/octave/$OCTAVE_VERSION/etc/tests" "$destination/share/octave/$OCTAVE_VERSION/fonts" "$destination/share/octave/$OCTAVE_VERSION/locale"
+rm -rf "$destination/share/doc" "$destination/share/info" "$destination/share/man" "$destination/share/applications" "$destination/share/icons" "$destination/share/metainfo" "$destination/share/octave/$OCTAVE_VERSION/doc" "$destination/share/octave/$OCTAVE_VERSION/etc/tests" "$destination/share/octave/$OCTAVE_VERSION/fonts" "$destination/share/octave/$OCTAVE_VERSION/locale"
 find "$destination" -type f \( -name '*.a' -o -name '*.la' \) -delete
 rm -rf "$destination/lib/pkgconfig" "$destination/lib/cmake"
 
 if [[ -d "$destination/bin" ]]; then
-  find "$destination/bin" -mindepth 1 -maxdepth 1 ! -name 'octave-cli' ! -name "octave-cli-$OCTAVE_VERSION" -exec rm -rf {} +
+  find "$destination/bin" -mindepth 1 -maxdepth 1 \
+    ! -name 'octave-cli' \
+    ! -name "octave-cli-$OCTAVE_VERSION" \
+    ! -name 'mkoctfile' \
+    ! -name "mkoctfile-$OCTAVE_VERSION" \
+    ! -name 'octave-config' \
+    ! -name "octave-config-$OCTAVE_VERSION" \
+    -exec rm -rf {} +
 fi
 
 mkdir -p "$destination/licenses"
@@ -200,7 +210,7 @@ exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
 EOF
 chmod 0755 "$destination/bin/featool-octave"
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir"
+python3 "$runtime_tool" prepare --runtime-root "$destination" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir"
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --expected-profile "$PROFILE" --smoke

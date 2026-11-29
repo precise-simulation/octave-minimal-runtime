@@ -57,6 +57,7 @@ jobs:
             uname -a
             sw_vers
             xcodebuild -version
+            xcrun --sdk macosx --show-sdk-version
             clang --version
             brew --version
           } | tee "$RUNNER_TEMP/macos-build-baseline.txt"
@@ -108,6 +109,7 @@ jobs:
             --source-dir "$OCTAVE_SOURCE" \
             --build-dir "$build_dir" \
             --destination "$runtime_dir" \
+            --source-url "$OCTAVE_URL" \
             --source-archive "$OCTAVE_ARCHIVE" \
             --source-sha256 "$OCTAVE_SHA256" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
