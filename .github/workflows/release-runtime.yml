@@ -101,6 +101,7 @@ jobs:
           )
           assert macos_manifest['artifact'] == 'featool-octave-runtime-macos-arm64'
           assert macos_manifest['platform'] == 'macos-arm64'
+          assert macos_manifest['architecture'] == 'arm64'
           assert macos_manifest['profile'] == 'headless-cli-featool'
           assert macos_manifest['octave_version'] == '11.3.0'
           assert macos_manifest['deployment_target'] == '15.0'

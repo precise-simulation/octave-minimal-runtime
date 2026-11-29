@@ -20,6 +20,7 @@ OCTAVE_VERSION = "11.3.0"
 PROFILE = "headless-cli-featool"
 ARTIFACT = "featool-octave-runtime-macos-arm64"
 PLATFORM = "macos-arm64"
+ARCHITECTURE = "arm64"
 MANIFEST_NAME = "runtime-manifest.json"
 DEPENDENCY_DIR = Path("lib/runtime-deps")
 OCTAVE_LIBRARY_DIR = Path("lib/octave") / OCTAVE_VERSION
@@ -746,6 +747,7 @@ def write_manifest(
         "format_version": 1,
         "artifact": ARTIFACT,
         "platform": PLATFORM,
+        "architecture": ARCHITECTURE,
         "profile": PROFILE,
         "octave_version": OCTAVE_VERSION,
         "source_url": args.source_url,
@@ -782,6 +784,7 @@ def verify_manifest_identity(manifest: dict[str, object], expected_profile: str)
         "format_version": 1,
         "artifact": ARTIFACT,
         "platform": PLATFORM,
+        "architecture": ARCHITECTURE,
         "profile": expected_profile,
         "octave_version": OCTAVE_VERSION,
     }
