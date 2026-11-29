@@ -109,7 +109,7 @@ export FC="$gfortran"
 export F77="$gfortran"
 export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
 common_flags="-O2 -g0 -mmacosx-version-min=$deployment_target"
-prefix_map_flags="-ffile-prefix-map=$source_dir=$canonical_source_dir -fdebug-prefix-map=$source_dir=$canonical_source_dir -ffile-prefix-map=$build_dir=/private/tmp/octave-build -fdebug-prefix-map=$build_dir=/private/tmp/octave-build"
+prefix_map_flags="-ffile-prefix-map=$source_dir=$canonical_source_dir -fmacro-prefix-map=$source_dir=$canonical_source_dir -fdebug-prefix-map=$source_dir=$canonical_source_dir -ffile-prefix-map=$build_dir=/private/tmp/octave-build -fmacro-prefix-map=$build_dir=/private/tmp/octave-build -fdebug-prefix-map=$build_dir=/private/tmp/octave-build"
 export CFLAGS="$common_flags $prefix_map_flags"
 export CXXFLAGS="$common_flags $prefix_map_flags"
 export FFLAGS="$common_flags $prefix_map_flags"
@@ -130,6 +130,7 @@ mkdir -p "$object_dir" "$probe_dir"
 
 configure_args=(
   "--prefix=$CONFIGURED_PREFIX"
+  "--srcdir=$canonical_source_dir"
   "--disable-docs"
   "--disable-java"
   "--disable-static"
@@ -200,7 +201,7 @@ exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
 EOF
 chmod 0755 "$destination/bin/featool-octave"
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir"
+python3 "$runtime_tool" prepare --runtime-root "$destination" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir"
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --expected-profile "$PROFILE" --smoke

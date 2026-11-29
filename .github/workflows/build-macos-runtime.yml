@@ -24,7 +24,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: macos-runtime-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:

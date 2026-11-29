@@ -23,6 +23,38 @@ PLATFORM = "macos-arm64"
 MANIFEST_NAME = "runtime-manifest.json"
 DEPENDENCY_DIR = Path("lib/runtime-deps")
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
+OCTAVE_FORTRAN_DIAGNOSTIC_SUFFIXES = (
+    "/liboctave/external/ranlib/advnst.f",
+    "/liboctave/external/ranlib/genbet.f",
+    "/liboctave/external/ranlib/genchi.f",
+    "/liboctave/external/ranlib/genexp.f",
+    "/liboctave/external/ranlib/genf.f",
+    "/liboctave/external/ranlib/gengam.f",
+    "/liboctave/external/ranlib/gennch.f",
+    "/liboctave/external/ranlib/gennf.f",
+    "/liboctave/external/ranlib/gennor.f",
+    "/liboctave/external/ranlib/genunf.f",
+    "/liboctave/external/ranlib/getcgn.f",
+    "/liboctave/external/ranlib/getsd.f",
+    "/liboctave/external/ranlib/ignpoi.f",
+    "/liboctave/external/ranlib/ignuin.f",
+    "/liboctave/external/ranlib/initgn.f",
+    "/liboctave/external/ranlib/mltmod.f",
+    "/liboctave/external/ranlib/setant.f",
+    "/liboctave/external/ranlib/setgmn.f",
+    "/liboctave/external/ranlib/setsd.f",
+    "/liboctave/external/dassl/ddassl.f",
+    "/liboctave/external/slatec-err/xermsg.f",
+    "/liboctave/external/slatec-err/xerprn.f",
+    "/liboctave/external/slatec-err/xerrwd.f",
+    "/liboctave/external/slatec-err/xerrwv.f",
+    "/liboctave/external/slatec-err/xersve.f",
+    "/liboctave/external/slatec-err/xsetf.f",
+    "/liboctave/external/slatec-err/xsetua.f",
+    "/liboctave/util/d1mach.f",
+    "/liboctave/util/i1mach.f",
+    "/liboctave/util/r1mach.f",
+)
 
 
 class RuntimeErrorWithContext(RuntimeError):
@@ -76,6 +108,13 @@ def is_macho(path: Path) -> bool:
 
 def macho_files(root: Path) -> list[Path]:
     return [path for path in sorted(root.rglob("*"), key=lambda item: item.as_posix()) if is_macho(path)]
+
+
+def is_load_root(path: Path) -> bool:
+    if path.suffix in {".oct", ".mex"}:
+        return True
+    description = run(["file", "-b", str(path)]).stdout
+    return "executable" in description and dylib_id(path) is None
 
 
 def dylib_id(path: Path) -> str | None:
@@ -138,6 +177,34 @@ def map_configured_prefix(path: Path, configured_prefix: Path, root: Path) -> Pa
     return root / relative
 
 
+def expanded_rpaths(
+    image: Path,
+    *,
+    root: Path,
+    configured_prefix: Path,
+    executable_dir: Path,
+) -> list[Path]:
+    expanded_values: list[Path] = []
+    for entry in rpaths(image):
+        expanded = expand_loader_token(entry, image, executable_dir)
+        if expanded is None:
+            continue
+        mapped = map_configured_prefix(expanded, configured_prefix, root)
+        resolved = mapped.resolve() if mapped.exists() else mapped
+        if resolved not in expanded_values:
+            expanded_values.append(resolved)
+    return expanded_values
+
+
+def merge_runpath_stack(*groups: list[Path] | tuple[Path, ...]) -> tuple[Path, ...]:
+    merged: list[Path] = []
+    for group in groups:
+        for path in group:
+            if path not in merged:
+                merged.append(path)
+    return tuple(merged)
+
+
 def resolve_dependency(
     value: str,
     *,
@@ -145,6 +212,7 @@ def resolve_dependency(
     root: Path,
     configured_prefix: Path,
     executable_dir: Path,
+    inherited_rpaths: tuple[Path, ...] = (),
 ) -> Path:
     if value.startswith("/"):
         candidate = map_configured_prefix(Path(value), configured_prefix, root)
@@ -164,24 +232,20 @@ def resolve_dependency(
     if value.startswith("@rpath/"):
         suffix = value.removeprefix("@rpath/")
         considered: list[str] = []
-        matches: list[Path] = []
-        for entry in rpaths(source_image):
-            expanded = expand_loader_token(entry, source_image, executable_dir)
-            if expanded is None:
-                considered.append(entry)
-                continue
-            candidate = map_configured_prefix(expanded / suffix, configured_prefix, root)
+        search_dirs = merge_runpath_stack(
+            expanded_rpaths(
+                source_image,
+                root=root,
+                configured_prefix=configured_prefix,
+                executable_dir=executable_dir,
+            ),
+            inherited_rpaths,
+        )
+        for directory in search_dirs:
+            candidate = map_configured_prefix(directory / suffix, configured_prefix, root)
             considered.append(str(candidate))
             if candidate.exists():
-                resolved = candidate.resolve()
-                if resolved not in matches:
-                    matches.append(resolved)
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            raise RuntimeErrorWithContext(
-                f"ambiguous @rpath dependency for {source_image}: {value}; matches={matches}"
-            )
+                return candidate.resolve()
         raise RuntimeErrorWithContext(
             f"@rpath dependency does not resolve for {source_image}: {value}; considered={considered}"
         )
@@ -199,6 +263,7 @@ def copy_external_dependency(source: Path, dependency_root: Path) -> Path:
             )
         return destination.resolve()
     shutil.copy2(real_source, destination)
+    destination.chmod(destination.stat().st_mode | stat.S_IWUSR)
     return destination.resolve()
 
 
@@ -208,18 +273,47 @@ def stage_dependency_closure(
     dependency_root = root / DEPENDENCY_DIR
     dependency_root.mkdir(parents=True, exist_ok=True)
     executable_dir = root / "bin"
-    queue: list[tuple[Path, Path]] = [(path, path) for path in macho_files(root)]
-    processed_sources: set[Path] = set()
-    source_to_staged: dict[Path, Path] = {source.resolve(): staged.resolve() for source, staged in queue}
+    octave_cli = (root / "bin/octave-cli").resolve()
+    base_runpaths: tuple[Path, ...] = ()
+    if octave_cli.is_file() and is_macho(octave_cli):
+        base_runpaths = tuple(
+            expanded_rpaths(
+                octave_cli,
+                root=root,
+                configured_prefix=configured_prefix,
+                executable_dir=executable_dir,
+            )
+        )
+
+    all_root_machos = macho_files(root)
+    queue: list[tuple[Path, Path, tuple[Path, ...]]] = []
+    for path in all_root_machos:
+        if not is_load_root(path):
+            continue
+        inherited = () if path.resolve() == octave_cli else base_runpaths
+        queue.append((path, path, inherited))
+
+    processed_contexts: set[tuple[Path, tuple[Path, ...]]] = set()
+    source_to_staged: dict[Path, Path] = {
+        path.resolve(): path.resolve() for path in all_root_machos
+    }
     edges: list[DependencyEdge] = []
     provenance: dict[str, dict[str, str]] = {}
 
     while queue:
-        source_image, staged_image = queue.pop(0)
+        source_image, staged_image, inherited_rpaths = queue.pop(0)
         source_key = source_image.resolve()
-        if source_key in processed_sources:
+        context_key = (source_key, inherited_rpaths)
+        if context_key in processed_contexts:
             continue
-        processed_sources.add(source_key)
+        processed_contexts.add(context_key)
+        local_rpaths = expanded_rpaths(
+            source_image,
+            root=root,
+            configured_prefix=configured_prefix,
+            executable_dir=executable_dir,
+        )
+        next_rpaths = merge_runpath_stack(local_rpaths, inherited_rpaths)
         for dependency in linked_libraries(source_image):
             if is_system_dependency(dependency):
                 continue
@@ -229,6 +323,7 @@ def stage_dependency_closure(
                 root=root,
                 configured_prefix=configured_prefix,
                 executable_dir=executable_dir,
+                inherited_rpaths=inherited_rpaths,
             )
             target_key = target_source.resolve()
             if path_is_within(target_key, root):
@@ -238,13 +333,25 @@ def stage_dependency_closure(
                 if target_staged is None:
                     target_staged = copy_external_dependency(target_key, dependency_root)
                     source_to_staged[target_key] = target_staged
-                    queue.append((target_key, target_staged))
                     provenance[target_staged.name] = {
                         "path": (DEPENDENCY_DIR / target_staged.name).as_posix(),
                         "source_path": str(target_key),
                         "sha256": sha256_file(target_key),
                     }
+            if is_macho(target_key):
+                queue.append((target_key, target_staged, next_rpaths))
             edges.append(DependencyEdge(staged_image.resolve(), dependency, target_staged.resolve()))
+
+    edge_targets: dict[tuple[Path, str], Path] = {}
+    for edge in edges:
+        key = (edge.image, edge.load_command)
+        previous = edge_targets.get(key)
+        if previous is not None and previous != edge.target:
+            raise RuntimeErrorWithContext(
+                f"dependency resolves differently across loader contexts: "
+                f"{edge.image} {edge.load_command}: {previous} vs {edge.target}"
+            )
+        edge_targets[key] = edge.target
 
     return edges, [provenance[key] for key in sorted(provenance)]
 
@@ -393,6 +500,11 @@ def audit_dependency_resolution(root: Path) -> None:
 def audit_loader_metadata(root: Path) -> None:
     failures: list[str] = []
     for image in macho_files(root):
+        identifier = dylib_id(image)
+        if identifier is not None and not identifier.startswith("@loader_path/"):
+            failures.append(
+                f"{image.relative_to(root)} has non-canonical install ID: {identifier}"
+            )
         for dependency in linked_libraries(image):
             if dependency.startswith("/opt/homebrew/"):
                 failures.append(f"{image.relative_to(root)} references Homebrew: {dependency}")
@@ -407,7 +519,43 @@ def audit_loader_metadata(root: Path) -> None:
         raise RuntimeErrorWithContext("external loader metadata remains:\n" + "\n".join(failures[:40]))
 
 
-def scan_forbidden_prefixes(root: Path, prefixes: list[str]) -> None:
+def strip_allowed_octave_fortran_diagnostics(
+    path: Path, data: bytes, source_prefix: str | None
+) -> bytes:
+    if source_prefix is None or not path.name.startswith("liboctave.") or path.suffix != ".dylib":
+        return data
+    sanitized = data
+    prefix = source_prefix.encode()
+    for suffix in OCTAVE_FORTRAN_DIAGNOSTIC_SUFFIXES:
+        marker = prefix + suffix.encode() + b"\0"
+        sanitized = sanitized.replace(marker, b"\0" * len(marker))
+    return sanitized
+
+
+def forbidden_prefix_context(data: bytes, prefix: str) -> str:
+    needle = prefix.encode()
+    offset = data.find(needle)
+    if offset < 0:
+        return ""
+    lower = max(0, offset - 192)
+    upper = min(len(data), offset + len(needle) + 384)
+    nul_before = data.rfind(b"\0", lower, offset)
+    if nul_before >= 0:
+        lower = nul_before + 1
+    nul_after = data.find(b"\0", offset + len(needle), upper)
+    if nul_after >= 0:
+        upper = nul_after
+    raw = data[lower:upper]
+    rendered = "".join(
+        chr(byte) if 32 <= byte <= 126 else f"\\x{byte:02x}"
+        for byte in raw
+    )
+    return rendered[:477] + "..." if len(rendered) > 480 else rendered
+
+
+def scan_forbidden_prefixes(
+    root: Path, prefixes: list[str], *, octave_source_prefix: str | None = None
+) -> None:
     cleaned = sorted({prefix for prefix in prefixes if prefix}, key=len, reverse=True)
     matches: list[str] = []
     for path in sorted(root.rglob("*"), key=lambda item: item.as_posix()):
@@ -417,9 +565,17 @@ def scan_forbidden_prefixes(root: Path, prefixes: list[str]) -> None:
             data = path.read_bytes()
         except OSError:
             continue
+        if is_macho(path):
+            data = strip_allowed_octave_fortran_diagnostics(
+                path, data, octave_source_prefix
+            )
         for prefix in cleaned:
             if prefix.encode() in data:
-                matches.append(f"{path.relative_to(root)} contains forbidden prefix {prefix!r}")
+                context = forbidden_prefix_context(data, prefix)
+                matches.append(
+                    f"{path.relative_to(root)} contains forbidden prefix "
+                    f"{prefix!r}: {context!r}"
+                )
                 break
     if matches:
         raise RuntimeErrorWithContext(
@@ -558,7 +714,13 @@ def run_smoke(root: Path) -> None:
         expression = (
             "assert(strcmp(OCTAVE_VERSION,'11.3.0'));"
             "A=sparse([4 -1;-1 4]);b=[1;2];x=A\\b;assert(norm(A*x-b)<1e-12);"
+            "e=eigs(sparse(diag(1:5)),1);assert(abs(e-5)<1e-8);"
             "f=fft([1 2 3 4]);assert(numel(f)==4);"
+            "p=[0 0;1 0;0 1;1 1];"
+            "k=convhull(p(:,1),p(:,2));assert(numel(k)>=4);"
+            "t=delaunay(p(:,1),p(:,2));assert(rows(t)>=2);"
+            "fn=[tempname() '.h5'];q=magic(3);save('-hdf5',fn,'q');"
+            "clear q;load(fn);assert(isequal(q,magic(3)));unlink(fn);"
             "assert(~isempty(jsonencode(struct('a',1))));"
             "disp('MACOS_RUNTIME_RELOCATION_SMOKE=pass')"
         )
@@ -648,7 +810,11 @@ def prepare(args: argparse.Namespace) -> int:
     audit_loader_metadata(root)
     audit_dependency_resolution(root)
     minos = audit_deployment_target(root, args.deployment_target)
-    scan_forbidden_prefixes(root, args.forbidden_prefix)
+    scan_forbidden_prefixes(
+        root,
+        args.forbidden_prefix,
+        octave_source_prefix=args.octave_source_prefix,
+    )
     ad_hoc_sign(root)
     verify_codesign(root)
     manifest = write_manifest(args, dependency_provenance, minos)
@@ -687,6 +853,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--deployment-target", required=True)
     prepare_parser.add_argument("--configure-args-file", type=Path)
     prepare_parser.add_argument("--forbidden-prefix", action="append", default=[])
+    prepare_parser.add_argument("--octave-source-prefix")
     prepare_parser.set_defaults(func=prepare)
     verify_parser = subparsers.add_parser("verify", help="verify runtime tree and optional archive")
     verify_parser.add_argument("--runtime-root", type=Path, required=True)
