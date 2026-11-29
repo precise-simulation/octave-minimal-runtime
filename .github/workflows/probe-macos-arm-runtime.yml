@@ -95,7 +95,7 @@ jobs:
           export FCFLAGS='-O2 -g0'
           export BLAS_LIBS="-L$(brew --prefix openblas)/lib -lopenblas"
           export LAPACK_LIBS="$BLAS_LIBS"
-          export CPPFLAGS="-I$(brew --prefix fast_float)/include -I$(brew --prefix hdf5)/include -I$(brew --prefix readline)/include -I$(brew --prefix suite-sparse)/include"
+          export CPPFLAGS="-I$(brew --prefix fast_float)/include -I$(brew --prefix hdf5)/include -I$(brew --prefix rapidjson)/include -I$(brew --prefix readline)/include -I$(brew --prefix suite-sparse)/include"
           export LDFLAGS="-L$(brew --prefix hdf5)/lib -L$(brew --prefix openblas)/lib -L$(brew --prefix readline)/lib"
           export PKG_CONFIG_PATH="$(brew --prefix arpack)/lib/pkgconfig:$(brew --prefix fftw)/lib/pkgconfig:$(brew --prefix hdf5)/lib/pkgconfig:$(brew --prefix openblas)/lib/pkgconfig:$(brew --prefix pcre2)/lib/pkgconfig:$(brew --prefix qhull)/lib/pkgconfig:$(brew --prefix readline)/lib/pkgconfig:$(brew --prefix suite-sparse)/lib/pkgconfig"
 
