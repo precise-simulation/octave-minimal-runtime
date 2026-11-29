@@ -66,23 +66,26 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          brew install \
-            arpack \
-            fast_float \
-            fftw \
-            gcc \
-            gnu-sed \
-            gnu-tar \
-            hdf5 \
-            libtool \
-            openblas \
-            pcre2 \
-            qhull \
-            rapidjson \
-            readline \
-            suite-sparse \
+          formulae=(
+            arpack
+            fast_float
+            fftw
+            gcc
+            gnu-sed
+            gnu-tar
+            hdf5
+            libtool
+            openblas
+            pcre2
+            qhull
+            rapidjson
+            readline
+            suite-sparse
             zstd
-          brew list --versions | LC_ALL=C sort > "$RUNNER_TEMP/macos-build-packages.txt"
+          )
+          brew install "${formulae[@]}"
+          brew list --versions "${formulae[@]}" | LC_ALL=C sort \
+            > "$RUNNER_TEMP/macos-build-packages.txt"
 
       - name: Download and verify GNU Octave source
         shell: bash
@@ -134,6 +137,17 @@ jobs:
             --numeric-owner \
             -C "$MACOS_RUNTIME" \
             -cf - . | zstd -19 -T0 -o "$archive"
+          repeat_archive="$RUNNER_TEMP/featool-octave-runtime-macos-arm64-repeat.tar.zst"
+          "$gtar" \
+            --sort=name \
+            --mtime="@$SOURCE_DATE_EPOCH" \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            -C "$MACOS_RUNTIME" \
+            -cf - . | zstd -19 -T0 -o "$repeat_archive"
+          cmp "$archive" "$repeat_archive"
+          rm "$repeat_archive"
 
           (
             cd "$output"
@@ -153,6 +167,72 @@ jobs:
             --smoke
 
           du -sh "$MACOS_RUNTIME" "$archive"
+
+      - name: Qualify extracted runtime with Homebrew unavailable
+        shell: bash
+        run: |
+          set -euxo pipefail
+          archive="$GITHUB_WORKSPACE/artifacts/featool-octave-runtime-macos-arm64.tar.zst"
+          extracted="$RUNNER_TEMP/featool-octave-macos-arm64-no-homebrew"
+          home="$RUNNER_TEMP/featool-octave-no-homebrew-home"
+          rm -rf "$extracted" "$home"
+          mkdir -p "$extracted" "$home"
+
+          gtar="$(brew --prefix gnu-tar)/libexec/gnubin/tar"
+          "$gtar" --zstd -xf "$archive" -C "$extracted"
+          runtime="$extracted"
+          test -x "$runtime/bin/featool-octave"
+          test -x "$runtime/bin/mkoctfile"
+          test -f "$runtime/share/featool/qualification/octave_runtime_mex_probe.c"
+          printf '%s\n' "error('ambient user startup file was loaded');" > "$home/.octaverc"
+
+          homebrew_prefix="$(brew --prefix)"
+          disabled_prefix="${homebrew_prefix}.featool-runtime-disabled"
+          test "$homebrew_prefix" = /opt/homebrew
+          test ! -e "$disabled_prefix"
+          restore_homebrew() {
+            if [[ -e "$disabled_prefix" && ! -e "$homebrew_prefix" ]]; then
+              sudo mv "$disabled_prefix" "$homebrew_prefix"
+            fi
+          }
+          trap restore_homebrew EXIT
+          sudo mv "$homebrew_prefix" "$disabled_prefix"
+          test ! -e "$homebrew_prefix"
+
+          env -i \
+            HOME="$home" \
+            PATH="/usr/bin:/bin" \
+            LANG=C \
+            LC_ALL=C \
+            "$runtime/bin/featool-octave" \
+            --quiet \
+            --eval "assert(strcmp(OCTAVE_VERSION,'11.3.0')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); assert(~isempty(jsonencode(struct('a',1)))); disp('MACOS_NO_HOMEBREW_RUNTIME=pass')"
+
+          mex="$RUNNER_TEMP/octave_runtime_no_homebrew_probe.mex"
+          env -i \
+            HOME="$home" \
+            PATH="$runtime/bin:/usr/bin:/bin" \
+            LANG=C \
+            LC_ALL=C \
+            OCTAVE_HOME="$runtime" \
+            OCTAVE_EXEC_HOME="$runtime" \
+            "$runtime/bin/mkoctfile" \
+            --mex "$runtime/share/featool/qualification/octave_runtime_mex_probe.c" \
+            -o "$mex"
+          file "$mex"
+          otool -L "$mex"
+          env -i \
+            HOME="$home" \
+            PATH="/usr/bin:/bin" \
+            LANG=C \
+            LC_ALL=C \
+            "$runtime/bin/featool-octave" \
+            --quiet \
+            --eval "addpath('$RUNNER_TEMP'); y=octave_runtime_no_homebrew_probe(41); assert(y==42); disp('MACOS_NO_HOMEBREW_MEX=pass')"
+
+          restore_homebrew
+          trap - EXIT
+          test -x "$homebrew_prefix/bin/brew"
 
       - name: Upload macOS arm64 runtime
         uses: actions/upload-artifact@v7

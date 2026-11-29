@@ -125,6 +125,7 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1780272000}"
 export TZ=UTC
 export LANG=C
 export LC_ALL=C
+unset JAVA_HOME JDK_HOME
 
 object_dir="$build_dir/obj"
 probe_dir="$build_dir/probe"
@@ -187,6 +188,30 @@ if [[ -d "$destination/bin" ]]; then
     -exec rm -rf {} +
 fi
 
+python3 - "$destination/include" "$source_dir" "$build_dir" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+replacements = (
+    (sys.argv[2].encode(), b"/usr/src/octave-11.3.0"),
+    (sys.argv[3].encode(), b"/usr/src/octave-build"),
+)
+rewritten = 0
+if root.is_dir():
+    for path in sorted(root.rglob("*"), key=lambda item: item.as_posix()):
+        if not path.is_file() or path.is_symlink():
+            continue
+        data = path.read_bytes()
+        sanitized = data
+        for source, replacement in replacements:
+            sanitized = sanitized.replace(source, replacement)
+        if sanitized != data:
+            path.write_bytes(sanitized)
+            rewritten += 1
+print(f"sanitized_installed_headers={rewritten}")
+PY
+
 mkdir -p "$destination/licenses"
 if [[ -f "$source_dir/COPYING" ]]; then
   cp "$source_dir/COPYING" "$destination/licenses/GNU-Octave-COPYING"
@@ -210,7 +235,7 @@ exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
 EOF
 chmod 0755 "$destination/bin/featool-octave"
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir"
+python3 "$runtime_tool" prepare --runtime-root "$destination" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}"
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --expected-profile "$PROFILE" --smoke

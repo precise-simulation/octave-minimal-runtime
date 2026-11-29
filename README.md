@@ -112,8 +112,10 @@ symbol versions are `GLIBC_2.35`, `GLIBCXX_3.4.30`, `CXXABI_1.3.9`, and
 `.github/workflows/build-macos-runtime.yml` builds GNU Octave 11.3.0 from the
 same pinned source release on the standard GitHub-hosted `macos-15` Apple
 Silicon runner. The current checkpoint targets arm64 macOS 15 and is headless:
-Java, Qt, FLTK, OpenGL, ImageMagick, documentation, development headers, and
-static libraries are excluded from the delivered runtime.
+Java, Qt, FLTK, OpenGL, ImageMagick, documentation, and static libraries are
+excluded from the delivered runtime. The Octave headers plus `mkoctfile` and
+`octave-config` are retained so downstream MEX modules can be compiled against
+the packaged runtime.
 
 `util/build_octave_runtime_macos.sh` uses Apple Clang for C/C++ and Homebrew
 GFortran for Fortran, with Homebrew numerical/runtime dependencies. It builds a
@@ -128,21 +130,26 @@ resolution, no external Homebrew loader metadata, and a declared macOS deploymen
 floor that is at least as new as every delivered Mach-O `LC_BUILD_VERSION`.
 All Mach-O mutation happens before ad-hoc code signing. The runtime is then
 tested from an isolated environment with sparse linear algebra, ARPACK, FFTW,
-HDF5, Qhull geometry, JSON, and the packaged MEX probe. The deterministic
-`featool-octave-runtime-macos-arm64.tar.zst` archive is extracted to a different
-absolute path and verified again.
+HDF5, Qhull geometry, JSON, and a MEX compiled by the packaged `mkoctfile`.
+The deterministic `featool-octave-runtime-macos-arm64.tar.zst` archive is
+extracted to a different absolute path and verified again. Hosted qualification
+also removes `/opt/homebrew` from the filesystem while rerunning the numerical
+and packaged-MEX probes, so supported runtime paths cannot silently fall back to
+the build runner's Homebrew installation.
 
 Hosted probe run `46221864133` proved the source build and numerical/MEX path
 on `macos-15`. It produced a native arm64 `octave-cli`, an installed tree of
 about 67 MiB before production pruning/closure staging, and identified the
-Homebrew/GFortran dylibs that must be bundled. The production workflow is being
-qualified separately because Mach-O relocation and signing add requirements not
-present in the source-build probe.
+Homebrew/GFortran dylibs that must be bundled. The production workflow adds
+recursive Mach-O relocation, minimum-macOS auditing, ad-hoc signing, archive
+relocation tests, and build/toolchain provenance to that source-build result.
 
-Branch/PR artifacts use ad-hoc code signatures for relocation qualification.
-They are not yet promoted by `.github/workflows/release-runtime.yml`: a public
-Gatekeeper-friendly macOS release additionally requires Developer ID signing,
-hardened-runtime/MEX library-validation policy, and Apple notarization.
+`.github/workflows/release-runtime.yml` builds and verifies the macOS arm64
+artifact alongside the Windows and Linux runtimes and publishes its archive,
+checksum, and manifest. The current standalone macOS artifact is ad-hoc signed;
+a Gatekeeper/notarization distribution can replace that signing stage with
+Developer ID signing and notarization after the MEX library-validation policy is
+qualified.
 
 ## Authenticated FEATool qualification
 

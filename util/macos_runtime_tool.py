@@ -22,7 +22,26 @@ ARTIFACT = "featool-octave-runtime-macos-arm64"
 PLATFORM = "macos-arm64"
 MANIFEST_NAME = "runtime-manifest.json"
 DEPENDENCY_DIR = Path("lib/runtime-deps")
+OCTAVE_LIBRARY_DIR = Path("lib/octave") / OCTAVE_VERSION
+OCTAVE_EXECUTABLE_RPATH = f"@executable_path/../{OCTAVE_LIBRARY_DIR.as_posix()}"
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
+HOMEBREW_BUILD_FORMULAE = (
+    "arpack",
+    "fast_float",
+    "fftw",
+    "gcc",
+    "gnu-sed",
+    "gnu-tar",
+    "hdf5",
+    "libtool",
+    "openblas",
+    "pcre2",
+    "qhull",
+    "rapidjson",
+    "readline",
+    "suite-sparse",
+    "zstd",
+)
 OCTAVE_FORTRAN_DIAGNOSTIC_SUFFIXES = (
     "/liboctave/external/ranlib/advnst.f",
     "/liboctave/external/ranlib/genbet.f",
@@ -290,7 +309,7 @@ def stage_dependency_closure(
     for path in all_root_machos:
         if not is_load_root(path):
             continue
-        inherited = () if path.resolve() == octave_cli else base_runpaths
+        inherited = base_runpaths if path.suffix in {".oct", ".mex"} else ()
         queue.append((path, path, inherited))
 
     processed_contexts: set[tuple[Path, tuple[Path, ...]]] = set()
@@ -372,12 +391,20 @@ def patch_dependency_closure(root: Path, edges: list[DependencyEdge]) -> None:
         if replacement != edge.load_command:
             run(["install_name_tool", "-change", edge.load_command, replacement, str(edge.image)])
 
+    octave_library_root = (root / OCTAVE_LIBRARY_DIR).resolve()
     for image in macho_files(root):
         if dylib_id(image) is not None:
-            run(["install_name_tool", "-id", "@loader_path/" + image.name, str(image)])
+            if image.parent.resolve() == octave_library_root:
+                identifier = "@rpath/" + image.name
+            else:
+                identifier = "@loader_path/" + image.name
+            run(["install_name_tool", "-id", identifier, str(image)])
         for entry in rpaths(image):
-            if not entry.startswith(SYSTEM_PREFIXES):
-                run(["install_name_tool", "-delete_rpath", entry, str(image)])
+            run(["install_name_tool", "-delete_rpath", entry, str(image)])
+
+    octave_cli = (root / "bin/octave-cli").resolve()
+    if octave_cli.is_file() and is_macho(octave_cli):
+        run(["install_name_tool", "-add_rpath", OCTAVE_EXECUTABLE_RPATH, str(octave_cli)])
 
 
 def ad_hoc_sign(root: Path) -> None:
@@ -385,12 +412,23 @@ def ad_hoc_sign(root: Path) -> None:
         run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(image)])
 
 
-def verify_codesign(root: Path) -> None:
+def verify_codesign(root: Path, expected_signing: str = "adhoc") -> None:
     failures: list[str] = []
     for image in macho_files(root):
         result = run(["codesign", "--verify", "--strict", "--verbose=2", str(image)], check=False)
         if result.returncode != 0:
             failures.append(f"{image.relative_to(root)}: {result.stdout.strip()} {result.stderr.strip()}")
+            continue
+        details = run(["codesign", "--display", "--verbose=4", str(image)], check=False)
+        combined = details.stdout + details.stderr
+        if details.returncode != 0:
+            failures.append(
+                f"{image.relative_to(root)}: could not inspect code signature: {combined.strip()}"
+            )
+        elif expected_signing == "adhoc" and "Signature=adhoc" not in combined:
+            failures.append(
+                f"{image.relative_to(root)}: expected ad-hoc signature, got: {combined.strip()}"
+            )
     if failures:
         raise RuntimeErrorWithContext("code signature verification failed:\n" + "\n".join(failures[:40]))
 
@@ -499,12 +537,21 @@ def audit_dependency_resolution(root: Path) -> None:
 
 def audit_loader_metadata(root: Path) -> None:
     failures: list[str] = []
+    octave_library_root = (root / OCTAVE_LIBRARY_DIR).resolve()
+    octave_cli = (root / "bin/octave-cli").resolve()
     for image in macho_files(root):
         identifier = dylib_id(image)
-        if identifier is not None and not identifier.startswith("@loader_path/"):
-            failures.append(
-                f"{image.relative_to(root)} has non-canonical install ID: {identifier}"
+        if identifier is not None:
+            expected_identifier = (
+                "@rpath/" + image.name
+                if image.parent.resolve() == octave_library_root
+                else "@loader_path/" + image.name
             )
+            if identifier != expected_identifier:
+                failures.append(
+                    f"{image.relative_to(root)} has non-canonical install ID: "
+                    f"{identifier}; expected {expected_identifier}"
+                )
         for dependency in linked_libraries(image):
             if dependency.startswith("/opt/homebrew/"):
                 failures.append(f"{image.relative_to(root)} references Homebrew: {dependency}")
@@ -512,9 +559,13 @@ def audit_loader_metadata(root: Path) -> None:
                 failures.append(
                     f"{image.relative_to(root)} has non-canonical dependency: {dependency}"
                 )
-        for entry in rpaths(image):
-            if entry.startswith("/opt/homebrew/") or entry.startswith("/Users/runner/"):
-                failures.append(f"{image.relative_to(root)} contains external rpath: {entry}")
+        entries = rpaths(image)
+        expected_rpaths = [OCTAVE_EXECUTABLE_RPATH] if image.resolve() == octave_cli else []
+        if entries != expected_rpaths:
+            failures.append(
+                f"{image.relative_to(root)} has unexpected rpaths: {entries}; "
+                f"expected {expected_rpaths}"
+            )
     if failures:
         raise RuntimeErrorWithContext("external loader metadata remains:\n" + "\n".join(failures[:40]))
 
@@ -583,6 +634,31 @@ def scan_forbidden_prefixes(
         )
 
 
+def sanitize_configured_prefix(root: Path, configured_prefix: str) -> int:
+    source = configured_prefix.encode()
+    replacement = b"/opt/featool/octave-runtime"
+    if len(source) != len(replacement):
+        raise RuntimeErrorWithContext(
+            "configured-prefix replacement length mismatch: "
+            f"{configured_prefix!r} is {len(source)} bytes, stable placeholder is "
+            f"{len(replacement)} bytes"
+        )
+
+    rewritten = 0
+    for path in sorted(root.rglob("*"), key=lambda item: item.as_posix()):
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if source not in data:
+            continue
+        path.write_bytes(data.replace(source, replacement))
+        rewritten += 1
+    return rewritten
+
+
 def manifest_entries(root: Path) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()):
@@ -643,7 +719,8 @@ def build_provenance() -> dict[str, object]:
         "runner_image_version": os.environ.get("ImageVersion", ""),
     }
     if shutil.which("brew") is not None:
-        result = run(["brew", "list", "--versions"], check=False)
+        provenance["homebrew"] = first_line(["brew", "--version"])
+        result = run(["brew", "list", "--versions", *HOMEBREW_BUILD_FORMULAE], check=False)
         if result.returncode == 0:
             provenance["homebrew_packages"] = sorted(
                 line for line in result.stdout.splitlines() if line.strip()
@@ -788,6 +865,54 @@ def run_smoke(root: Path) -> None:
                 "packaged mkoctfile produced MEX with external load paths: "
                 + ", ".join(bad_dependencies)
             )
+        bad_rpaths = [
+            entry
+            for entry in rpaths(built_mex)
+            if entry.startswith("/opt/homebrew/")
+            or entry.startswith("/private/tmp/")
+            or entry.startswith("/Users/runner/")
+        ]
+        if bad_rpaths:
+            raise RuntimeErrorWithContext(
+                "packaged mkoctfile produced MEX with external rpaths: "
+                + ", ".join(bad_rpaths)
+            )
+
+        octave_cli = (root / "bin/octave-cli").resolve()
+        executable_dir = root / "bin"
+        inherited_rpaths = tuple(
+            expanded_rpaths(
+                octave_cli,
+                root=root,
+                configured_prefix=root,
+                executable_dir=executable_dir,
+            )
+        )
+        unresolved_mex_dependencies: list[str] = []
+        for dependency in linked_libraries(built_mex):
+            if is_system_dependency(dependency):
+                continue
+            try:
+                target = resolve_dependency(
+                    dependency,
+                    source_image=built_mex,
+                    root=root,
+                    configured_prefix=root,
+                    executable_dir=executable_dir,
+                    inherited_rpaths=inherited_rpaths,
+                )
+            except RuntimeErrorWithContext as exc:
+                unresolved_mex_dependencies.append(str(exc))
+                continue
+            if not path_is_within(target, root):
+                unresolved_mex_dependencies.append(
+                    f"{dependency} resolves outside runtime: {target}"
+                )
+        if unresolved_mex_dependencies:
+            raise RuntimeErrorWithContext(
+                "packaged mkoctfile produced MEX with unresolved runtime dependencies:\n"
+                + "\n".join(unresolved_mex_dependencies)
+            )
 
         mex_expression = (
             f"addpath('{temp_root.as_posix()}');"
@@ -865,6 +990,7 @@ def prepare(args: argparse.Namespace) -> int:
     require_commands(["codesign", "file", "install_name_tool", "otool", "sw_vers", "xcodebuild"])
     edges, dependency_provenance = stage_dependency_closure(root, Path(args.configured_prefix))
     patch_dependency_closure(root, edges)
+    sanitized_prefix_files = sanitize_configured_prefix(root, args.configured_prefix)
     ensure_internal_symlinks(root)
     audit_architecture(root)
     audit_loader_metadata(root)
@@ -879,6 +1005,7 @@ def prepare(args: argparse.Namespace) -> int:
     verify_codesign(root)
     manifest = write_manifest(args, dependency_provenance, minos)
     print("runtime_prepare=pass")
+    print(f"sanitized_configured_prefix_files={sanitized_prefix_files}")
     print(f"runtime_files={manifest['payload_files']}")
     print(f"runtime_bytes={manifest['payload_bytes']}")
     print(f"runtime_dependencies={len(dependency_provenance)}")
