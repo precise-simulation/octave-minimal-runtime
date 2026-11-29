@@ -188,6 +188,55 @@ if [[ -d "$destination/bin" ]]; then
     -exec rm -rf {} +
 fi
 
+mkoctfile_real_dir="$destination/libexec/featool"
+mkoctfile_wrapper="$destination/bin/mkoctfile-$OCTAVE_VERSION"
+mkdir -p "$mkoctfile_real_dir"
+test -x "$mkoctfile_wrapper"
+rm -f "$destination/bin/mkoctfile"
+mv "$mkoctfile_wrapper" "$mkoctfile_real_dir/mkoctfile-$OCTAVE_VERSION.real"
+cat > "$mkoctfile_wrapper" <<'EOF'
+#!/bin/sh
+set -eu
+case "$0" in
+  /*) launcher_path="$0" ;;
+  *) launcher_path="$PWD/$0" ;;
+esac
+script_dir="$(CDPATH= cd -P -- "${launcher_path%/*}" && pwd)"
+runtime_root="$(CDPATH= cd -P -- "$script_dir/.." && pwd)"
+
+export OCTAVE_HOME="$runtime_root"
+export OCTAVE_EXEC_HOME="$runtime_root"
+export MACOSX_DEPLOYMENT_TARGET="@DEPLOYMENT_TARGET@"
+
+: "${CC:=/usr/bin/clang}"
+: "${CXX:=/usr/bin/clang++}"
+: "${CXXLD:=$CXX}"
+: "${F77:=gfortran}"
+: "${CPPFLAGS:= }"
+: "${LDFLAGS:=-mmacosx-version-min=@DEPLOYMENT_TARGET@ -Wl,-headerpad_max_install_names}"
+: "${BLAS_LIBS:= }"
+: "${LAPACK_LIBS:= }"
+: "${FFTW3_LDFLAGS:= }"
+: "${FFTW3F_LDFLAGS:= }"
+: "${FLIBS:= }"
+export CC CXX CXXLD F77 CPPFLAGS LDFLAGS
+export BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS FLIBS
+
+exec "$runtime_root/libexec/featool/mkoctfile-11.3.0.real" "$@"
+EOF
+python3 - "$mkoctfile_wrapper" "$deployment_target" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(
+    path.read_text(encoding="utf-8").replace("@DEPLOYMENT_TARGET@", sys.argv[2]),
+    encoding="utf-8",
+)
+PY
+chmod 0755 "$mkoctfile_wrapper"
+ln -s "mkoctfile-$OCTAVE_VERSION" "$destination/bin/mkoctfile"
+
 python3 - "$destination/include" "$source_dir" "$build_dir" <<'PY'
 from pathlib import Path
 import sys

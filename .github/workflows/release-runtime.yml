@@ -135,9 +135,33 @@ jobs:
           printf '  %s\n' "${assets[@]}"
 
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" "${assets[@]}" \
+            existing_assets="$(gh release view "$tag" \
               --repo "$GITHUB_REPOSITORY" \
-              --clobber
+              --json assets \
+              --jq '.assets[].name')"
+            upload_assets=()
+            comparison_dir="$RUNNER_TEMP/existing-release-assets"
+            mkdir -p "$comparison_dir"
+            for asset in "${assets[@]}"; do
+              name="$(basename "$asset")"
+              if grep -Fqx "$name" <<<"$existing_assets"; then
+                gh release download "$tag" \
+                  --repo "$GITHUB_REPOSITORY" \
+                  --pattern "$name" \
+                  --dir "$comparison_dir"
+                if ! cmp "$asset" "$comparison_dir/$name"; then
+                  printf 'error: refusing to replace existing release asset with different bytes: %s\n' \
+                    "$name" >&2
+                  exit 1
+                fi
+              else
+                upload_assets+=("$asset")
+              fi
+            done
+            if (( ${#upload_assets[@]} > 0 )); then
+              gh release upload "$tag" "${upload_assets[@]}" \
+                --repo "$GITHUB_REPOSITORY"
+            fi
           else
             extra=()
             if [[ "$tag" =~ -(alpha|beta|rc|test)([.-]|$) ]]; then

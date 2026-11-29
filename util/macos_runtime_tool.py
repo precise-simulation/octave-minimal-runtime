@@ -836,13 +836,38 @@ def run_smoke(root: Path) -> None:
 
         built_mex = temp_root / "octave_runtime_mex_probe.mex"
         compile_environment = dict(environment)
-        compile_environment.update(
-            {
-                "OCTAVE_HOME": str(root),
-                "OCTAVE_EXEC_HOME": str(root),
-                "PATH": f"{root / 'bin'}:/usr/bin:/bin",
-            }
+        compile_environment["PATH"] = f"{root / 'bin'}:/usr/bin:/bin"
+        configuration_variables = (
+            "CPPFLAGS",
+            "LDFLAGS",
+            "F77",
+            "FLIBS",
+            "BLAS_LIBS",
+            "LAPACK_LIBS",
+            "FFTW3_LDFLAGS",
+            "FFTW3F_LDFLAGS",
         )
+        for variable in configuration_variables:
+            result = run([str(mkoctfile), "-p", variable], env=compile_environment)
+            value = result.stdout.strip()
+            if "/opt/homebrew" in value:
+                raise RuntimeErrorWithContext(
+                    f"packaged mkoctfile {variable} leaks Homebrew path: {value}"
+                )
+        expected_configuration = {
+            "CC": "/usr/bin/clang",
+            "CXX": "/usr/bin/clang++",
+            "CXXLD": "/usr/bin/clang++",
+            "OCTAVE_HOME": str(root),
+            "OCTAVE_EXEC_HOME": str(root),
+        }
+        for variable, expected_value in expected_configuration.items():
+            result = run([str(mkoctfile), "-p", variable], env=compile_environment)
+            value = result.stdout.strip()
+            if value != expected_value:
+                raise RuntimeErrorWithContext(
+                    f"packaged mkoctfile {variable} mismatch: expected {expected_value!r}, got {value!r}"
+                )
         result = run(
             [str(mkoctfile), "--mex", str(mex_source), "-o", str(built_mex)],
             env=compile_environment,

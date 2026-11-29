@@ -125,6 +125,12 @@ derive the recursive Mach-O closure. Non-system dylibs are copied into
 to direct `@loader_path` references so the shipped runtime does not depend on
 Homebrew or `DYLD_*` environment variables.
 
+The delivered `mkoctfile` entry point is a relocatable wrapper around Octave's
+versioned tool. It derives `OCTAVE_HOME` from its own location, defaults C/C++
+compilation to `/usr/bin/clang` and `/usr/bin/clang++`, and removes the Homebrew
+include/library defaults captured during the source build. A Fortran compiler is
+not bundled; callers that need Fortran MEX compilation must provide one explicitly.
+
 Verification requires arm64-only Mach-O files, internal symlinks and dependency
 resolution, no external Homebrew loader metadata, and a declared macOS deployment
 floor that is at least as new as every delivered Mach-O `LC_BUILD_VERSION`.
@@ -136,6 +142,9 @@ extracted to a different absolute path and verified again. Hosted qualification
 also removes `/opt/homebrew` from the filesystem while rerunning the numerical
 and packaged-MEX probes, so supported runtime paths cannot silently fall back to
 the build runner's Homebrew installation.
+Manual or reusable workflow calls can set `compare_run_id` to a prior successful
+run of the same commit; a separate determinism job then requires the archive and
+manifest bytes to match exactly.
 
 Hosted probe run `46221864133` proved the source build and numerical/MEX path
 on `macos-15`. It produced a native arm64 `octave-cli`, an installed tree of
@@ -149,7 +158,9 @@ artifact alongside the Windows and Linux runtimes and publishes its archive,
 checksum, and manifest. The current standalone macOS artifact is ad-hoc signed;
 a Gatekeeper/notarization distribution can replace that signing stage with
 Developer ID signing and notarization after the MEX library-validation policy is
-qualified.
+qualified. If a release tag already exists, publication compares same-named
+assets byte-for-byte and refuses to replace an existing asset with different
+content.
 
 ## Authenticated FEATool qualification
 

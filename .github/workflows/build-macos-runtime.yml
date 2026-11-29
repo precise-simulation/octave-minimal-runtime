@@ -2,7 +2,19 @@ name: Build macOS arm64 runtime
 
 on:
   workflow_call:
+    inputs:
+      compare_run_id:
+        description: Optional prior successful run ID for hosted determinism comparison
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
+    inputs:
+      compare_run_id:
+        description: Optional prior successful run ID for hosted determinism comparison
+        required: false
+        type: string
+        default: ''
   push:
     branches:
       - main
@@ -214,11 +226,28 @@ jobs:
             PATH="$runtime/bin:/usr/bin:/bin" \
             LANG=C \
             LC_ALL=C \
-            OCTAVE_HOME="$runtime" \
-            OCTAVE_EXEC_HOME="$runtime" \
             "$runtime/bin/mkoctfile" \
             --mex "$runtime/share/featool/qualification/octave_runtime_mex_probe.c" \
             -o "$mex"
+          for config_var in CPPFLAGS LDFLAGS F77 FLIBS BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS; do
+            config_value="$(env -i \
+              HOME="$home" \
+              PATH="$runtime/bin:/usr/bin:/bin" \
+              LANG=C \
+              LC_ALL=C \
+              "$runtime/bin/mkoctfile" -p "$config_var")"
+            if [[ "$config_value" == *'/opt/homebrew'* ]]; then
+              printf 'error: packaged mkoctfile %s leaks Homebrew path: %s\n' \
+                "$config_var" "$config_value" >&2
+              exit 1
+            fi
+          done
+          test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
+            "$runtime/bin/mkoctfile" -p CC)" = /usr/bin/clang
+          test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
+            "$runtime/bin/mkoctfile" -p CXX)" = /usr/bin/clang++
+          test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
+            "$runtime/bin/mkoctfile" -p OCTAVE_HOME)" = "$runtime"
           file "$mex"
           otool -L "$mex"
           env -i \
@@ -246,5 +275,80 @@ jobs:
             artifacts/macos-build-baseline.txt
             artifacts/macos-build-packages.txt
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  determinism:
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.compare_run_id != '' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Download current macOS arm64 runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-arm64
+          path: ${{ runner.temp }}/determinism/current
+
+      - name: Download comparison run macOS arm64 runtime
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE_RUN_ID: ${{ inputs.compare_run_id }}
+        run: |
+          set -euxo pipefail
+          metadata="$(gh run view "$COMPARE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json headSha,status,conclusion,workflowName,url)"
+          printf '%s\n' "$metadata" | tee "$RUNNER_TEMP/determinism-compare-run.json"
+          test "$(jq -r .headSha <<<"$metadata")" = "$GITHUB_SHA"
+          test "$(jq -r .status <<<"$metadata")" = completed
+          test "$(jq -r .conclusion <<<"$metadata")" = success
+          test "$(jq -r .workflowName <<<"$metadata")" = 'Build macOS arm64 runtime'
+          mkdir -p "$RUNNER_TEMP/determinism/previous"
+          gh run download "$COMPARE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name featool-octave-runtime-macos-arm64 \
+            --dir "$RUNNER_TEMP/determinism/previous"
+
+      - name: Compare fresh hosted build outputs
+        shell: bash
+        env:
+          COMPARE_RUN_ID: ${{ inputs.compare_run_id }}
+        run: |
+          set -euxo pipefail
+          current="$RUNNER_TEMP/determinism/current"
+          previous="$RUNNER_TEMP/determinism/previous"
+          evidence="$RUNNER_TEMP/determinism/evidence"
+          mkdir -p "$evidence"
+          cp "$RUNNER_TEMP/determinism-compare-run.json" "$evidence/comparison-run.json"
+
+          for directory in "$current" "$previous"; do
+            (
+              cd "$directory"
+              sha256sum --check --strict featool-octave-runtime-macos-arm64.tar.zst.sha256
+            )
+          done
+
+          current_sha="$(sha256sum "$current/featool-octave-runtime-macos-arm64.tar.zst" | awk '{print $1}')"
+          previous_sha="$(sha256sum "$previous/featool-octave-runtime-macos-arm64.tar.zst" | awk '{print $1}')"
+          printf 'current_run=%s\ncomparison_run=%s\ncurrent_sha256=%s\ncomparison_sha256=%s\n' \
+            "$GITHUB_RUN_ID" "$COMPARE_RUN_ID" "$current_sha" "$previous_sha" \
+            | tee "$evidence/comparison.txt"
+          test "$current_sha" = "$previous_sha"
+          cmp \
+            "$current/featool-octave-runtime-macos-arm64.manifest.json" \
+            "$previous/featool-octave-runtime-macos-arm64.manifest.json"
+          printf 'archive_identity=pass\nmanifest_identity=pass\n' \
+            | tee -a "$evidence/comparison.txt"
+
+      - name: Upload determinism evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-runtime-macos-arm64-determinism-evidence
+          path: ${{ runner.temp }}/determinism/evidence
+          if-no-files-found: warn
           compression-level: 0
           retention-days: 7
