@@ -107,6 +107,64 @@ manifest records 259 installed `dpkg` package/version entries. Maximum required
 symbol versions are `GLIBC_2.35`, `GLIBCXX_3.4.30`, `CXXABI_1.3.9`, and
 `GCC_4.3.0`.
 
+## macOS Apple Silicon headless source build
+
+`.github/workflows/build-macos-runtime.yml` builds GNU Octave 11.3.0 from the
+same pinned source release on the standard GitHub-hosted `macos-15` Apple
+Silicon runner. The current checkpoint targets arm64 macOS 15 and is headless:
+Java, Qt, FLTK, OpenGL, ImageMagick, documentation, and static libraries are
+excluded from the delivered runtime. The Octave headers plus `mkoctfile` and
+`octave-config` are retained so downstream MEX modules can be compiled against
+the packaged runtime.
+
+`util/build_octave_runtime_macos.sh` uses Apple Clang for C/C++ and Homebrew
+GFortran for Fortran, with Homebrew numerical/runtime dependencies. It builds a
+qualification MEX before pruning, then calls `util/macos_runtime_tool.py` to
+derive the recursive Mach-O closure. Non-system dylibs are copied into
+`lib/runtime-deps`; non-system load commands and dylib install IDs are rewritten
+to direct `@loader_path` references so the shipped runtime does not depend on
+Homebrew or `DYLD_*` environment variables.
+
+The delivered `mkoctfile` entry point is a relocatable wrapper around Octave's
+versioned tool. It derives `OCTAVE_HOME` from its own location, defaults C/C++
+compilation to `/usr/bin/clang` and `/usr/bin/clang++`, and removes the Homebrew
+include/library defaults captured during the source build. A Fortran compiler is
+not bundled; callers that need Fortran MEX compilation must provide one explicitly.
+`octave-config` is wrapped the same way so its include and library paths follow
+the extracted runtime instead of the configured build prefix.
+
+Verification requires arm64-only Mach-O files, internal symlinks and dependency
+resolution, no external Homebrew loader metadata, and a declared macOS deployment
+floor that is at least as new as every delivered Mach-O `LC_BUILD_VERSION`.
+All Mach-O mutation happens before ad-hoc code signing. The runtime is then
+tested from an isolated environment with sparse linear algebra, ARPACK, FFTW,
+HDF5, Qhull geometry, JSON, and both MEX and `.oct` modules compiled by the
+packaged `mkoctfile`.
+The deterministic `featool-octave-runtime-macos-arm64.tar.zst` archive is
+extracted to a different absolute path and verified again. Hosted qualification
+also removes `/opt/homebrew` from the filesystem while rerunning the numerical
+and packaged-MEX probes, so supported runtime paths cannot silently fall back to
+the build runner's Homebrew installation.
+Manual or reusable workflow calls can set `compare_run_id` to a prior successful
+run of the same commit; a separate determinism job then requires the archive and
+manifest bytes to match exactly.
+
+Hosted probe run `46221864133` proved the source build and numerical/MEX path
+on `macos-15`. It produced a native arm64 `octave-cli`, an installed tree of
+about 67 MiB before production pruning/closure staging, and identified the
+Homebrew/GFortran dylibs that must be bundled. The production workflow adds
+recursive Mach-O relocation, minimum-macOS auditing, ad-hoc signing, archive
+relocation tests, and build/toolchain provenance to that source-build result.
+
+`.github/workflows/release-runtime.yml` builds and verifies the macOS arm64
+artifact alongside the Windows and Linux runtimes and publishes its archive,
+checksum, and manifest. The current standalone macOS artifact is ad-hoc signed;
+a Gatekeeper/notarization distribution can replace that signing stage with
+Developer ID signing and notarization after the MEX library-validation policy is
+qualified. If a release tag already exists, publication compares same-named
+assets byte-for-byte and refuses to replace an existing asset with different
+content.
+
 ## Authenticated FEATool qualification
 
 Manual workflow dispatches can enable `qualify_featool`. The optional
