@@ -108,6 +108,7 @@ jobs:
           assert macos_manifest['observed_max_macos_minos'] == '15.0'
           assert macos_manifest['signing'] == 'adhoc'
           assert macos_manifest['runtime_layout']['mkoctfile'] == 'bin/mkoctfile'
+          assert macos_manifest['runtime_layout']['octave_config'] == 'bin/octave-config'
           PY
 
       - name: Publish release assets

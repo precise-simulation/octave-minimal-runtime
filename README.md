@@ -130,6 +130,8 @@ versioned tool. It derives `OCTAVE_HOME` from its own location, defaults C/C++
 compilation to `/usr/bin/clang` and `/usr/bin/clang++`, and removes the Homebrew
 include/library defaults captured during the source build. A Fortran compiler is
 not bundled; callers that need Fortran MEX compilation must provide one explicitly.
+`octave-config` is wrapped the same way so its include and library paths follow
+the extracted runtime instead of the configured build prefix.
 
 Verification requires arm64-only Mach-O files, internal symlinks and dependency
 resolution, no external Homebrew loader metadata, and a declared macOS deployment

@@ -765,6 +765,7 @@ def write_manifest(
             "launcher": "bin/featool-octave",
             "octave_cli": "bin/octave-cli",
             "mkoctfile": "bin/mkoctfile",
+            "octave_config": "bin/octave-config",
             "dependency_dir": DEPENDENCY_DIR.as_posix(),
             "qualification_dir": "share/featool/qualification",
         },
@@ -804,6 +805,9 @@ def run_smoke(root: Path) -> None:
     mkoctfile = root / "bin/mkoctfile"
     if not mkoctfile.is_file():
         raise RuntimeErrorWithContext(f"packaged mkoctfile is missing: {mkoctfile}")
+    octave_config = root / "bin/octave-config"
+    if not octave_config.is_file():
+        raise RuntimeErrorWithContext(f"packaged octave-config is missing: {octave_config}")
     qualification = root / "share/featool/qualification"
     mex_source = qualification / "octave_runtime_mex_probe.c"
     if not mex_source.is_file():
@@ -846,6 +850,8 @@ def run_smoke(root: Path) -> None:
             "LAPACK_LIBS",
             "FFTW3_LDFLAGS",
             "FFTW3F_LDFLAGS",
+            "OCT_LINK_OPTS",
+            "OCTAVE_LINK_OPTS",
         )
         for variable in configuration_variables:
             result = run([str(mkoctfile), "-p", variable], env=compile_environment)
@@ -867,6 +873,18 @@ def run_smoke(root: Path) -> None:
             if value != expected_value:
                 raise RuntimeErrorWithContext(
                     f"packaged mkoctfile {variable} mismatch: expected {expected_value!r}, got {value!r}"
+                )
+        octave_config_expected = {
+            "OCTINCLUDEDIR": str(root / f"include/octave-{OCTAVE_VERSION}/octave"),
+            "OCTLIBDIR": str(root / f"lib/octave/{OCTAVE_VERSION}"),
+        }
+        for variable, expected_value in octave_config_expected.items():
+            result = run([str(octave_config), "-p", variable], env=compile_environment)
+            value = result.stdout.strip()
+            if value != expected_value:
+                raise RuntimeErrorWithContext(
+                    f"packaged octave-config {variable} mismatch: "
+                    f"expected {expected_value!r}, got {value!r}"
                 )
         result = run(
             [str(mkoctfile), "--mex", str(mex_source), "-o", str(built_mex)],

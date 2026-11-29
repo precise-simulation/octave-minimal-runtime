@@ -229,7 +229,7 @@ jobs:
             "$runtime/bin/mkoctfile" \
             --mex "$runtime/share/featool/qualification/octave_runtime_mex_probe.c" \
             -o "$mex"
-          for config_var in CPPFLAGS LDFLAGS F77 FLIBS BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS; do
+          for config_var in CPPFLAGS LDFLAGS F77 FLIBS BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS OCT_LINK_OPTS OCTAVE_LINK_OPTS; do
             config_value="$(env -i \
               HOME="$home" \
               PATH="$runtime/bin:/usr/bin:/bin" \
@@ -248,6 +248,12 @@ jobs:
             "$runtime/bin/mkoctfile" -p CXX)" = /usr/bin/clang++
           test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
             "$runtime/bin/mkoctfile" -p OCTAVE_HOME)" = "$runtime"
+          test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
+            "$runtime/bin/octave-config" -p OCTINCLUDEDIR)" = \
+            "$runtime/include/octave-$OCTAVE_VERSION/octave"
+          test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
+            "$runtime/bin/octave-config" -p OCTLIBDIR)" = \
+            "$runtime/lib/octave/$OCTAVE_VERSION"
           file "$mex"
           otool -L "$mex"
           env -i \
@@ -279,7 +285,7 @@ jobs:
           retention-days: 7
 
   determinism:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.compare_run_id != '' }}
+    if: ${{ inputs.compare_run_id != '' }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15

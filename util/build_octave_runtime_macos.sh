@@ -219,8 +219,11 @@ export MACOSX_DEPLOYMENT_TARGET="@DEPLOYMENT_TARGET@"
 : "${FFTW3_LDFLAGS:= }"
 : "${FFTW3F_LDFLAGS:= }"
 : "${FLIBS:= }"
+: "${OCT_LINK_OPTS:= }"
+: "${OCTAVE_LINK_OPTS:= }"
 export CC CXX CXXLD F77 CPPFLAGS LDFLAGS
 export BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS FLIBS
+export OCT_LINK_OPTS OCTAVE_LINK_OPTS
 
 exec "$runtime_root/libexec/featool/mkoctfile-11.3.0.real" "$@"
 EOF
@@ -236,6 +239,26 @@ path.write_text(
 PY
 chmod 0755 "$mkoctfile_wrapper"
 ln -s "mkoctfile-$OCTAVE_VERSION" "$destination/bin/mkoctfile"
+
+octave_config_wrapper="$destination/bin/octave-config-$OCTAVE_VERSION"
+test -x "$octave_config_wrapper"
+rm -f "$destination/bin/octave-config"
+mv "$octave_config_wrapper" "$mkoctfile_real_dir/octave-config-$OCTAVE_VERSION.real"
+cat > "$octave_config_wrapper" <<'EOF'
+#!/bin/sh
+set -eu
+case "$0" in
+  /*) launcher_path="$0" ;;
+  *) launcher_path="$PWD/$0" ;;
+esac
+script_dir="$(CDPATH= cd -P -- "${launcher_path%/*}" && pwd)"
+runtime_root="$(CDPATH= cd -P -- "$script_dir/.." && pwd)"
+export OCTAVE_HOME="$runtime_root"
+export OCTAVE_EXEC_HOME="$runtime_root"
+exec "$runtime_root/libexec/featool/octave-config-11.3.0.real" "$@"
+EOF
+chmod 0755 "$octave_config_wrapper"
+ln -s "octave-config-$OCTAVE_VERSION" "$destination/bin/octave-config"
 
 python3 - "$destination/include" "$source_dir" "$build_dir" <<'PY'
 from pathlib import Path
