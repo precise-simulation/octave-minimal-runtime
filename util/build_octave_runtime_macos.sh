@@ -108,11 +108,12 @@ export CXX=clang++
 export FC="$gfortran"
 export F77="$gfortran"
 export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
-common_flags="-O2 -g0 -mmacosx-version-min=$deployment_target"
-export CFLAGS="$common_flags"
-export CXXFLAGS="$common_flags"
-export FFLAGS="$common_flags"
-export FCFLAGS="$common_flags"
+configure_flags="-O2 -g0 -mmacosx-version-min=$deployment_target"
+compile_flags="$configure_flags -ffile-prefix-map=$source_dir=/usr/src/octave-$OCTAVE_VERSION -fmacro-prefix-map=$source_dir=/usr/src/octave-$OCTAVE_VERSION -fdebug-prefix-map=$source_dir=/usr/src/octave-$OCTAVE_VERSION -ffile-prefix-map=$build_dir=/usr/src/octave-build -fmacro-prefix-map=$build_dir=/usr/src/octave-build -fdebug-prefix-map=$build_dir=/usr/src/octave-build"
+export CFLAGS="$configure_flags"
+export CXXFLAGS="$configure_flags"
+export FFLAGS="$configure_flags"
+export FCFLAGS="$configure_flags"
 export CPPFLAGS="-I$fast_float_prefix/include -I$hdf5_prefix/include -I$rapidjson_prefix/include -I$readline_prefix/include -I$suitesparse_prefix/include"
 export LDFLAGS="-mmacosx-version-min=$deployment_target -Wl,-headerpad_max_install_names -L$hdf5_prefix/lib -L$openblas_prefix/lib -L$readline_prefix/lib"
 export BLAS_LIBS="-L$openblas_prefix/lib -lopenblas"
@@ -147,7 +148,7 @@ printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
 
 pushd "$object_dir" >/dev/null
 "$canonical_source_dir/configure" "${configure_args[@]}" 2>&1 | tee "$build_dir/configure.out"
-make -j"$jobs"
+make -j"$jobs" CFLAGS="$compile_flags" CXXFLAGS="$compile_flags" FFLAGS="$compile_flags" FCFLAGS="$compile_flags"
 make install
 popd >/dev/null
 test -x "$CONFIGURED_PREFIX/bin/octave-cli"
