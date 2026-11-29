@@ -138,7 +138,8 @@ resolution, no external Homebrew loader metadata, and a declared macOS deploymen
 floor that is at least as new as every delivered Mach-O `LC_BUILD_VERSION`.
 All Mach-O mutation happens before ad-hoc code signing. The runtime is then
 tested from an isolated environment with sparse linear algebra, ARPACK, FFTW,
-HDF5, Qhull geometry, JSON, and a MEX compiled by the packaged `mkoctfile`.
+HDF5, Qhull geometry, JSON, and both MEX and `.oct` modules compiled by the
+packaged `mkoctfile`.
 The deterministic `featool-octave-runtime-macos-arm64.tar.zst` archive is
 extracted to a different absolute path and verified again. Hosted qualification
 also removes `/opt/homebrew` from the filesystem while rerunning the numerical

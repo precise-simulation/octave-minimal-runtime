@@ -162,6 +162,18 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   if (nlhs) plhs[0] = mxCreateDoubleScalar(x + 1.0);
 }
 EOF
+cat > "$probe_dir/octave_runtime_oct_probe.cc" <<'EOF'
+#include <octave/oct.h>
+#include <optional>
+DEFUN_DLD (octave_runtime_oct_probe, args, nargout, "")
+{
+  (void) nargout;
+  std::optional<double> x;
+  if (args.length ())
+    x = args(0).double_value ();
+  return ovl (x.value_or (0.0) + 1.0);
+}
+EOF
 "$CONFIGURED_PREFIX/bin/mkoctfile" --mex "$probe_dir/octave_runtime_mex_probe.c" -o "$probe_dir/octave_runtime_mex_probe.mex"
 strip -x "$probe_dir/octave_runtime_mex_probe.mex"
 
@@ -172,6 +184,7 @@ qualification_dir="$destination/share/featool/qualification"
 mkdir -p "$qualification_dir"
 cp "$probe_dir/octave_runtime_mex_probe.c" "$qualification_dir/octave_runtime_mex_probe.c"
 cp "$probe_dir/octave_runtime_mex_probe.mex" "$qualification_dir/octave_runtime_mex_probe.mex"
+cp "$probe_dir/octave_runtime_oct_probe.cc" "$qualification_dir/octave_runtime_oct_probe.cc"
 
 rm -rf "$destination/share/doc" "$destination/share/info" "$destination/share/man" "$destination/share/applications" "$destination/share/icons" "$destination/share/metainfo" "$destination/share/octave/$OCTAVE_VERSION/doc" "$destination/share/octave/$OCTAVE_VERSION/etc/tests" "$destination/share/octave/$OCTAVE_VERSION/fonts" "$destination/share/octave/$OCTAVE_VERSION/locale"
 find "$destination" -type f \( -name '*.a' -o -name '*.la' \) -delete
@@ -211,6 +224,7 @@ export MACOSX_DEPLOYMENT_TARGET="@DEPLOYMENT_TARGET@"
 : "${CC:=/usr/bin/clang}"
 : "${CXX:=/usr/bin/clang++}"
 : "${CXXLD:=$CXX}"
+: "${CXXFLAGS:=-O2 -g0 -mmacosx-version-min=@DEPLOYMENT_TARGET@ -std=gnu++17}"
 : "${F77:=gfortran}"
 : "${CPPFLAGS:= }"
 : "${LDFLAGS:=-mmacosx-version-min=@DEPLOYMENT_TARGET@ -Wl,-headerpad_max_install_names}"
@@ -220,10 +234,11 @@ export MACOSX_DEPLOYMENT_TARGET="@DEPLOYMENT_TARGET@"
 : "${FFTW3F_LDFLAGS:= }"
 : "${FLIBS:= }"
 : "${OCT_LINK_OPTS:= }"
+: "${OCT_LINK_DEPS:= }"
 : "${OCTAVE_LINK_OPTS:= }"
-export CC CXX CXXLD F77 CPPFLAGS LDFLAGS
+export CC CXX CXXLD CXXFLAGS F77 CPPFLAGS LDFLAGS
 export BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS FLIBS
-export OCT_LINK_OPTS OCTAVE_LINK_OPTS
+export OCT_LINK_OPTS OCT_LINK_DEPS OCTAVE_LINK_OPTS
 
 exec "$runtime_root/libexec/featool/mkoctfile-11.3.0.real" "$@"
 EOF

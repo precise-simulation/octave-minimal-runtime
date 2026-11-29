@@ -196,6 +196,7 @@ jobs:
           test -x "$runtime/bin/featool-octave"
           test -x "$runtime/bin/mkoctfile"
           test -f "$runtime/share/featool/qualification/octave_runtime_mex_probe.c"
+          test -f "$runtime/share/featool/qualification/octave_runtime_oct_probe.cc"
           printf '%s\n' "error('ambient user startup file was loaded');" > "$home/.octaverc"
 
           homebrew_prefix="$(brew --prefix)"
@@ -229,7 +230,16 @@ jobs:
             "$runtime/bin/mkoctfile" \
             --mex "$runtime/share/featool/qualification/octave_runtime_mex_probe.c" \
             -o "$mex"
-          for config_var in CPPFLAGS LDFLAGS F77 FLIBS BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS OCT_LINK_OPTS OCTAVE_LINK_OPTS; do
+          oct="$RUNNER_TEMP/octave_runtime_oct_probe.oct"
+          env -i \
+            HOME="$home" \
+            PATH="$runtime/bin:/usr/bin:/bin" \
+            LANG=C \
+            LC_ALL=C \
+            "$runtime/bin/mkoctfile" \
+            "$runtime/share/featool/qualification/octave_runtime_oct_probe.cc" \
+            -o "$oct"
+          for config_var in CPPFLAGS CXXFLAGS LDFLAGS F77 FLIBS BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS OCT_LINK_OPTS OCT_LINK_DEPS OCTAVE_LINK_OPTS; do
             config_value="$(env -i \
               HOME="$home" \
               PATH="$runtime/bin:/usr/bin:/bin" \
@@ -247,6 +257,9 @@ jobs:
           test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
             "$runtime/bin/mkoctfile" -p CXX)" = /usr/bin/clang++
           test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
+            "$runtime/bin/mkoctfile" -p CXXFLAGS)" = \
+            "-O2 -g0 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=gnu++17"
+          test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
             "$runtime/bin/mkoctfile" -p OCTAVE_HOME)" = "$runtime"
           test "$(env -i HOME="$home" PATH="$runtime/bin:/usr/bin:/bin" LANG=C LC_ALL=C \
             "$runtime/bin/octave-config" -p OCTINCLUDEDIR)" = \
@@ -256,6 +269,8 @@ jobs:
             "$runtime/lib/octave/$OCTAVE_VERSION"
           file "$mex"
           otool -L "$mex"
+          file "$oct"
+          otool -L "$oct"
           env -i \
             HOME="$home" \
             PATH="/usr/bin:/bin" \
@@ -263,7 +278,7 @@ jobs:
             LC_ALL=C \
             "$runtime/bin/featool-octave" \
             --quiet \
-            --eval "addpath('$RUNNER_TEMP'); y=octave_runtime_no_homebrew_probe(41); assert(y==42); disp('MACOS_NO_HOMEBREW_MEX=pass')"
+            --eval "addpath('$RUNNER_TEMP'); y=octave_runtime_no_homebrew_probe(41); assert(y==42); z=octave_runtime_oct_probe(41); assert(z==42); disp('MACOS_NO_HOMEBREW_MEX=pass'); disp('MACOS_NO_HOMEBREW_OCT=pass')"
 
           restore_homebrew
           trap - EXIT
@@ -304,14 +319,15 @@ jobs:
           COMPARE_RUN_ID: ${{ inputs.compare_run_id }}
         run: |
           set -euxo pipefail
+          evidence="$RUNNER_TEMP/determinism/evidence"
+          mkdir -p "$evidence" "$RUNNER_TEMP/determinism/previous"
           metadata="$(gh run view "$COMPARE_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
             --json headSha,status,conclusion,url)"
-          printf '%s\n' "$metadata" | tee "$RUNNER_TEMP/determinism-compare-run.json"
+          printf '%s\n' "$metadata" | tee "$evidence/comparison-run.json"
           test "$(jq -r .headSha <<<"$metadata")" = "$GITHUB_SHA"
           test "$(jq -r .status <<<"$metadata")" = completed
           test "$(jq -r .conclusion <<<"$metadata")" = success
-          mkdir -p "$RUNNER_TEMP/determinism/previous"
           gh run download "$COMPARE_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
             --name featool-octave-runtime-macos-arm64 \
@@ -327,7 +343,6 @@ jobs:
           previous="$RUNNER_TEMP/determinism/previous"
           evidence="$RUNNER_TEMP/determinism/evidence"
           mkdir -p "$evidence"
-          cp "$RUNNER_TEMP/determinism-compare-run.json" "$evidence/comparison-run.json"
 
           for directory in "$current" "$previous"; do
             (

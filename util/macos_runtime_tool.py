@@ -812,6 +812,9 @@ def run_smoke(root: Path) -> None:
     mex_source = qualification / "octave_runtime_mex_probe.c"
     if not mex_source.is_file():
         raise RuntimeErrorWithContext(f"packaged MEX probe source is missing: {mex_source}")
+    oct_source = qualification / "octave_runtime_oct_probe.cc"
+    if not oct_source.is_file():
+        raise RuntimeErrorWithContext(f"packaged .oct probe source is missing: {oct_source}")
     with tempfile.TemporaryDirectory(prefix="featool-octave-macos-smoke-") as temp:
         temp_root = Path(temp)
         home = temp_root / "home"
@@ -843,6 +846,7 @@ def run_smoke(root: Path) -> None:
         compile_environment["PATH"] = f"{root / 'bin'}:/usr/bin:/bin"
         configuration_variables = (
             "CPPFLAGS",
+            "CXXFLAGS",
             "LDFLAGS",
             "F77",
             "FLIBS",
@@ -851,6 +855,7 @@ def run_smoke(root: Path) -> None:
             "FFTW3_LDFLAGS",
             "FFTW3F_LDFLAGS",
             "OCT_LINK_OPTS",
+            "OCT_LINK_DEPS",
             "OCTAVE_LINK_OPTS",
         )
         for variable in configuration_variables:
@@ -874,6 +879,11 @@ def run_smoke(root: Path) -> None:
                 raise RuntimeErrorWithContext(
                     f"packaged mkoctfile {variable} mismatch: expected {expected_value!r}, got {value!r}"
                 )
+        cxxflags = run([str(mkoctfile), "-p", "CXXFLAGS"], env=compile_environment).stdout.strip()
+        if "-std=gnu++17" not in cxxflags:
+            raise RuntimeErrorWithContext(
+                f"packaged mkoctfile CXXFLAGS do not require C++17: {cxxflags}"
+            )
         octave_config_expected = {
             "OCTINCLUDEDIR": str(root / f"include/octave-{OCTAVE_VERSION}/octave"),
             "OCTLIBDIR": str(root / f"lib/octave/{OCTAVE_VERSION}"),
@@ -924,6 +934,47 @@ def run_smoke(root: Path) -> None:
                 + ", ".join(bad_rpaths)
             )
 
+        built_oct = temp_root / "octave_runtime_oct_probe.oct"
+        result = run(
+            [str(mkoctfile), str(oct_source), "-o", str(built_oct)],
+            env=compile_environment,
+            check=False,
+        )
+        combined = result.stdout + result.stderr
+        if result.returncode != 0 or not built_oct.is_file():
+            raise RuntimeErrorWithContext(
+                f"packaged mkoctfile .oct build failed ({result.returncode})\n{combined}"
+            )
+        description = run(["file", "-b", str(built_oct)]).stdout.strip()
+        if "Mach-O" not in description or "arm64" not in description or "x86_64" in description:
+            raise RuntimeErrorWithContext(
+                f"packaged mkoctfile produced unexpected .oct module: {description}"
+            )
+        bad_oct_dependencies = [
+            dependency
+            for dependency in linked_libraries(built_oct)
+            if dependency.startswith("/opt/homebrew/")
+            or dependency.startswith("/private/tmp/")
+            or dependency.startswith("/Users/runner/")
+        ]
+        if bad_oct_dependencies:
+            raise RuntimeErrorWithContext(
+                "packaged mkoctfile produced .oct with external load paths: "
+                + ", ".join(bad_oct_dependencies)
+            )
+        bad_oct_rpaths = [
+            entry
+            for entry in rpaths(built_oct)
+            if entry.startswith("/opt/homebrew/")
+            or entry.startswith("/private/tmp/")
+            or entry.startswith("/Users/runner/")
+        ]
+        if bad_oct_rpaths:
+            raise RuntimeErrorWithContext(
+                "packaged mkoctfile produced .oct with external rpaths: "
+                + ", ".join(bad_oct_rpaths)
+            )
+
         octave_cli = (root / "bin/octave-cli").resolve()
         executable_dir = root / "bin"
         inherited_rpaths = tuple(
@@ -959,6 +1010,31 @@ def run_smoke(root: Path) -> None:
                 "packaged mkoctfile produced MEX with unresolved runtime dependencies:\n"
                 + "\n".join(unresolved_mex_dependencies)
             )
+        unresolved_oct_dependencies: list[str] = []
+        for dependency in linked_libraries(built_oct):
+            if is_system_dependency(dependency):
+                continue
+            try:
+                target = resolve_dependency(
+                    dependency,
+                    source_image=built_oct,
+                    root=root,
+                    configured_prefix=root,
+                    executable_dir=executable_dir,
+                    inherited_rpaths=inherited_rpaths,
+                )
+            except RuntimeErrorWithContext as exc:
+                unresolved_oct_dependencies.append(str(exc))
+                continue
+            if not path_is_within(target, root):
+                unresolved_oct_dependencies.append(
+                    f"{dependency} resolves outside runtime: {target}"
+                )
+        if unresolved_oct_dependencies:
+            raise RuntimeErrorWithContext(
+                "packaged mkoctfile produced .oct with unresolved runtime dependencies:\n"
+                + "\n".join(unresolved_oct_dependencies)
+            )
 
         mex_expression = (
             f"addpath('{temp_root.as_posix()}');"
@@ -970,6 +1046,17 @@ def run_smoke(root: Path) -> None:
         if result.returncode != 0 or "MACOS_RUNTIME_MEX_SMOKE=pass" not in combined:
             raise RuntimeErrorWithContext(
                 f"MEX relocation smoke failed ({result.returncode})\n{combined}"
+            )
+        oct_expression = (
+            f"addpath('{temp_root.as_posix()}');"
+            "y=octave_runtime_oct_probe(41);assert(y==42);"
+            "disp('MACOS_RUNTIME_OCT_SMOKE=pass')"
+        )
+        result = run([str(launcher), "--quiet", "--eval", oct_expression], env=environment, check=False)
+        combined = result.stdout + result.stderr
+        if result.returncode != 0 or "MACOS_RUNTIME_OCT_SMOKE=pass" not in combined:
+            raise RuntimeErrorWithContext(
+                f".oct relocation smoke failed ({result.returncode})\n{combined}"
             )
 
 
