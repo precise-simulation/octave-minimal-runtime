@@ -151,7 +151,7 @@ configure_args=(
   "--without-fltk"
   "--without-magick"
 )
-plugin_args=()
+platform_plugin_arg=""
 if [[ "$graphics_support" -eq 1 ]]; then
   qtbase_prefix="$(brew --prefix qtbase)"
   qttools_prefix="$(brew --prefix qttools)"
@@ -159,7 +159,7 @@ if [[ "$graphics_support" -eq 1 ]]; then
   export PATH="$qtbase_prefix/bin:$qttools_prefix/bin:$PATH"
   export PKG_CONFIG_PATH="$qtbase_prefix/lib/pkgconfig:$qttools_prefix/lib/pkgconfig:$qtcompat_prefix/lib/pkgconfig:$PKG_CONFIG_PATH"
   qt_plugins="$("$qtbase_prefix/bin/qmake" -query QT_INSTALL_PLUGINS)"
-  plugin_args=(--qt-platform-plugin "$qt_plugins/platforms/libqcocoa.dylib")
+  platform_plugin_arg="--qt-platform-plugin=$qt_plugins/platforms/libqcocoa.dylib"
   configure_args+=("--with-qt=6")
 else
   configure_args+=("--without-qt" "--without-opengl")
@@ -357,7 +357,7 @@ if [[ "$graphics_support" -eq 1 ]]; then
   ln -s featool-octave "$destination/bin/featool-octave-qt"
 fi
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" "${plugin_args[@]}"
+python3 "$runtime_tool" prepare --runtime-root "$destination" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --expected-profile "$PROFILE" --smoke
