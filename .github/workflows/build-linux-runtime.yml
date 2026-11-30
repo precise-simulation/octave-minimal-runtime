@@ -33,14 +33,12 @@ on:
   push:
     branches:
       - main
-      - 'feat/**'
     paths:
       - .github/workflows/build-linux-runtime.yml
       - util/build_octave_runtime_linux.sh
       - util/linux_runtime_tool.py
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
-      - README.md
   pull_request:
     paths:
       - .github/workflows/build-linux-runtime.yml
@@ -48,7 +46,6 @@ on:
       - util/linux_runtime_tool.py
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
-      - README.md
 
 permissions:
   contents: read
