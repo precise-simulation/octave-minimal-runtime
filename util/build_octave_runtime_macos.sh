@@ -285,7 +285,16 @@ export OCTAVE_HOME="$runtime_root"
 export OCTAVE_EXEC_HOME="$runtime_root"
 exec "$runtime_root/libexec/featool/octave-config-@OCTAVE_VERSION@.real" "$@"
 EOF
-sed -i '' "s/@OCTAVE_VERSION@/$OCTAVE_VERSION/g" "$octave_config_wrapper"
+python3 - "$octave_config_wrapper" "$OCTAVE_VERSION" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(
+    path.read_text(encoding="utf-8").replace("@OCTAVE_VERSION@", sys.argv[2]),
+    encoding="utf-8",
+)
+PY
 chmod 0755 "$octave_config_wrapper"
 ln -s "octave-config-$OCTAVE_VERSION" "$destination/bin/octave-config"
 
