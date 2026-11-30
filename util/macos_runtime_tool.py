@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and verify the relocatable FEATool GNU Octave macOS arm64 runtime."""
+"""Prepare and verify the relocatable FEATool GNU Octave macOS runtime."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import stat
 import subprocess
@@ -18,14 +19,19 @@ from pathlib import Path
 
 OCTAVE_VERSION = "11.3.0"
 PROFILE = "headless-cli-featool"
-ARTIFACT = "featool-octave-runtime-macos-arm64"
-PLATFORM = "macos-arm64"
-ARCHITECTURE = "arm64"
+ARCHITECTURE = os.environ.get("MACOS_RUNTIME_ARCHITECTURE", platform.machine()).lower()
+if ARCHITECTURE == "amd64":
+    ARCHITECTURE = "x86_64"
+if ARCHITECTURE not in {"arm64", "x86_64"}:
+    raise RuntimeError(f"unsupported macOS runtime architecture: {ARCHITECTURE}")
+ARTIFACT = f"featool-octave-runtime-macos-{ARCHITECTURE}"
+PLATFORM = f"macos-{ARCHITECTURE}"
 MANIFEST_NAME = "runtime-manifest.json"
 DEPENDENCY_DIR = Path("lib/runtime-deps")
 OCTAVE_LIBRARY_DIR = Path("lib/octave") / OCTAVE_VERSION
 OCTAVE_EXECUTABLE_RPATH = f"@executable_path/../{OCTAVE_LIBRARY_DIR.as_posix()}"
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
+HOMEBREW_PREFIXES = ("/opt/homebrew/", "/usr/local/")
 HOMEBREW_BUILD_FORMULAE = (
     "arpack",
     "fast_float",
@@ -452,13 +458,14 @@ def ensure_internal_symlinks(root: Path) -> None:
 
 def audit_architecture(root: Path) -> None:
     failures: list[str] = []
+    other_architecture = "x86_64" if ARCHITECTURE == "arm64" else "arm64"
     for image in macho_files(root):
         description = run(["file", "-b", str(image)]).stdout.strip()
-        if "arm64" not in description or "x86_64" in description:
+        if ARCHITECTURE not in description or other_architecture in description:
             failures.append(f"{image.relative_to(root)}: {description}")
     if failures:
         raise RuntimeErrorWithContext(
-            "runtime contains non-arm64-only Mach-O files:\n" + "\n".join(failures[:40])
+            f"runtime contains non-{ARCHITECTURE}-only Mach-O files:\n" + "\n".join(failures[:40])
         )
 
 
@@ -554,7 +561,7 @@ def audit_loader_metadata(root: Path) -> None:
                     f"{identifier}; expected {expected_identifier}"
                 )
         for dependency in linked_libraries(image):
-            if dependency.startswith("/opt/homebrew/"):
+            if dependency.startswith(HOMEBREW_PREFIXES):
                 failures.append(f"{image.relative_to(root)} references Homebrew: {dependency}")
             elif not is_system_dependency(dependency) and not dependency.startswith("@loader_path/"):
                 failures.append(
@@ -861,7 +868,7 @@ def run_smoke(root: Path) -> None:
         for variable in configuration_variables:
             result = run([str(mkoctfile), "-p", variable], env=compile_environment)
             value = result.stdout.strip()
-            if "/opt/homebrew" in value:
+            if any(prefix.rstrip("/") in value for prefix in HOMEBREW_PREFIXES):
                 raise RuntimeErrorWithContext(
                     f"packaged mkoctfile {variable} leaks Homebrew path: {value}"
                 )
@@ -907,12 +914,13 @@ def run_smoke(root: Path) -> None:
                 f"packaged mkoctfile MEX build failed ({result.returncode})\n{combined}"
             )
         description = run(["file", "-b", str(built_mex)]).stdout.strip()
-        if "Mach-O" not in description or "arm64" not in description or "x86_64" in description:
+        other_architecture = "x86_64" if ARCHITECTURE == "arm64" else "arm64"
+        if "Mach-O" not in description or ARCHITECTURE not in description or other_architecture in description:
             raise RuntimeErrorWithContext(f"packaged mkoctfile produced unexpected MEX: {description}")
         bad_dependencies = [
             dependency
             for dependency in linked_libraries(built_mex)
-            if dependency.startswith("/opt/homebrew/")
+            if dependency.startswith(HOMEBREW_PREFIXES)
             or dependency.startswith("/private/tmp/")
             or dependency.startswith("/Users/runner/")
         ]
@@ -924,7 +932,7 @@ def run_smoke(root: Path) -> None:
         bad_rpaths = [
             entry
             for entry in rpaths(built_mex)
-            if entry.startswith("/opt/homebrew/")
+            if entry.startswith(HOMEBREW_PREFIXES)
             or entry.startswith("/private/tmp/")
             or entry.startswith("/Users/runner/")
         ]
@@ -946,14 +954,14 @@ def run_smoke(root: Path) -> None:
                 f"packaged mkoctfile .oct build failed ({result.returncode})\n{combined}"
             )
         description = run(["file", "-b", str(built_oct)]).stdout.strip()
-        if "Mach-O" not in description or "arm64" not in description or "x86_64" in description:
+        if "Mach-O" not in description or ARCHITECTURE not in description or other_architecture in description:
             raise RuntimeErrorWithContext(
                 f"packaged mkoctfile produced unexpected .oct module: {description}"
             )
         bad_oct_dependencies = [
             dependency
             for dependency in linked_libraries(built_oct)
-            if dependency.startswith("/opt/homebrew/")
+            if dependency.startswith(HOMEBREW_PREFIXES)
             or dependency.startswith("/private/tmp/")
             or dependency.startswith("/Users/runner/")
         ]
@@ -965,7 +973,7 @@ def run_smoke(root: Path) -> None:
         bad_oct_rpaths = [
             entry
             for entry in rpaths(built_oct)
-            if entry.startswith("/opt/homebrew/")
+            if entry.startswith(HOMEBREW_PREFIXES)
             or entry.startswith("/private/tmp/")
             or entry.startswith("/Users/runner/")
         ]
