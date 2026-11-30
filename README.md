@@ -49,6 +49,34 @@ for Qt. The builder removes Octave's generated bundled-package registry because
 its only cross-run difference is a wall-clock timestamp and all referenced
 bundled packages are already pruned from the runtime.
 
+## GitHub Releases
+
+`.github/workflows/release-runtime.yml` publishes permanent GitHub Release
+downloads for Windows, Linux, and macOS on both Apple Silicon and Intel. Pushing
+a tag whose name starts with `v` calls the verified runtime workflows, waits
+for them to pass, then attaches the generated runtime archives and checksum
+files to a release for that tag. Each platform's runtime manifest is published
+with its archive.
+
+For example, after the desired commit is on the release branch:
+
+```bash
+git tag v11.3.0-1
+git push origin v11.3.0-1
+```
+
+The release will contain:
+
+- `featool-octave-runtime-win-x64.7z` and its SHA-256 file;
+- `featool-octave-runtime-win-x64-qt.7z` and its SHA-256 file;
+- `featool-octave-runtime-linux-x64.tar.zst`, its SHA-256 file, and its runtime
+  manifest;
+- `featool-octave-runtime-macos-arm64.tar.zst` and its SHA-256 file and manifest;
+- `featool-octave-runtime-macos-x86_64.tar.zst` and its SHA-256 file and manifest.
+
+The release is created only after all platform builds succeed. Re-running a
+successful tag workflow updates the assets on the existing release.
+
 ## Linux headless source build
 
 `.github/workflows/build-linux-runtime.yml` is the first Linux x86-64 hosted
@@ -164,6 +192,24 @@ Developer ID signing and notarization after the MEX library-validation policy is
 qualified. If a release tag already exists, publication compares same-named
 assets byte-for-byte and refuses to replace an existing asset with different
 content.
+
+## macOS Intel headless source build
+
+`.github/workflows/build-macos-intel-runtime.yml` builds the same pinned GNU
+Octave 11.3.0 source on the `macos-15-intel` runner, targeting x86_64 macOS 15.
+It shares `util/build_octave_runtime_macos.sh` and
+`util/macos_runtime_tool.py` with the Apple Silicon lane; both select the
+architecture from `MACOS_RUNTIME_ARCHITECTURE` (defaulting to `uname -m`) and
+apply the same headless pruning, Mach-O relocation, ad-hoc signing,
+deployment-floor audit, archive determinism check, and numerical/MEX
+qualification.
+
+Intel Homebrew lives at `/usr/local`, whose parent entry is on the read-only
+system volume, so the host-isolation probe hides the contents of `/usr/local`
+and restores them afterwards instead of renaming the directory. Hosted run
+`46343822903` passed this lane with 1,956 files, 147,456,811 payload bytes
+(about 140.6 MiB), and a 22.8 MiB `tar.zst` archive. The artifact supports Intel
+Macs on macOS 15 and later.
 
 ## Authenticated FEATool qualification
 
