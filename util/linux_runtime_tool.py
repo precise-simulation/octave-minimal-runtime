@@ -21,6 +21,7 @@ ARTIFACT = "featool-octave-runtime-linux-x64"
 PLATFORM = "linux-x64"
 OCTAVE_VERSION = "11.3.0"
 PROFILE = "headless-cli-featool"
+QT_PROFILE = "featool-qt-graphics"
 MANIFEST_NAME = "runtime-manifest.json"
 DEPENDENCY_DIR = Path("lib/runtime-deps")
 
@@ -861,7 +862,7 @@ def write_manifest(
         "format_version": 1,
         "artifact": ARTIFACT,
         "platform": PLATFORM,
-        "profile": PROFILE,
+        "profile": args.profile,
         "octave_version": OCTAVE_VERSION,
         "source_archive": args.source_archive,
         "source_sha256": args.source_sha256.lower(),
@@ -1021,7 +1022,7 @@ def verify_archive(
         raise RuntimeErrorWithContext(f"archive is missing: {archive}")
     with tempfile.TemporaryDirectory(prefix="featool-octave-archive-") as temp:
         root = Path(temp)
-        run(["tar", "--zstd", "-xf", str(archive), "-C", str(root)])
+        run(["tar", "-xf", str(archive), "-C", str(root)])
         verify_tree(root, expected_profile, smoke)
 
 
@@ -1102,6 +1103,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--source-archive", required=True)
     prepare_parser.add_argument("--source-sha256", required=True)
     prepare_parser.add_argument("--configured-prefix", required=True)
+    prepare_parser.add_argument("--profile", choices=(PROFILE, QT_PROFILE), default=PROFILE)
     prepare_parser.add_argument("--build-image", required=True)
     prepare_parser.add_argument("--glibc-baseline", required=True)
     prepare_parser.add_argument("--dependency-prefix", type=Path, action="append", default=[])

@@ -38,7 +38,7 @@ jobs:
       - name: Download Windows headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-win-x64
+          name: featool-octave-runtime-win-x64-headless
           path: release-assets/windows-headless
 
       - name: Download Windows Qt runtime
@@ -47,23 +47,41 @@ jobs:
           name: featool-octave-runtime-win-x64-qt
           path: release-assets/windows-qt
 
-      - name: Download canonical Linux runtime
+      - name: Download Linux headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-linux-x64
-          path: release-assets/linux
+          name: featool-octave-runtime-linux-x64-headless
+          path: release-assets/linux-headless
 
-      - name: Download macOS arm64 runtime
+      - name: Download Linux Qt runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-macos-arm64
-          path: release-assets/macos-arm64
+          name: featool-octave-runtime-linux-x64-qt
+          path: release-assets/linux-qt
 
-      - name: Download macOS x86_64 runtime
+      - name: Download macOS arm64 headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-macos-x86_64
-          path: release-assets/macos-x86_64
+          name: featool-octave-runtime-macos-arm64-headless
+          path: release-assets/macos-arm64-headless
+
+      - name: Download macOS arm64 qt runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-arm64-qt
+          path: release-assets/macos-arm64-qt
+
+      - name: Download macOS x64 headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-x64-headless
+          path: release-assets/macos-x64-headless
+
+      - name: Download macOS x64 qt runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-x64-qt
+          path: release-assets/macos-x64-qt
 
       - name: Verify release assets
         shell: bash
@@ -72,74 +90,63 @@ jobs:
 
           (
             cd release-assets/windows-headless
-            sha256sum --check --strict featool-octave-runtime-win-x64.7z.sha256
+            sha256sum --check --strict featool-octave-runtime-win-x64-headless.tar.gz.sha256
           )
           (
             cd release-assets/windows-qt
-            sha256sum --check --strict featool-octave-runtime-win-x64-qt.7z.sha256
+            sha256sum --check --strict featool-octave-runtime-win-x64-qt.tar.gz.sha256
           )
           (
-            cd release-assets/linux
-            sha256sum --check --strict featool-octave-runtime-linux-x64.tar.zst.sha256
+            cd release-assets/linux-headless
+            sha256sum --check --strict featool-octave-runtime-linux-x64-headless.tar.gz.sha256
           )
           (
-            cd release-assets/macos-arm64
-            sha256sum --check --strict featool-octave-runtime-macos-arm64.tar.zst.sha256
+            cd release-assets/linux-qt
+            sha256sum --check --strict featool-octave-runtime-linux-x64-qt.tar.gz.sha256
           )
-          (
-            cd release-assets/macos-x86_64
-            sha256sum --check --strict featool-octave-runtime-macos-x86_64.tar.zst.sha256
-          )
+          for arch in arm64 x64; do
+            for profile in headless qt; do
+              (
+                cd "release-assets/macos-$arch-$profile"
+                sha256sum --check --strict "featool-octave-runtime-macos-$arch-$profile.tar.gz.sha256"
+              )
+            done
+          done
 
           python3 - <<'PY'
           import json
           from pathlib import Path
 
-          manifest = json.loads(
-              Path('release-assets/linux/featool-octave-runtime-linux-x64.manifest.json').read_text(
-                  encoding='utf-8'
-              )
-          )
-          assert manifest['artifact'] == 'featool-octave-runtime-linux-x64'
-          assert manifest['selected_glibc_baseline'] == '2.17'
-          assert manifest['abi_max_required']['GLIBC'] == '2.17'
-          assert manifest['build_image'].startswith(
-              'quay.io/pypa/manylinux2014_x86_64@sha256:'
-          )
+          for suffix, profile in [('headless', 'headless-cli-featool'), ('qt', 'featool-qt-graphics')]:
+              archive_base = f'featool-octave-runtime-linux-x64-{suffix}'
+              path = Path(f'release-assets/linux-{suffix}/{archive_base}.manifest.json')
+              manifest = json.loads(path.read_text(encoding='utf-8'))
+              assert manifest['artifact'] == 'featool-octave-runtime-linux-x64'
+              assert manifest['platform'] == 'linux-x64'
+              assert manifest['profile'] == profile
+              assert manifest['octave_version'] == '11.3.0'
+              assert manifest['selected_glibc_baseline'] == '2.35'
+              glibc = tuple(map(int, manifest['abi_max_required']['GLIBC'].split('.')))
+              assert glibc <= (2, 35)
+              assert manifest['build_image'].startswith('ubuntu:22.04@sha256:')
 
-          macos_manifest = json.loads(
-              Path(
-                  'release-assets/macos-arm64/'
-                  'featool-octave-runtime-macos-arm64.manifest.json'
-              ).read_text(encoding='utf-8')
-          )
-          assert macos_manifest['artifact'] == 'featool-octave-runtime-macos-arm64'
-          assert macos_manifest['platform'] == 'macos-arm64'
-          assert macos_manifest['architecture'] == 'arm64'
-          assert macos_manifest['profile'] == 'headless-cli-featool'
-          assert macos_manifest['octave_version'] == '11.3.0'
-          assert macos_manifest['deployment_target'] == '15.0'
-          assert macos_manifest['observed_max_macos_minos'] == '15.0'
-          assert macos_manifest['signing'] == 'adhoc'
-          assert macos_manifest['runtime_layout']['mkoctfile'] == 'bin/mkoctfile'
-          assert macos_manifest['runtime_layout']['octave_config'] == 'bin/octave-config'
-
-          macos_x86_64_manifest = json.loads(
-              Path(
-                  'release-assets/macos-x86_64/'
-                  'featool-octave-runtime-macos-x86_64.manifest.json'
-              ).read_text(encoding='utf-8')
-          )
-          assert macos_x86_64_manifest['artifact'] == 'featool-octave-runtime-macos-x86_64'
-          assert macos_x86_64_manifest['platform'] == 'macos-x86_64'
-          assert macos_x86_64_manifest['architecture'] == 'x86_64'
-          assert macos_x86_64_manifest['profile'] == 'headless-cli-featool'
-          assert macos_x86_64_manifest['octave_version'] == '11.3.0'
-          assert macos_x86_64_manifest['deployment_target'] == '15.0'
-          assert macos_x86_64_manifest['observed_max_macos_minos'] == '15.0'
-          assert macos_x86_64_manifest['signing'] == 'adhoc'
-          assert macos_x86_64_manifest['runtime_layout']['mkoctfile'] == 'bin/mkoctfile'
-          assert macos_x86_64_manifest['runtime_layout']['octave_config'] == 'bin/octave-config'
+          macos_arches = {'arm64': 'arm64', 'x64': 'x86_64'}
+          profiles = {'headless': 'headless-cli-featool', 'qt': 'featool-qt-graphics'}
+          for arch, native_arch in macos_arches.items():
+              for suffix, profile in profiles.items():
+                  directory = Path(f'release-assets/macos-{arch}-{suffix}')
+                  manifest_name = f'featool-octave-runtime-macos-{arch}-{suffix}.manifest.json'
+                  manifest = json.loads((directory / manifest_name).read_text(encoding='utf-8'))
+                  assert manifest['artifact'] == f'featool-octave-runtime-macos-{native_arch}'
+                  assert manifest['platform'] == f'macos-{native_arch}'
+                  assert manifest['architecture'] == native_arch
+                  assert manifest['profile'] == profile
+                  assert manifest['octave_version'] == '11.3.0'
+                  assert manifest['deployment_target'] == '15.0'
+                  assert manifest['observed_max_macos_minos'] == '15.0'
+                  assert manifest['signing'] == 'adhoc'
+                  assert manifest['runtime_layout']['mkoctfile'] == 'bin/mkoctfile'
+                  assert manifest['runtime_layout']['octave_config'] == 'bin/octave-config'
           PY
 
       - name: Publish release assets
@@ -151,19 +158,28 @@ jobs:
 
           tag="$GITHUB_REF_NAME"
           assets=(
-            release-assets/windows-headless/featool-octave-runtime-win-x64.7z
-            release-assets/windows-headless/featool-octave-runtime-win-x64.7z.sha256
-            release-assets/windows-qt/featool-octave-runtime-win-x64-qt.7z
-            release-assets/windows-qt/featool-octave-runtime-win-x64-qt.7z.sha256
-            release-assets/linux/featool-octave-runtime-linux-x64.tar.zst
-            release-assets/linux/featool-octave-runtime-linux-x64.tar.zst.sha256
-            release-assets/linux/featool-octave-runtime-linux-x64.manifest.json
-            release-assets/macos-arm64/featool-octave-runtime-macos-arm64.tar.zst
-            release-assets/macos-arm64/featool-octave-runtime-macos-arm64.tar.zst.sha256
-            release-assets/macos-arm64/featool-octave-runtime-macos-arm64.manifest.json
-            release-assets/macos-x86_64/featool-octave-runtime-macos-x86_64.tar.zst
-            release-assets/macos-x86_64/featool-octave-runtime-macos-x86_64.tar.zst.sha256
-            release-assets/macos-x86_64/featool-octave-runtime-macos-x86_64.manifest.json
+            release-assets/windows-headless/featool-octave-runtime-win-x64-headless.tar.gz
+            release-assets/windows-headless/featool-octave-runtime-win-x64-headless.tar.gz.sha256
+            release-assets/windows-qt/featool-octave-runtime-win-x64-qt.tar.gz
+            release-assets/windows-qt/featool-octave-runtime-win-x64-qt.tar.gz.sha256
+            release-assets/linux-headless/featool-octave-runtime-linux-x64-headless.tar.gz
+            release-assets/linux-headless/featool-octave-runtime-linux-x64-headless.tar.gz.sha256
+            release-assets/linux-headless/featool-octave-runtime-linux-x64-headless.manifest.json
+            release-assets/linux-qt/featool-octave-runtime-linux-x64-qt.tar.gz
+            release-assets/linux-qt/featool-octave-runtime-linux-x64-qt.tar.gz.sha256
+            release-assets/linux-qt/featool-octave-runtime-linux-x64-qt.manifest.json
+            release-assets/macos-arm64-headless/featool-octave-runtime-macos-arm64-headless.tar.gz
+            release-assets/macos-arm64-headless/featool-octave-runtime-macos-arm64-headless.tar.gz.sha256
+            release-assets/macos-arm64-headless/featool-octave-runtime-macos-arm64-headless.manifest.json
+            release-assets/macos-arm64-qt/featool-octave-runtime-macos-arm64-qt.tar.gz
+            release-assets/macos-arm64-qt/featool-octave-runtime-macos-arm64-qt.tar.gz.sha256
+            release-assets/macos-arm64-qt/featool-octave-runtime-macos-arm64-qt.manifest.json
+            release-assets/macos-x64-headless/featool-octave-runtime-macos-x64-headless.tar.gz
+            release-assets/macos-x64-headless/featool-octave-runtime-macos-x64-headless.tar.gz.sha256
+            release-assets/macos-x64-headless/featool-octave-runtime-macos-x64-headless.manifest.json
+            release-assets/macos-x64-qt/featool-octave-runtime-macos-x64-qt.tar.gz
+            release-assets/macos-x64-qt/featool-octave-runtime-macos-x64-qt.tar.gz.sha256
+            release-assets/macos-x64-qt/featool-octave-runtime-macos-x64-qt.manifest.json
           )
 
           printf 'Publishing assets for %s:\n' "$tag"

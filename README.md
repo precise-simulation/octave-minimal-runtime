@@ -7,7 +7,7 @@ built from the pinned GNU Octave 11.3.0 source release and is being qualified as
 a relocatable x86-64/glibc artifact. Both paths remove compiler, development,
 documentation, and GUI content that is not needed by their runtime profile.
 
-The canonical GitHub-hosted build produces two profiles:
+The Windows build produces two profiles:
 
 - `headless-cli-featool`: 1,589 files and 100,698,366 payload bytes
   (about 96.0 MiB), launched with
@@ -15,6 +15,12 @@ The canonical GitHub-hosted build produces two profiles:
 - `featool-qt-graphics`: 1,636 files and 181,986,202 payload bytes
   (about 173.6 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
+
+The Windows builder stages both profiles from the official distribution.
+The Linux and macOS workflows build both profiles from source. The Qt profile
+adds native Octave figures and waitbars. On Linux and macOS, use
+`bin/featool-octave-qt` to launch with graphics or `bin/featool-octave` for
+headless execution.
 
 The detailed qualification history, packaging contract, and remaining FEATool
 integration work are recorded in
@@ -35,13 +41,13 @@ on `windows-2025`. It:
    system directories on `PATH`;
 6. builds the Qt graphics payload and verifies its manifest/components;
 7. repeats both builds and compares their manifest hashes;
-8. tests each `.7z` archive, extracts it, and verifies the complete payload
+8. extracts each `.tar.gz` archive and verifies the complete payload
    against the embedded manifest;
-9. publishes `.7z` archives and SHA-256 files as workflow artifacts.
+9. publishes `.tar.gz` archives and SHA-256 files as workflow artifacts.
 
-Hosted run `45770870709` passed this complete path twice on independent
-`windows-2025` runner initializations at commit `6cad911`. Both attempts
-produced the same manifest SHA-256 values:
+Hosted run `45770870709` passed the Windows checks with the earlier `.7z`
+packaging twice on independent `windows-2025` runners at commit `6cad911`.
+Both attempts produced the same manifest SHA-256 values:
 `874FC57B890A537300CBB05B323B73E4B71A73C39620170B2FB40424E33ABEDB`
 for headless and
 `8018D391679965EA07EBB8569A379652685DCCAD1B5E3608D62D312FB4719570`
@@ -55,8 +61,8 @@ bundled packages are already pruned from the runtime.
 downloads for Windows, Linux, and macOS on both Apple Silicon and Intel. Pushing
 a tag whose name starts with `v` calls the verified runtime workflows, waits
 for them to pass, then attaches the generated runtime archives and checksum
-files to a release for that tag. Each platform's runtime manifest is published
-with its archive.
+files to a release for that tag. Each archive includes its runtime manifest.
+Linux and macOS also publish the manifest as a separate download.
 
 For example, after the desired commit is on the release branch:
 
@@ -65,19 +71,18 @@ git tag v11.3.0-1
 git push origin v11.3.0-1
 ```
 
-The release will contain:
+Archive names use `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`.
+Every archive has a matching SHA-256 file.
 
-- `featool-octave-runtime-win-x64.7z` and its SHA-256 file;
-- `featool-octave-runtime-win-x64-qt.7z` and its SHA-256 file;
-- `featool-octave-runtime-linux-x64.tar.zst`, its SHA-256 file, and its runtime
-  manifest;
-- `featool-octave-runtime-macos-arm64.tar.zst` and its SHA-256 file and manifest;
-- `featool-octave-runtime-macos-x86_64.tar.zst` and its SHA-256 file and manifest.
+The `headless` and `qt` suffixes are available for Windows x64, Linux x64,
+macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
+
+On every platform, use `tar -xzf` followed by the downloaded archive filename.
 
 The release is created only after all platform builds succeed. Re-running a
 successful tag workflow updates the assets on the existing release.
 
-## Linux headless source build
+## Linux source builds
 
 `.github/workflows/build-linux-runtime.yml` is the first Linux x86-64 hosted
 checkpoint. It runs on `ubuntu-24.04` inside a digest-pinned Ubuntu 22.04
@@ -86,13 +91,15 @@ SHA-256
 `2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1`.
 The Ubuntu package repositories remain mutable; each run records the exact
 resolved `dpkg` package versions in the manifest and uploaded build evidence.
-The current checkpoint is intentionally headless: Qt/native Octave graphics and
-the production FEATool/PyRuntime integration remain later qualification steps.
+Both Linux profiles target glibc 2.35, the baseline in Ubuntu 22.04.
+The Qt profile bundles Qt 5 and its XCB platform plugin. Graphics use an
+X11-compatible display and an OpenGL implementation.
 
 `util/build_octave_runtime_linux.sh` configures a shared-library Octave build
 with BLAS/LAPACK, SuiteSparse, ARPACK, FFTW, HDF5, Qhull, libcurl, and MEX
 support from the declared hosted build dependencies while disabling Java,
-documentation, Qt, FLTK, OpenGL, and ImageMagick integration. It installs into
+documentation, FLTK, and ImageMagick integration. The headless profile also
+disables Qt and OpenGL. The builder installs into
 the configured private prefix inside the disposable build container, copies out
 the runtime tree, removes development-only payload, and creates a
 relative launcher that
@@ -113,18 +120,17 @@ build-prefix occurrence still fail the audit.
 The Linux manifest records file types, modes, regular-file sizes/SHA-256 values,
 symlink targets, build/compiler provenance, exact resolved `dpkg` package
 versions, the host-library allowlist, and the maximum required `GLIBC`,
-`GLIBCXX`, `CXXABI`, and `GCC` symbol versions. The
-first hosted lane uses glibc 2.35 as its selected build baseline; that is a
-checkpoint baseline rather than the final public compatibility claim. A later
-compatibility lane will test the preferred glibc 2.17 floor or narrow the claim
-to the oldest fully qualified baseline.
+`GLIBCXX`, `CXXABI`, and `GCC` symbol versions. The release workflow checks
+that both Linux profiles use the same build baseline and that neither exceeds
+the glibc 2.35 symbol ceiling.
 
 The workflow validates sparse linear algebra, ARPACK, FFTW, HDF5, Qhull
 geometry, libcurl URL I/O, JSON support, and an externally compiled MEX probe
-under a minimal environment. It then emits a metadata-preserving `tar.zst`,
+under a minimal environment. It then emits a metadata-preserving `.tar.gz`,
 extracts it to a different absolute path, and reruns manifest, ELF, dependency,
-and relocation smoke checks on the extracted tree before uploading the archive
-and build evidence.
+and relocation smoke checks on the extracted tree. Compatibility jobs test the
+archives in clean Ubuntu 22.04 and 24.04 containers. The Qt jobs also open a
+plot and a waitbar under Xvfb.
 
 Hosted run `45781365018` passed this complete Linux path at commit `95bbb4d`.
 The qualified headless payload contains 1,182 files and 102,752,311 bytes
@@ -135,13 +141,13 @@ manifest records 259 installed `dpkg` package/version entries. Maximum required
 symbol versions are `GLIBC_2.35`, `GLIBCXX_3.4.30`, `CXXABI_1.3.9`, and
 `GCC_4.3.0`.
 
-## macOS Apple Silicon headless source build
+## macOS Apple Silicon source builds
 
 `.github/workflows/build-macos-runtime.yml` builds GNU Octave 11.3.0 from the
 same pinned source release on the standard GitHub-hosted `macos-15` Apple
-Silicon runner. The current checkpoint targets arm64 macOS 15 and is headless:
-Java, Qt, FLTK, OpenGL, ImageMagick, documentation, and static libraries are
-excluded from the delivered runtime. The Octave headers plus `mkoctfile` and
+Silicon runner. Both profiles target arm64 macOS 15. The headless profile disables
+Qt and OpenGL. The Qt profile bundles Qt 6 and the Cocoa platform plugin.
+The Octave headers plus `mkoctfile` and
 `octave-config` are retained so downstream MEX modules can be compiled against
 the packaged runtime.
 
@@ -168,11 +174,11 @@ All Mach-O mutation happens before ad-hoc code signing. The runtime is then
 tested from an isolated environment with sparse linear algebra, ARPACK, FFTW,
 HDF5, Qhull geometry, JSON, and both MEX and `.oct` modules compiled by the
 packaged `mkoctfile`.
-The deterministic `featool-octave-runtime-macos-arm64.tar.zst` archive is
+The deterministic `featool-octave-runtime-macos-arm64-headless.tar.gz` archive is
 extracted to a different absolute path and verified again. Hosted qualification
 also removes `/opt/homebrew` from the filesystem while rerunning the numerical
-and packaged-MEX probes, so supported runtime paths cannot silently fall back to
-the build runner's Homebrew installation.
+and packaged-MEX probes. The Qt profile also opens a plot and a waitbar with
+Homebrew unavailable.
 Manual or reusable workflow calls can set `compare_run_id` to a prior successful
 run of the same commit; a separate determinism job then requires the archive and
 manifest bytes to match exactly.
@@ -193,14 +199,14 @@ qualified. If a release tag already exists, publication compares same-named
 assets byte-for-byte and refuses to replace an existing asset with different
 content.
 
-## macOS Intel headless source build
+## macOS Intel source builds
 
 `.github/workflows/build-macos-intel-runtime.yml` builds the same pinned GNU
 Octave 11.3.0 source on the `macos-15-intel` runner, targeting x86_64 macOS 15.
 It shares `util/build_octave_runtime_macos.sh` and
 `util/macos_runtime_tool.py` with the Apple Silicon lane; both select the
 architecture from `MACOS_RUNTIME_ARCHITECTURE` (defaulting to `uname -m`) and
-apply the same headless pruning, Mach-O relocation, ad-hoc signing,
+apply the same profile selection, Mach-O relocation, ad-hoc signing,
 deployment-floor audit, archive determinism check, and numerical/MEX
 qualification.
 
@@ -256,8 +262,8 @@ mutually exclusive with packaged-runtime validation.
 
 The generated tree can be checked independently with
 `util/verify_octave_runtime.ps1`. Pass `-ArchivePath` to test and extract a
-`.7z` archive, then verify that its complete file set, sizes, and SHA-256
-hashes match the manifest.
+`.tar.gz` archive or an older `.7z` archive and verify that its complete file
+set, sizes, and SHA-256 hashes match the manifest.
 
 Visible Qt graphics qualification requires an interactive Windows runner. The
 standard GitHub-hosted build verifies the Qt payload and components without
