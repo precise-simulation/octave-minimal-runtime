@@ -156,8 +156,11 @@ if [[ "$graphics_support" -eq 1 ]]; then
   qtbase_prefix="$(brew --prefix qtbase)"
   qttools_prefix="$(brew --prefix qttools)"
   qtcompat_prefix="$(brew --prefix qt5compat)"
+  fontconfig_prefix="$(brew --prefix fontconfig)"
+  freetype_prefix="$(brew --prefix freetype)"
   export PATH="$qtbase_prefix/bin:$qttools_prefix/bin:$PATH"
   export PKG_CONFIG_PATH="$qtbase_prefix/lib/pkgconfig:$qttools_prefix/lib/pkgconfig:$qtcompat_prefix/lib/pkgconfig:$PKG_CONFIG_PATH"
+  export LDFLAGS="$LDFLAGS -L$fontconfig_prefix/lib -L$freetype_prefix/lib"
   qt_plugins="$("$qtbase_prefix/bin/qmake" -query QT_INSTALL_PLUGINS)"
   platform_plugin_arg="--qt-platform-plugin=$qt_plugins/platforms/libqcocoa.dylib"
   configure_args+=("--with-qt=6")

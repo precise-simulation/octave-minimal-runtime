@@ -93,7 +93,8 @@ The Ubuntu package repositories remain mutable; each run records the exact
 resolved `dpkg` package versions in the manifest and uploaded build evidence.
 Both Linux profiles target glibc 2.35, the baseline in Ubuntu 22.04.
 The Qt profile bundles Qt 5 and its XCB platform plugin. Graphics use an
-X11-compatible display and an OpenGL implementation.
+X11-compatible display, the host OpenGL implementation, and the host
+`libstdc++.so.6` so graphics drivers can load their own dependencies.
 
 `util/build_octave_runtime_linux.sh` configures a shared-library Octave build
 with BLAS/LAPACK, SuiteSparse, ARPACK, FFTW, HDF5, Qhull, libcurl, and MEX

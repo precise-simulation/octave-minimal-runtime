@@ -213,8 +213,11 @@ def internal_library_map(root: Path) -> dict[str, Path]:
     return result
 
 
-def host_library_allowlist(baseline: str) -> tuple[str, ...]:
+def host_library_allowlist(baseline: str, profile: str) -> tuple[str, ...]:
     allowed = list(BASE_HOST_LIBRARY_ALLOWLIST)
+    if profile == QT_PROFILE:
+        # The host's OpenGL driver can load LLVM into the same process.
+        allowed.append("libstdc++.so.6")
     for soname, minimum in HOST_LIBRARY_MIN_GLIBC.items():
         if version_key(minimum) <= version_key(baseline):
             allowed.append(soname)
@@ -346,10 +349,11 @@ def stage_dependency_closure(
     dependency_prefixes: Iterable[Path],
     system_library_dirs: Iterable[Path],
     glibc_baseline: str,
+    host_allowlist: Iterable[str],
 ) -> tuple[list[str], list[dict[str, str]]]:
     dependency_root = root / DEPENDENCY_DIR
     dependency_root.mkdir(parents=True, exist_ok=True)
-    host = set(host_library_allowlist(glibc_baseline))
+    host = set(host_allowlist)
     dependency_dirs = dependency_prefix_library_dirs(dependency_prefixes)
     system_dirs = existing_library_dirs(system_library_dirs)
     ldconfig: dict[str, Path] | None = None
@@ -528,12 +532,17 @@ def audit_dependency_resolution(root: Path, host_allowlist: Iterable[str]) -> No
         raise RuntimeErrorWithContext("\n\n".join(failures[:30]))
 
 
-def audit_compiler_runtime_closure(root: Path) -> None:
+def audit_compiler_runtime_closure(root: Path, host_allowlist: Iterable[str]) -> None:
     internal = internal_library_map(root)
-    failures: list[str] = []
+    host = set(host_allowlist)
+    failures = [
+        f"host compiler runtime {soname} is bundled in the runtime"
+        for soname in sorted(host.intersection(internal))
+        if is_compiler_runtime(soname)
+    ]
     for elf in elf_files(root):
         for soname in needed_libraries(elf):
-            if is_compiler_runtime(soname) and soname not in internal:
+            if is_compiler_runtime(soname) and soname not in host and soname not in internal:
                 failures.append(
                     f"{elf.relative_to(root)} requires compiler runtime {soname}, "
                     "but it does not resolve inside the packaged runtime"
@@ -852,7 +861,7 @@ def write_manifest(
     totals = payload_totals(entries)
     abi = max_required_abi_versions(root)
     enforce_glibc_baseline(abi, args.glibc_baseline)
-    host_allowlist = host_library_allowlist(args.glibc_baseline)
+    host_allowlist = host_library_allowlist(args.glibc_baseline, args.profile)
     system_library_dirs = [
         *(args.system_library_dir or []),
         *DEFAULT_MANYLINUX_SYSTEM_LIBRARY_DIRS,
@@ -950,7 +959,7 @@ def verify_tree(root: Path, expected_profile: str, smoke: bool) -> dict[str, obj
     baseline = str(manifest.get("selected_glibc_baseline", ""))
     if not baseline:
         raise RuntimeErrorWithContext("runtime manifest is missing selected_glibc_baseline")
-    host_allowlist = host_library_allowlist(baseline)
+    host_allowlist = host_library_allowlist(baseline, expected_profile)
     manifest_host_allowlist = manifest.get("host_library_allowlist")
     if (
         not isinstance(manifest_host_allowlist, list)
@@ -958,10 +967,10 @@ def verify_tree(root: Path, expected_profile: str, smoke: bool) -> dict[str, obj
         or set(manifest_host_allowlist) != set(host_allowlist)
     ):
         raise RuntimeErrorWithContext(
-            "runtime manifest host_library_allowlist does not match selected glibc baseline"
+            "runtime manifest host_library_allowlist does not match the baseline and profile"
         )
     audit_dependency_resolution(root, host_allowlist)
-    audit_compiler_runtime_closure(root)
+    audit_compiler_runtime_closure(root, host_allowlist)
 
     actual_abi = max_required_abi_versions(root)
     if manifest.get("abi_max_required") != actual_abi:
@@ -1037,19 +1046,20 @@ def prepare(args: argparse.Namespace) -> int:
         *(args.system_library_dir or []),
         *DEFAULT_MANYLINUX_SYSTEM_LIBRARY_DIRS,
     ]
+    host_allowlist = host_library_allowlist(args.glibc_baseline, args.profile)
     bundled, dependency_provenance = stage_dependency_closure(
         root,
         dependency_prefixes=args.dependency_prefix,
         system_library_dirs=system_library_dirs,
         glibc_baseline=args.glibc_baseline,
+        host_allowlist=host_allowlist,
     )
     patch_relative_runpaths(root)
     ensure_internal_symlinks(root)
     audit_architecture(root)
     audit_runpaths(root)
-    host_allowlist = host_library_allowlist(args.glibc_baseline)
     audit_dependency_resolution(root, host_allowlist)
-    audit_compiler_runtime_closure(root)
+    audit_compiler_runtime_closure(root, host_allowlist)
     qualification_evidence = audit_qualification_elfs(
         root,
         args.qualification_elf,
