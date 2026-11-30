@@ -8,6 +8,21 @@ on:
         required: false
         type: string
         default: ''
+      octave_version:
+        description: GNU Octave version to package
+        required: false
+        type: string
+        default: '11.3.0'
+      octave_url:
+        description: Official GNU source archive URL
+        required: false
+        type: string
+        default: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
+      octave_sha256:
+        description: SHA-256 of the GNU source archive
+        required: false
+        type: string
+        default: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
   workflow_dispatch:
     inputs:
       compare_run_id:
@@ -46,10 +61,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OCTAVE_VERSION: 11.3.0
-  OCTAVE_ARCHIVE: octave-11.3.0.tar.xz
-  OCTAVE_URL: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
-  OCTAVE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
+  OCTAVE_VERSION: ${{ inputs.octave_version || '11.3.0' }}
+  OCTAVE_ARCHIVE: octave-${{ inputs.octave_version || '11.3.0' }}.tar.xz
+  OCTAVE_URL: ${{ inputs.octave_url || 'https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz' }}
+  OCTAVE_SHA256: ${{ inputs.octave_sha256 || '2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1' }}
   BUILD_IMAGE: ubuntu:22.04@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b3600f9
   GLIBC_BASELINE: '2.35'
   MANYLINUX_IMAGE: quay.io/pypa/manylinux2014_x86_64@sha256:8a79ff36ce155d8f242dc8013d73c5e8bbe937defb15de7d7afb342c1ab537f4
@@ -377,7 +392,7 @@ jobs:
           cp "$MANYLINUX_RUNTIME/runtime-manifest.json" \
             "$output/featool-octave-runtime-linux-x64.manifest.json"
           cp "$MANYLINUX_RUNTIME_BUILD/configure.out" \
-            "$output/octave-11.3.0-linux-configure.txt"
+            "$output/octave-$OCTAVE_VERSION-linux-configure.txt"
           {
             printf 'runner_image_os=%s\n' "${ImageOS:-unknown}"
             printf 'runner_image_version=%s\n' "${ImageVersion:-unknown}"
@@ -404,6 +419,7 @@ jobs:
           path: artifacts/manylinux-runtime
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
           retention-days: 7
 
       - name: Upload manylinux runtime build evidence
@@ -582,6 +598,7 @@ jobs:
                 --work-dir /tmp/featool-qualification
                 --https-url https://host.docker.internal:38443/
                 --https-ca /qualification/ca.crt
+                --octave-version "${{ env.OCTAVE_VERSION }}"
               )
               if [[ "$VERIFY_MANIFEST" == 1 ]]; then
                 args+=(--runtime-tool /workspace/util/linux_runtime_tool.py --python "$TARGET_PYTHON")
@@ -787,6 +804,7 @@ jobs:
           set -euxo pipefail
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
+            --octave-version "$OCTAVE_VERSION" \
             --expected-profile headless-cli-featool \
             --smoke
 
@@ -814,12 +832,13 @@ jobs:
           cp "$LINUX_RUNTIME/runtime-manifest.json" \
             "$output/featool-octave-runtime-linux-x64.manifest.json"
           cp "$LINUX_BUILD_DIR/configure.out" \
-            "$output/octave-11.3.0-linux-configure.txt"
+            "$output/octave-$OCTAVE_VERSION-linux-configure.txt"
           cp "$RUNNER_TEMP/linux-build-packages.txt" \
             "$output/linux-build-packages.txt"
 
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
+            --octave-version "$OCTAVE_VERSION" \
             --expected-profile headless-cli-featool \
             --archive "$archive" \
             --smoke
@@ -836,7 +855,7 @@ jobs:
             artifacts/featool-octave-runtime-linux-x64.tar.zst
             artifacts/featool-octave-runtime-linux-x64.tar.zst.sha256
             artifacts/featool-octave-runtime-linux-x64.manifest.json
-            artifacts/octave-11.3.0-linux-configure.txt
+            artifacts/octave-${{ env.OCTAVE_VERSION }}-linux-configure.txt
             artifacts/linux-build-packages.txt
           if-no-files-found: error
           compression-level: 0

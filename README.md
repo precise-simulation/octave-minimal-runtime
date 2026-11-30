@@ -51,31 +51,43 @@ bundled packages are already pruned from the runtime.
 
 ## GitHub Releases
 
-`.github/workflows/release-runtime.yml` publishes permanent GitHub Release
-downloads for Windows, Linux, and macOS on both Apple Silicon and Intel. Pushing
-a tag whose name starts with `v` calls the verified runtime workflows, waits
-for them to pass, then attaches the generated runtime archives and checksum
-files to a release for that tag. Each platform's runtime manifest is published
-with its archive.
+### Release latest GNU Octave
 
-For example, after the desired commit is on the release branch:
+Use **Actions → Release latest GNU Octave → Run workflow** on the repository's
+default branch. The default mode detects the latest stable version on the GNU
+Octave download page and publishes it only when it is newer than the highest
+published downstream release tagged `v<version>-<revision>`. The workflow derives
+the next tag as `v<version>-1`. Manual publishing is restricted to the default
+branch.
 
-```bash
-git tag v11.3.0-1
-git push origin v11.3.0-1
-```
+Select **Build only** to build and qualify that latest stable version without
+creating a tag or release. Its runtime packages and build evidence remain
+available as Actions artifacts. The standalone platform workflows still default
+to the pinned GNU Octave 11.3.0 URLs and SHA-256 values documented below.
 
-The release will contain:
+Before building, the resolver downloads the official source tarball and Windows
+x64 archive with their detached signatures. It imports the official GNU
+OpenPGP keyring, accepts only signers listed in
+[`util/octave-release-signers.txt`](util/octave-release-signers.txt), computes
+SHA-256 digests, and passes the verified URLs and digests to each platform
+build. Each platform verifies the exact archive bytes it consumes. If an
+expected upstream archive or signature has not appeared yet, the run ends with
+a summary and starts no builds; network, parsing, and signature errors fail the
+run.
 
-- `featool-octave-runtime-win-x64.7z` and its SHA-256 file;
-- `featool-octave-runtime-win-x64-qt.7z` and its SHA-256 file;
-- `featool-octave-runtime-linux-x64.tar.zst`, its SHA-256 file, and its runtime
-  manifest;
-- `featool-octave-runtime-macos-arm64.tar.zst` and its SHA-256 file and manifest;
-- `featool-octave-runtime-macos-x86_64.tar.zst` and its SHA-256 file and manifest.
-
-The release is created only after all platform builds succeed. Re-running a
-successful tag workflow updates the assets on the existing release.
+Pushing a tag such as `v11.3.0-4` or `v11.3.0-rc1` runs a version-specific
+rebuild or prerelease. The tag's upstream version selects the Octave inputs, and
+the platform packaging and runtime checks require that same version. Publishing
+is serialized across manual and tag runs. After every package and checksum
+passes, a manual release gets an annotated tag at the build commit. The publisher
+creates or resumes a matching draft, uploads only missing assets, rejects
+same-name assets with different bytes, verifies the complete asset set, attaches
+`release-metadata.json`, and publishes the draft. A rerun can resume an
+interrupted upload from the original run's artifacts.
+The release includes the Windows headless and Qt packages, the Linux x64
+package and manifest, and both macOS arm64 and x86_64 packages and manifests.
+Each archive is accompanied by its SHA-256 file. The signed upstream input
+metadata is attached as release-metadata.json.
 
 ## Linux headless source build
 
@@ -184,14 +196,11 @@ Homebrew/GFortran dylibs that must be bundled. The production workflow adds
 recursive Mach-O relocation, minimum-macOS auditing, ad-hoc signing, archive
 relocation tests, and build/toolchain provenance to that source-build result.
 
-`.github/workflows/release-runtime.yml` builds and verifies the macOS arm64
-artifact alongside the Windows and Linux runtimes and publishes its archive,
+`.github/workflows/release-runtime.yml` builds and verifies the macOS arm64 and Intel artifacts alongside the Windows and Linux runtimes and publishes its archive,
 checksum, and manifest. The current standalone macOS artifact is ad-hoc signed;
 a Gatekeeper/notarization distribution can replace that signing stage with
 Developer ID signing and notarization after the MEX library-validation policy is
-qualified. If a release tag already exists, publication compares same-named
-assets byte-for-byte and refuses to replace an existing asset with different
-content.
+qualified. A published release tag is reported as already published. A matching draft can be resumed by uploading missing assets; existing assets must have matching bytes.
 
 ## macOS Intel headless source build
 

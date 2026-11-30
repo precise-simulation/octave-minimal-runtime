@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -831,7 +832,7 @@ def run_smoke(root: Path) -> None:
         )
         environment = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
         expression = (
-            "assert(strcmp(OCTAVE_VERSION,'11.3.0'));"
+            f"assert(strcmp(OCTAVE_VERSION,'{OCTAVE_VERSION}'));"
             "A=sparse([4 -1;-1 4]);b=[1;2];x=A\\b;assert(norm(A*x-b)<1e-12);"
             "e=eigs(sparse(diag(1:5)),1);assert(abs(e-5)<1e-8);"
             "f=fft([1 2 3 4]);assert(numel(f)==4);"
@@ -1168,6 +1169,19 @@ def verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def octave_version_arg(value: str) -> str:
+    if re.fullmatch(r"\d+\.\d+\.\d+", value) is None:
+        raise argparse.ArgumentTypeError(f"invalid Octave version: {value}")
+    return value
+
+
+def apply_octave_version(version: str) -> None:
+    global OCTAVE_VERSION, OCTAVE_LIBRARY_DIR, OCTAVE_EXECUTABLE_RPATH
+    OCTAVE_VERSION = version
+    OCTAVE_LIBRARY_DIR = Path("lib/octave") / version
+    OCTAVE_EXECUTABLE_RPATH = f"@executable_path/../{OCTAVE_LIBRARY_DIR.as_posix()}"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1175,6 +1189,9 @@ def build_parser() -> argparse.ArgumentParser:
         "prepare", help="stage Mach-O closure, relocate, sign, and write manifest"
     )
     prepare_parser.add_argument("--runtime-root", type=Path, required=True)
+    prepare_parser.add_argument(
+        "--octave-version", default=OCTAVE_VERSION, type=octave_version_arg
+    )
     prepare_parser.add_argument("--source-url", required=True)
     prepare_parser.add_argument("--source-archive", required=True)
     prepare_parser.add_argument("--source-sha256", required=True)
@@ -1186,6 +1203,9 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.set_defaults(func=prepare)
     verify_parser = subparsers.add_parser("verify", help="verify runtime tree and optional archive")
     verify_parser.add_argument("--runtime-root", type=Path, required=True)
+    verify_parser.add_argument(
+        "--octave-version", default=OCTAVE_VERSION, type=octave_version_arg
+    )
     verify_parser.add_argument("--expected-profile", default=PROFILE)
     verify_parser.add_argument("--archive", type=Path)
     verify_parser.add_argument("--smoke", action="store_true")
@@ -1196,6 +1216,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
+    apply_octave_version(args.octave_version)
     try:
         return int(args.func(args))
     except RuntimeErrorWithContext as exc:
