@@ -1,0 +1,4 @@
+# GNU Octave's official download page identifies John W. Eaton's release key.
+# Keep this allowlist in the repository; the runtime workflow rejects every
+# other signing key even though it imports the official GNU keyring at run time.
+B05F05B75D36644B

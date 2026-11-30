@@ -5,7 +5,8 @@ usage() {
   cat <<'EOF'
 Usage: qualify_linux_runtime.sh \
   --runtime-root DIR --work-dir DIR --https-url URL --https-ca FILE \
-  [--runtime-tool FILE --python COMMAND] [--expected-profile NAME]
+  [--runtime-tool FILE --python COMMAND] [--expected-profile NAME] \
+  [--octave-version VERSION]
 
 Qualify an already-built FEATool GNU Octave Linux runtime.  The caller supplies
 a deterministic HTTPS endpoint and its CA certificate.  When --runtime-tool and
@@ -20,6 +21,7 @@ https_ca=""
 runtime_tool=""
 python_command=""
 expected_profile="headless-cli-featool"
+octave_version="11.3.0"
 check_host_ca=1
 
 while [[ $# -gt 0 ]]; do
@@ -31,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --runtime-tool) runtime_tool="$2"; shift 2 ;;
     --python) python_command="$2"; shift 2 ;;
     --expected-profile) expected_profile="$2"; shift 2 ;;
+    --octave-version) octave_version="$2"; shift 2 ;;
     --skip-host-ca-check) check_host_ca=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -44,6 +47,10 @@ for required_name in runtime_root work_dir https_url https_ca; do
     exit 2
   fi
 done
+if [[ ! "$octave_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'error: invalid --octave-version: %s\n' "$octave_version" >&2
+  exit 2
+fi
 if [[ -n "$runtime_tool" && -z "$python_command" ]] || [[ -z "$runtime_tool" && -n "$python_command" ]]; then
   printf 'error: --runtime-tool and --python must be supplied together\n' >&2
   exit 2
@@ -84,11 +91,12 @@ if [[ -n "$runtime_tool" ]]; then
   fi
   "$python_command" "$runtime_tool" verify \
     --runtime-root "$runtime_root" \
+    --octave-version "$octave_version" \
     --expected-profile "$expected_profile" \
     --smoke
 fi
 
-runtime_eval="assert(strcmp(OCTAVE_VERSION,'11.3.0')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); fn=tempname(); fid=fopen(fn,'w'); fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); assert(strcmp(strtrim(txt),'curl-ok')); assert(~isempty(jsonencode(struct('a',1)))); disp('LINUX_NUMERICAL_RUNTIME=pass');"
+runtime_eval="assert(strcmp(OCTAVE_VERSION,'$octave_version')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); fn=tempname(); fid=fopen(fn,'w'); fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); assert(strcmp(strtrim(txt),'curl-ok')); assert(~isempty(jsonencode(struct('a',1)))); disp('LINUX_NUMERICAL_RUNTIME=pass');"
 env -i \
   HOME="$work_dir/home" \
   PATH="/usr/bin:/bin" \

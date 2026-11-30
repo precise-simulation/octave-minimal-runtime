@@ -2,6 +2,22 @@ name: Build Windows runtime
 
 on:
   workflow_call:
+    inputs:
+      octave_version:
+        description: GNU Octave version to package
+        required: false
+        type: string
+        default: '11.3.0'
+      octave_url:
+        description: Official Windows x64 archive URL
+        required: false
+        type: string
+        default: https://github.com/gnu-octave/octave/releases/download/release-11-3-0/octave-11.3.0-w64.7z
+      octave_sha256:
+        description: SHA-256 of the Windows x64 archive
+        required: false
+        type: string
+        default: fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0
   workflow_dispatch:
     inputs:
       qualify_featool:
@@ -28,10 +44,10 @@ permissions:
   contents: read
 
 env:
-  OCTAVE_VERSION: 11.3.0
-  OCTAVE_ARCHIVE: octave-11.3.0-w64.7z
-  OCTAVE_URL: https://github.com/gnu-octave/octave/releases/download/release-11-3-0/octave-11.3.0-w64.7z
-  OCTAVE_SHA256: fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0
+  OCTAVE_VERSION: ${{ inputs.octave_version || '11.3.0' }}
+  OCTAVE_ARCHIVE: octave-${{ inputs.octave_version || '11.3.0' }}-w64.7z
+  OCTAVE_URL: ${{ inputs.octave_url || 'https://github.com/gnu-octave/octave/releases/download/release-11-3-0/octave-11.3.0-w64.7z' }}
+  OCTAVE_SHA256: ${{ inputs.octave_sha256 || 'fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0' }}
 
 jobs:
   build:
@@ -110,7 +126,8 @@ jobs:
           $destination = Join-Path $env:RUNNER_TEMP 'featool-octave-headless'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
             -OctaveRoot $env:OCTAVE_ROOT `
-            -Destination $destination
+            -Destination $destination `
+            -ExpectedVersion $env:OCTAVE_VERSION
           if ($LASTEXITCODE -ne 0) {
             throw "Headless runtime build failed with exit code $LASTEXITCODE"
           }
@@ -122,7 +139,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:HEADLESS_RUNTIME `
-            -ExpectedProfile 'headless-cli-featool'
+            -ExpectedProfile 'headless-cli-featool' `
+            -ExpectedVersion $env:OCTAVE_VERSION
           if ($LASTEXITCODE -ne 0) {
             throw "Headless runtime manifest verification failed with exit code $LASTEXITCODE"
           }
@@ -141,7 +159,7 @@ jobs:
             $env:OCTAVE_EXEC_HOME = $mingw
             Remove-Item Env:OCTAVE_PATH -ErrorAction SilentlyContinue
             $octave = Join-Path $bin 'octave-cli.exe'
-            & $octave --quiet --no-init-all --no-window-system --eval "assert(strcmp(OCTAVE_VERSION,'11.3.0')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\b; assert(norm(A*x-b)<1e-12); disp('CI_HEADLESS_RUNTIME=pass')"
+            & $octave --quiet --no-init-all --no-window-system --eval "assert(strcmp(OCTAVE_VERSION,'$env:OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\b; assert(norm(A*x-b)<1e-12); disp('CI_HEADLESS_RUNTIME=pass')"
             if ($LASTEXITCODE -ne 0) {
               throw "Generated headless runtime probe failed with exit code $LASTEXITCODE"
             }
@@ -157,6 +175,7 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
             -OctaveRoot $env:OCTAVE_ROOT `
             -Destination $destination `
+            -ExpectedVersion $env:OCTAVE_VERSION `
             -GraphicsSupport
           if ($LASTEXITCODE -ne 0) {
             throw "Qt runtime build failed with exit code $LASTEXITCODE"
@@ -169,7 +188,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:QT_RUNTIME `
-            -ExpectedProfile 'featool-qt-graphics'
+            -ExpectedProfile 'featool-qt-graphics' `
+            -ExpectedVersion $env:OCTAVE_VERSION
           if ($LASTEXITCODE -ne 0) {
             throw "Qt runtime manifest verification failed with exit code $LASTEXITCODE"
           }
@@ -199,7 +219,8 @@ jobs:
             $arguments = @(
               '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '.\util\build_octave_runtime.ps1',
               '-OctaveRoot', $env:OCTAVE_ROOT,
-              '-Destination', $repeat
+              '-Destination', $repeat,
+              '-ExpectedVersion', $env:OCTAVE_VERSION
             )
             if ($profile.Graphics) { $arguments += '-GraphicsSupport' }
             & powershell.exe @arguments
@@ -209,7 +230,8 @@ jobs:
 
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
               -RuntimeRoot $repeat `
-              -ExpectedProfile $profile.Profile
+              -ExpectedProfile $profile.Profile `
+              -ExpectedVersion $env:OCTAVE_VERSION
             if ($LASTEXITCODE -ne 0) {
               throw "Repeat $($profile.Name) runtime verification failed with exit code $LASTEXITCODE"
             }
@@ -277,6 +299,7 @@ jobs:
             artifacts/featool-octave-runtime-win-x64-headless.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
           retention-days: 7
 
       - name: Upload Qt graphics runtime
@@ -288,6 +311,7 @@ jobs:
             artifacts/featool-octave-runtime-win-x64-qt.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
           retention-days: 7
 
   qualify:
@@ -401,6 +425,7 @@ jobs:
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
             -OctaveRoot $env:OCTAVE_ROOT `
             -Destination $destination `
+            -ExpectedVersion $env:OCTAVE_VERSION `
             -FeatoolRoot $env:FEATOOL_ROOT `
             -Validate `
             -ValidatePackagedPyRuntime `

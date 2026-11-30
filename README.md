@@ -57,20 +57,39 @@ bundled packages are already pruned from the runtime.
 
 ## GitHub Releases
 
-`.github/workflows/release-runtime.yml` publishes permanent GitHub Release
-downloads for Windows, Linux, and macOS on both Apple Silicon and Intel. Pushing
-a tag whose name starts with `v` calls the verified runtime workflows, waits
-for them to pass, then attaches the generated runtime archives and checksum
-files to a release for that tag. Each archive includes its runtime manifest.
-Linux and macOS also publish the manifest as a separate download.
+### Release latest GNU Octave
 
-For example, after the desired commit is on the release branch:
+Use **Actions → Release latest GNU Octave → Run workflow** on the repository's
+default branch. The default mode detects the latest stable version on the GNU
+Octave download page and publishes it only when it is newer than the highest
+published downstream release tagged `v<version>-<revision>`. The workflow derives
+the next tag as `v<version>-1`. Manual publishing is restricted to the default
+branch.
 
-```bash
-git tag v11.3.0-1
-git push origin v11.3.0-1
-```
+Select **Build only** to build and qualify that latest stable version without
+creating a tag or release. Its runtime packages and build evidence remain
+available as Actions artifacts. The standalone platform workflows still default
+to the pinned GNU Octave 11.3.0 URLs and SHA-256 values documented below.
 
+Before building, the resolver downloads the official source tarball and Windows
+x64 archive with their detached signatures. It imports the official GNU
+OpenPGP keyring, accepts only signers listed in
+[`util/octave-release-signers.txt`](util/octave-release-signers.txt), computes
+SHA-256 digests, and passes the verified URLs and digests to each platform
+build. Each platform verifies the exact archive bytes it consumes. If an
+expected upstream archive or signature has not appeared yet, the run ends with
+a summary and starts no builds; network, parsing, and signature errors fail the
+run.
+
+Pushing a tag such as `v11.3.0-4` or `v11.3.0-rc1` runs a version-specific
+rebuild or prerelease. The tag's upstream version selects the Octave inputs, and
+the platform packaging and runtime checks require that same version. Publishing
+is serialized across manual and tag runs. After every package and checksum
+passes, a manual release gets an annotated tag at the build commit. The publisher
+creates or resumes a matching draft, uploads only missing assets, rejects
+same-name assets with different bytes, verifies the complete asset set, attaches
+`release-metadata.json`, and publishes the draft. A rerun can resume an
+interrupted upload from the original run's artifacts.
 Archive names use `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`.
 Every archive has a matching SHA-256 file.
 
@@ -79,8 +98,8 @@ macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
 
 On every platform, use `tar -xzf` followed by the downloaded archive filename.
 
-The release is created only after all platform builds succeed. Re-running a
-successful tag workflow updates the assets on the existing release.
+Linux and macOS also publish each runtime manifest as a separate file.
+The release includes the verified upstream inputs in `release-metadata.json`.
 
 ## Linux source builds
 

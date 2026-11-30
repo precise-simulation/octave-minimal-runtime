@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OCTAVE_VERSION="11.3.0"
 PROFILE="headless-cli-featool"
 CONFIGURED_PREFIX="/private/tmp/featool-octave"
 
@@ -48,6 +47,13 @@ for required_name in source_dir build_dir destination source_url source_archive 
     exit 2
   fi
 done
+
+OCTAVE_VERSION="${source_archive#octave-}"
+OCTAVE_VERSION="${OCTAVE_VERSION%.tar.xz}"
+if [[ ! "$OCTAVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'error: --source-archive must be named octave-<version>.tar.xz: %s\n' "$source_archive" >&2
+  exit 2
+fi
 
 for command_name in bash brew clang clang++ codesign file install_name_tool make otool python3 strip; do
   command -v "$command_name" >/dev/null 2>&1 || {
@@ -271,15 +277,17 @@ export CC CXX CXXLD CXXFLAGS F77 CPPFLAGS LDFLAGS
 export BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS FLIBS
 export OCT_LINK_OPTS OCT_LINK_DEPS OCTAVE_LINK_OPTS
 
-exec "$runtime_root/libexec/featool/mkoctfile-11.3.0.real" "$@"
+exec "$runtime_root/libexec/featool/mkoctfile-@OCTAVE_VERSION@.real" "$@"
 EOF
-python3 - "$mkoctfile_wrapper" "$deployment_target" <<'PY'
+python3 - "$mkoctfile_wrapper" "$deployment_target" "$OCTAVE_VERSION" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
 path.write_text(
-    path.read_text(encoding="utf-8").replace("@DEPLOYMENT_TARGET@", sys.argv[2]),
+    path.read_text(encoding="utf-8")
+    .replace("@DEPLOYMENT_TARGET@", sys.argv[2])
+    .replace("@OCTAVE_VERSION@", sys.argv[3]),
     encoding="utf-8",
 )
 PY
@@ -301,18 +309,28 @@ script_dir="$(CDPATH= cd -P -- "${launcher_path%/*}" && pwd)"
 runtime_root="$(CDPATH= cd -P -- "$script_dir/.." && pwd)"
 export OCTAVE_HOME="$runtime_root"
 export OCTAVE_EXEC_HOME="$runtime_root"
-exec "$runtime_root/libexec/featool/octave-config-11.3.0.real" "$@"
+exec "$runtime_root/libexec/featool/octave-config-@OCTAVE_VERSION@.real" "$@"
 EOF
+python3 - "$octave_config_wrapper" "$OCTAVE_VERSION" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(
+    path.read_text(encoding="utf-8").replace("@OCTAVE_VERSION@", sys.argv[2]),
+    encoding="utf-8",
+)
+PY
 chmod 0755 "$octave_config_wrapper"
 ln -s "octave-config-$OCTAVE_VERSION" "$destination/bin/octave-config"
 
-python3 - "$destination/include" "$source_dir" "$build_dir" <<'PY'
+python3 - "$destination/include" "$source_dir" "$build_dir" "$OCTAVE_VERSION" <<'PY'
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
 replacements = (
-    (sys.argv[2].encode(), b"/usr/src/octave-11.3.0"),
+    (sys.argv[2].encode(), f"/usr/src/octave-{sys.argv[4]}".encode()),
     (sys.argv[3].encode(), b"/usr/src/octave-build"),
 )
 rewritten = 0
@@ -360,10 +378,10 @@ if [[ "$graphics_support" -eq 1 ]]; then
   ln -s featool-octave "$destination/bin/featool-octave-qt"
 fi
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
+python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
 
 if [[ "$validate" -eq 1 ]]; then
-  python3 "$runtime_tool" verify --runtime-root "$destination" --expected-profile "$PROFILE" --smoke
+  python3 "$runtime_tool" verify --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --expected-profile "$PROFILE" --smoke
 fi
 
 printf 'runtime_root=%s\n' "$destination"

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$OctaveRoot = 'C:\Program Files\GNU Octave\Octave-11.3.0',
+    [string]$ExpectedVersion = '11.3.0',
     [string]$Destination = (Join-Path $env:TEMP 'featool-octave-runtime'),
     [string]$FeatoolRoot = '',
     [string]$PyRuntimeSource = '',
@@ -12,7 +13,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$ExpectedVersion = '11.3.0'
 $ArtifactName = 'featool-octave-runtime-win-x64'
 
 $RequiredBin = @(
@@ -356,7 +356,7 @@ $Manifest = [ordered]@{
     profile = $(if ($GraphicsSupport) { 'featool-qt-graphics' } else { 'headless-cli-featool' })
     platform = 'win-x64'
     octave_version = $OctaveVersion
-    source_distribution = 'octave-11.3.0-w64'
+    source_distribution = "octave-$ExpectedVersion-w64"
     native_bin_files = $RequiredBin.Count
     payload_files = $PayloadFiles.Count
     payload_bytes = $PayloadBytes

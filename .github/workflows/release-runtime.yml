@@ -1,40 +1,176 @@
-﻿name: Publish runtime release
+name: Release latest GNU Octave
 
 on:
+  workflow_dispatch:
+    inputs:
+      build_only:
+        description: Build and qualify the latest stable version without publishing a release
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
   actions: write
 
+# A manual release and a tag-triggered rebuild share this lock so tag and
+# release creation cannot race each other.
+concurrency:
+  group: octave-runtime-release-publisher
+  cancel-in-progress: false
+
 jobs:
+  resolve:
+    name: Resolve and verify upstream inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      proceed: ${{ steps.resolve.outputs.proceed }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      state: ${{ steps.resolve.outputs.state }}
+      octave_version: ${{ steps.resolve.outputs.octave_version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      source_archive: ${{ steps.resolve.outputs.source_archive }}
+      source_url: ${{ steps.resolve.outputs.source_url }}
+      source_sha256: ${{ steps.resolve.outputs.source_sha256 }}
+      windows_archive: ${{ steps.resolve.outputs.windows_archive }}
+      windows_url: ${{ steps.resolve.outputs.windows_url }}
+      windows_sha256: ${{ steps.resolve.outputs.windows_sha256 }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_ONLY: ${{ inputs.build_only }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+    steps:
+      - name: Check out release resolver
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install GNU Privacy Guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gnupg
+
+      - name: Resolve and verify release inputs
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            resolve
+            --repository "$GITHUB_REPOSITORY"
+            --ref "$GITHUB_REF"
+            --default-branch "$DEFAULT_BRANCH"
+            --workflow-sha "$GITHUB_SHA"
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            --metadata release-inputs.json
+            --summary "$GITHUB_STEP_SUMMARY"
+          )
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            args+=(--mode tag --tag "$GITHUB_REF_NAME")
+          elif [[ "$BUILD_ONLY" == "true" ]]; then
+            args+=(--mode manual)
+          else
+            args+=(--mode manual --publish)
+          fi
+          python3 ./util/octave_release.py "${args[@]}"
+
+      - name: Preserve verified release metadata
+        if: ${{ steps.resolve.outputs.state == 'ready' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: octave-release-inputs
+          path: release-inputs.json
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
   build-windows:
+    if: ${{ needs.resolve.outputs.proceed == 'true' }}
+    needs: resolve
+    permissions:
+      contents: read
     uses: ./.github/workflows/build-windows-runtime.yml
+    with:
+      octave_version: ${{ needs.resolve.outputs.octave_version }}
+      octave_url: ${{ needs.resolve.outputs.windows_url }}
+      octave_sha256: ${{ needs.resolve.outputs.windows_sha256 }}
 
   build-linux:
+    if: ${{ needs.resolve.outputs.proceed == 'true' }}
+    needs: resolve
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/build-linux-runtime.yml
+    with:
+      octave_version: ${{ needs.resolve.outputs.octave_version }}
+      octave_url: ${{ needs.resolve.outputs.source_url }}
+      octave_sha256: ${{ needs.resolve.outputs.source_sha256 }}
 
   build-macos-arm64:
+    if: ${{ needs.resolve.outputs.proceed == 'true' }}
+    needs: resolve
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/build-macos-runtime.yml
+    with:
+      octave_version: ${{ needs.resolve.outputs.octave_version }}
+      octave_url: ${{ needs.resolve.outputs.source_url }}
+      octave_sha256: ${{ needs.resolve.outputs.source_sha256 }}
 
   build-macos-intel:
+    if: ${{ needs.resolve.outputs.proceed == 'true' }}
+    needs: resolve
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/build-macos-intel-runtime.yml
+    with:
+      octave_version: ${{ needs.resolve.outputs.octave_version }}
+      octave_url: ${{ needs.resolve.outputs.source_url }}
+      octave_sha256: ${{ needs.resolve.outputs.source_sha256 }}
 
   publish:
-    name: Publish GitHub Release
+    name: Publish verified runtime release
+    if: ${{ needs.resolve.outputs.publish == 'true' }}
     needs:
+      - resolve
       - build-windows
       - build-linux
       - build-macos-arm64
       - build-macos-intel
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: write
       actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH_MODE: ${{ github.event_name == 'push' && 'tag' || 'manual' }}
 
     steps:
+      - name: Check out release publisher
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download verified release metadata
+        uses: actions/download-artifact@v8
+        with:
+          name: octave-release-inputs
+          path: release-inputs
+
       - name: Download Windows headless runtime
         uses: actions/download-artifact@v8
         with:
@@ -83,145 +219,16 @@ jobs:
           name: featool-octave-runtime-macos-x64-qt
           path: release-assets/macos-x64-qt
 
-      - name: Verify release assets
+      - name: Assemble release metadata and publish
         shell: bash
-        run: |
-          set -euxo pipefail
-
-          (
-            cd release-assets/windows-headless
-            sha256sum --check --strict featool-octave-runtime-win-x64-headless.tar.gz.sha256
-          )
-          (
-            cd release-assets/windows-qt
-            sha256sum --check --strict featool-octave-runtime-win-x64-qt.tar.gz.sha256
-          )
-          (
-            cd release-assets/linux-headless
-            sha256sum --check --strict featool-octave-runtime-linux-x64-headless.tar.gz.sha256
-          )
-          (
-            cd release-assets/linux-qt
-            sha256sum --check --strict featool-octave-runtime-linux-x64-qt.tar.gz.sha256
-          )
-          for arch in arm64 x64; do
-            for profile in headless qt; do
-              (
-                cd "release-assets/macos-$arch-$profile"
-                sha256sum --check --strict "featool-octave-runtime-macos-$arch-$profile.tar.gz.sha256"
-              )
-            done
-          done
-
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          for suffix, profile in [('headless', 'headless-cli-featool'), ('qt', 'featool-qt-graphics')]:
-              archive_base = f'featool-octave-runtime-linux-x64-{suffix}'
-              path = Path(f'release-assets/linux-{suffix}/{archive_base}.manifest.json')
-              manifest = json.loads(path.read_text(encoding='utf-8'))
-              assert manifest['artifact'] == 'featool-octave-runtime-linux-x64'
-              assert manifest['platform'] == 'linux-x64'
-              assert manifest['profile'] == profile
-              assert manifest['octave_version'] == '11.3.0'
-              assert manifest['selected_glibc_baseline'] == '2.35'
-              glibc = tuple(map(int, manifest['abi_max_required']['GLIBC'].split('.')))
-              assert glibc <= (2, 35)
-              assert manifest['build_image'].startswith('ubuntu:22.04@sha256:')
-
-          macos_arches = {'arm64': 'arm64', 'x64': 'x86_64'}
-          profiles = {'headless': 'headless-cli-featool', 'qt': 'featool-qt-graphics'}
-          for arch, native_arch in macos_arches.items():
-              for suffix, profile in profiles.items():
-                  directory = Path(f'release-assets/macos-{arch}-{suffix}')
-                  manifest_name = f'featool-octave-runtime-macos-{arch}-{suffix}.manifest.json'
-                  manifest = json.loads((directory / manifest_name).read_text(encoding='utf-8'))
-                  assert manifest['artifact'] == f'featool-octave-runtime-macos-{native_arch}'
-                  assert manifest['platform'] == f'macos-{native_arch}'
-                  assert manifest['architecture'] == native_arch
-                  assert manifest['profile'] == profile
-                  assert manifest['octave_version'] == '11.3.0'
-                  assert manifest['deployment_target'] == '15.0'
-                  assert manifest['observed_max_macos_minos'] == '15.0'
-                  assert manifest['signing'] == 'adhoc'
-                  assert manifest['runtime_layout']['mkoctfile'] == 'bin/mkoctfile'
-                  assert manifest['runtime_layout']['octave_config'] == 'bin/octave-config'
-          PY
-
-      - name: Publish release assets
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-
-          tag="$GITHUB_REF_NAME"
-          assets=(
-            release-assets/windows-headless/featool-octave-runtime-win-x64-headless.tar.gz
-            release-assets/windows-headless/featool-octave-runtime-win-x64-headless.tar.gz.sha256
-            release-assets/windows-qt/featool-octave-runtime-win-x64-qt.tar.gz
-            release-assets/windows-qt/featool-octave-runtime-win-x64-qt.tar.gz.sha256
-            release-assets/linux-headless/featool-octave-runtime-linux-x64-headless.tar.gz
-            release-assets/linux-headless/featool-octave-runtime-linux-x64-headless.tar.gz.sha256
-            release-assets/linux-headless/featool-octave-runtime-linux-x64-headless.manifest.json
-            release-assets/linux-qt/featool-octave-runtime-linux-x64-qt.tar.gz
-            release-assets/linux-qt/featool-octave-runtime-linux-x64-qt.tar.gz.sha256
-            release-assets/linux-qt/featool-octave-runtime-linux-x64-qt.manifest.json
-            release-assets/macos-arm64-headless/featool-octave-runtime-macos-arm64-headless.tar.gz
-            release-assets/macos-arm64-headless/featool-octave-runtime-macos-arm64-headless.tar.gz.sha256
-            release-assets/macos-arm64-headless/featool-octave-runtime-macos-arm64-headless.manifest.json
-            release-assets/macos-arm64-qt/featool-octave-runtime-macos-arm64-qt.tar.gz
-            release-assets/macos-arm64-qt/featool-octave-runtime-macos-arm64-qt.tar.gz.sha256
-            release-assets/macos-arm64-qt/featool-octave-runtime-macos-arm64-qt.manifest.json
-            release-assets/macos-x64-headless/featool-octave-runtime-macos-x64-headless.tar.gz
-            release-assets/macos-x64-headless/featool-octave-runtime-macos-x64-headless.tar.gz.sha256
-            release-assets/macos-x64-headless/featool-octave-runtime-macos-x64-headless.manifest.json
-            release-assets/macos-x64-qt/featool-octave-runtime-macos-x64-qt.tar.gz
-            release-assets/macos-x64-qt/featool-octave-runtime-macos-x64-qt.tar.gz.sha256
-            release-assets/macos-x64-qt/featool-octave-runtime-macos-x64-qt.manifest.json
-          )
-
-          printf 'Publishing assets for %s:\n' "$tag"
-          printf '  %s\n' "${assets[@]}"
-
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            existing_assets="$(gh release view "$tag" \
-              --repo "$GITHUB_REPOSITORY" \
-              --json assets \
-              --jq '.assets[].name')"
-            upload_assets=()
-            comparison_dir="$RUNNER_TEMP/existing-release-assets"
-            mkdir -p "$comparison_dir"
-            for asset in "${assets[@]}"; do
-              name="$(basename "$asset")"
-              if grep -Fqx "$name" <<<"$existing_assets"; then
-                gh release download "$tag" \
-                  --repo "$GITHUB_REPOSITORY" \
-                  --pattern "$name" \
-                  --dir "$comparison_dir"
-                if ! cmp "$asset" "$comparison_dir/$name"; then
-                  printf 'error: refusing to replace existing release asset with different bytes: %s\n' \
-                    "$name" >&2
-                  exit 1
-                fi
-              else
-                upload_assets+=("$asset")
-              fi
-            done
-            if (( ${#upload_assets[@]} > 0 )); then
-              gh release upload "$tag" "${upload_assets[@]}" \
-                --repo "$GITHUB_REPOSITORY"
-            fi
-          else
-            extra=()
-            if [[ "$tag" =~ -(alpha|beta|rc|test)([.-]|$) ]]; then
-              extra+=(--prerelease)
-            fi
-            gh release create "$tag" "${assets[@]}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --verify-tag \
-              --generate-notes \
-              --title "Minimal GNU Octave runtime $tag" \
-              "${extra[@]}"
-          fi
+          cp release-inputs/release-inputs.json release-assets/release-metadata.json
+          python3 ./util/octave_release.py publish \
+            --mode "$PUBLISH_MODE" \
+            --repository "$GITHUB_REPOSITORY" \
+            --tag "${{ needs.resolve.outputs.tag }}" \
+            --metadata release-inputs/release-inputs.json \
+            --assets-root release-assets \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --summary "$GITHUB_STEP_SUMMARY"

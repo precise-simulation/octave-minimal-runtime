@@ -8,6 +8,21 @@ on:
         required: false
         type: string
         default: ''
+      octave_version:
+        description: GNU Octave version to package
+        required: false
+        type: string
+        default: '11.3.0'
+      octave_url:
+        description: Official GNU source archive URL
+        required: false
+        type: string
+        default: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
+      octave_sha256:
+        description: SHA-256 of the GNU source archive
+        required: false
+        type: string
+        default: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
   workflow_dispatch:
     inputs:
       compare_run_id:
@@ -44,10 +59,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OCTAVE_VERSION: 11.3.0
-  OCTAVE_ARCHIVE: octave-11.3.0.tar.xz
-  OCTAVE_URL: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
-  OCTAVE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
+  OCTAVE_VERSION: ${{ inputs.octave_version || '11.3.0' }}
+  OCTAVE_ARCHIVE: octave-${{ inputs.octave_version || '11.3.0' }}.tar.xz
+  OCTAVE_URL: ${{ inputs.octave_url || 'https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz' }}
+  OCTAVE_SHA256: ${{ inputs.octave_sha256 || '2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1' }}
   BUILD_IMAGE: ubuntu:22.04@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b3600f9
   GLIBC_BASELINE: '2.35'
   SOURCE_DATE_EPOCH: '1780272000'
@@ -170,6 +185,7 @@ jobs:
           set -euxo pipefail
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
+            --octave-version "$OCTAVE_VERSION" \
             --expected-profile "$RUNTIME_PROFILE" \
             --smoke
 
@@ -197,12 +213,13 @@ jobs:
           cp "$LINUX_RUNTIME/runtime-manifest.json" \
             "$output/$RUNTIME_ASSET.manifest.json"
           cp "$LINUX_BUILD_DIR/configure.out" \
-            "$output/octave-11.3.0-linux-configure.txt"
+            "$output/octave-$OCTAVE_VERSION-linux-configure.txt"
           cp "$RUNNER_TEMP/linux-build-packages.txt" \
             "$output/linux-build-packages.txt"
 
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
+            --octave-version "$OCTAVE_VERSION" \
             --expected-profile "$RUNTIME_PROFILE" \
             --archive "$archive" \
             --smoke
@@ -219,12 +236,12 @@ jobs:
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz.sha256
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
-            artifacts/octave-11.3.0-linux-configure.txt
+            artifacts/octave-${{ env.OCTAVE_VERSION }}-linux-configure.txt
             artifacts/linux-build-packages.txt
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
           retention-days: 7
-
 
   compatibility:
     needs: build
@@ -344,6 +361,7 @@ jobs:
             --volume "$RUNNER_TEMP/compat-tls:/qualification:ro" \
             --volume "$evidence:/evidence" \
             --env RUNTIME_PROFILE \
+            --env OCTAVE_VERSION \
             "$TARGET_IMAGE" \
             /bin/bash -lc '
               set -euo pipefail
@@ -368,6 +386,7 @@ jobs:
                 --https-url https://host.docker.internal:38443/
                 --https-ca /qualification/ca.crt
                 --expected-profile "$RUNTIME_PROFILE"
+                --octave-version "$OCTAVE_VERSION"
                 --runtime-tool /workspace/util/linux_runtime_tool.py
                 --python /usr/bin/python3
               )

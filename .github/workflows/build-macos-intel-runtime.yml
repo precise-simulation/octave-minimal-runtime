@@ -3,6 +3,21 @@ name: Build macOS x86_64 runtime
 on:
   workflow_call:
     inputs:
+      octave_version:
+        description: GNU Octave version to package
+        required: false
+        type: string
+        default: '11.3.0'
+      octave_url:
+        description: Official GNU source archive URL
+        required: false
+        type: string
+        default: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
+      octave_sha256:
+        description: SHA-256 of the GNU source archive
+        required: false
+        type: string
+        default: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
       compare_run_id:
         description: Optional prior successful run ID for hosted determinism comparison
         required: false
@@ -42,10 +57,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  OCTAVE_VERSION: 11.3.0
-  OCTAVE_ARCHIVE: octave-11.3.0.tar.xz
-  OCTAVE_URL: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
-  OCTAVE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
+  OCTAVE_VERSION: ${{ inputs.octave_version || '11.3.0' }}
+  OCTAVE_ARCHIVE: octave-${{ inputs.octave_version || '11.3.0' }}.tar.xz
+  OCTAVE_URL: ${{ inputs.octave_url || 'https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz' }}
+  OCTAVE_SHA256: ${{ inputs.octave_sha256 || '2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1' }}
   MACOSX_DEPLOYMENT_TARGET: '15.0'
   SOURCE_DATE_EPOCH: '1780272000'
 
@@ -185,12 +200,13 @@ jobs:
           cp "$MACOS_RUNTIME/runtime-manifest.json" \
             "$output/$RUNTIME_ASSET.manifest.json"
           cp "$MACOS_BUILD_DIR/configure.out" \
-            "$output/octave-11.3.0-macos-x86_64-configure.txt"
+            "$output/octave-$OCTAVE_VERSION-macos-x86_64-configure.txt"
           cp "$RUNNER_TEMP/macos-build-baseline.txt" "$output/"
           cp "$RUNNER_TEMP/macos-build-packages.txt" "$output/"
 
           python3 ./util/macos_runtime_tool.py verify \
             --runtime-root "$MACOS_RUNTIME" \
+            --octave-version "$OCTAVE_VERSION" \
             --expected-profile "$RUNTIME_PROFILE" \
             --archive "$archive" \
             --smoke
@@ -242,7 +258,7 @@ jobs:
             LC_ALL=C \
             "$runtime/bin/featool-octave" \
             --quiet \
-            --eval "assert(strcmp(OCTAVE_VERSION,'11.3.0')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); assert(~isempty(jsonencode(struct('a',1)))); disp('MACOS_NO_HOMEBREW_RUNTIME=pass')"
+            --eval "assert(strcmp(OCTAVE_VERSION,'$OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); assert(~isempty(jsonencode(struct('a',1)))); disp('MACOS_NO_HOMEBREW_RUNTIME=pass')"
 
           mex="$RUNNER_TEMP/octave_runtime_no_homebrew_probe.mex"
           env -i \
@@ -323,11 +339,12 @@ jobs:
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz.sha256
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
-            artifacts/octave-11.3.0-macos-x86_64-configure.txt
+            artifacts/octave-${{ env.OCTAVE_VERSION }}-macos-x86_64-configure.txt
             artifacts/macos-build-baseline.txt
             artifacts/macos-build-packages.txt
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
           retention-days: 7
 
   determinism:
