@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OCTAVE_VERSION="11.3.0"
 PROFILE="headless-cli-featool"
 CONFIGURED_PREFIX="/opt/featool-octave"
 
@@ -15,7 +14,7 @@ Usage: build_octave_runtime_linux.sh \
   [--expected-build-glibc VERSION] [--expected-gcc-major N] \
   [--jobs N] [--validate]
 
-Build GNU Octave 11.3.0 from source, install it into the disposable container's
+Build GNU Octave from source, install it into the disposable container's
 configured prefix, prune development content, assemble a relocatable ELF
 dependency closure, and write runtime-manifest.json.  The current checkpoint is
 headless-only.
@@ -67,6 +66,13 @@ for required_name in source_dir build_dir destination source_archive source_sha2
     exit 2
   fi
 done
+
+OCTAVE_VERSION="${source_archive#octave-}"
+OCTAVE_VERSION="${OCTAVE_VERSION%.tar.xz}"
+if [[ ! "$OCTAVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'error: --source-archive must be named octave-<version>.tar.xz: %s\n' "$source_archive" >&2
+  exit 2
+fi
 
 for command_name in bash make gcc g++ gfortran getconf patchelf readelf objdump ldconfig ldd strip; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
@@ -360,6 +366,7 @@ chmod 0755 "$destination/bin/featool-octave"
 runtime_prepare_args=(
   "$runtime_tool" prepare
   --runtime-root "$destination" \
+  --octave-version "$OCTAVE_VERSION" \
   --source-archive "$source_archive" \
   --source-sha256 "$source_sha256" \
   --configured-prefix "$CONFIGURED_PREFIX" \
@@ -382,7 +389,7 @@ if [[ "$validate" -eq 1 ]]; then
   runtime_launcher="$destination/bin/featool-octave"
   octave_probe_dir="${qualification_dir//\\//}"
   octave_probe_dir="${octave_probe_dir//\'/\'\'}"
-  eval_code="assert(strcmp(OCTAVE_VERSION,'11.3.0')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); fn=tempname(); fid=fopen(fn,'w'); fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); assert(strcmp(strtrim(txt),'curl-ok')); assert(~isempty(jsonencode(struct('a',1)))); disp('LINUX_NUMERICAL_RUNTIME=pass');"
+  eval_code="assert(strcmp(OCTAVE_VERSION,'$OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); fn=tempname(); fid=fopen(fn,'w'); fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); assert(strcmp(strtrim(txt),'curl-ok')); assert(~isempty(jsonencode(struct('a',1)))); disp('LINUX_NUMERICAL_RUNTIME=pass');"
   env -i \
     HOME="$validation_home" \
     PATH="/usr/bin:/bin" \
@@ -522,6 +529,7 @@ PY
 
   "$python_command" "$runtime_tool" verify \
     --runtime-root "$destination" \
+    --octave-version "$OCTAVE_VERSION" \
     --expected-profile "$PROFILE" \
     --smoke
 fi

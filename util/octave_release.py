@@ -1,0 +1,802 @@
+#!/usr/bin/env python3
+"""Resolve signed GNU Octave inputs and publish resumable runtime releases."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+
+DOWNLOAD_PAGE = "https://octave.org/download"
+GNU_ROOT = "https://ftp.gnu.org/gnu/octave"
+GNU_WINDOWS = f"{GNU_ROOT}/windows"
+GNU_KEYRING = "https://ftp.gnu.org/gnu/gnu-keyring.gpg"
+OCTAVE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+DOWNSTREAM_TAG_RE = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)-(?P<revision>\d+)$")
+PUSH_TAG_RE = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)(?:-(?P<suffix>[A-Za-z][A-Za-z0-9.-]*|\d+))?$")
+API_VERSION = "2022-11-28"
+USER_AGENT = "octave-minimal-runtime-release/1.0"
+
+
+class ReleaseError(RuntimeError):
+    pass
+
+
+class LinkParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.hrefs: set[str] = set()
+        self.text: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self.hrefs.add(href.rsplit("/", 1)[-1])
+
+    def handle_data(self, data: str) -> None:
+        if data.strip():
+            self.text.append(data.strip())
+
+
+def append_summary(path: str | None, message: str) -> None:
+    if path:
+        with open(path, "a", encoding="utf-8", newline="\n") as stream:
+            stream.write(message.rstrip() + "\n\n")
+    print(message, file=sys.stderr)
+
+
+def write_outputs(values: dict[str, str]) -> None:
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with open(output_path, "a", encoding="utf-8", newline="\n") as stream:
+            for key, value in values.items():
+                stream.write(f"{key}={value}\n")
+    for key, value in values.items():
+        print(f"{key}={value}")
+
+
+def http_request(
+    url: str,
+    *,
+    token: str | None = None,
+    accept: str = "application/vnd.github+json",
+    timeout: int = 45,
+) -> tuple[bytes, dict[str, str], int]:
+    headers = {"User-Agent": USER_AGENT, "Accept": accept}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        headers["X-GitHub-Api-Version"] = API_VERSION
+    request = Request(url, headers=headers)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return response.read(), dict(response.headers.items()), response.status
+    except HTTPError as exc:
+        if exc.code in (404, 410):
+            return b"", dict(exc.headers.items()), exc.code
+        raise ReleaseError(f"HTTP {exc.code} while requesting {url}: {exc.reason}") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise ReleaseError(f"Network request failed for {url}: {exc}") from exc
+
+
+def fetch_text(url: str) -> str:
+    data, _, status = http_request(url, accept="text/html,application/xhtml+xml")
+    if status != 200:
+        raise ReleaseError(f"Unexpected HTTP {status} while requesting {url}")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReleaseError(f"The upstream page is not UTF-8: {url}") from exc
+
+
+def github_json(
+    repository: str,
+    path: str,
+    *,
+    token: str,
+    method: str = "GET",
+    payload: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, str], int]:
+    url = f"https://api.github.com/repos/{repository}/{path.lstrip('/')}"
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": API_VERSION,
+    }
+    body = None if payload is None else json.dumps(payload).encode("utf-8")
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(url, data=body, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=60) as response:
+            raw = response.read()
+            return (json.loads(raw) if raw else None), dict(response.headers.items()), response.status
+    except HTTPError as exc:
+        if exc.code == 404:
+            return None, dict(exc.headers.items()), 404
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise ReleaseError(f"GitHub API {method} {path} returned HTTP {exc.code}: {detail}") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise ReleaseError(f"GitHub API request failed for {path}: {exc}") from exc
+
+
+def published_releases(repository: str, token: str) -> list[dict[str, Any]]:
+    releases: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        page_path = f"releases?per_page=100&page={page}"
+        data, _, status = github_json(repository, page_path, token=token)
+        if status != 200 or not isinstance(data, list):
+            raise ReleaseError(f"Could not read published releases from GitHub (page {page})")
+        releases.extend(data)
+        if len(data) < 100:
+            return releases
+        page += 1
+
+
+def highest_published_version(repository: str, token: str) -> tuple[str | None, str | None]:
+    versions: list[tuple[tuple[int, ...], str, str]] = []
+    for release in published_releases(repository, token):
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        tag = release.get("tag_name")
+        if not isinstance(tag, str):
+            continue
+        match = DOWNSTREAM_TAG_RE.fullmatch(tag)
+        if match:
+            version = match.group("version")
+            versions.append((tuple(int(part) for part in version.split(".")), version, tag))
+    if not versions:
+        return None, None
+    _, version, tag = max(versions)
+    return version, tag
+
+
+def parse_latest_stable() -> str:
+    page = fetch_text(DOWNLOAD_PAGE)
+    parser = LinkParser()
+    parser.feed(page)
+    text = " ".join([*parser.text, page])
+    match = re.search(
+        r"GNU\s+Octave\s+(\d+\.\d+\.\d+)\s+is\s+(?:the\s+)?latest\s+stable\s+release",
+        text,
+        re.IGNORECASE,
+    )
+    if not match:
+        raise ReleaseError("Could not parse the latest stable Octave version from octave.org/download")
+    return match.group(1)
+
+
+def parse_listing(url: str) -> set[str]:
+    parser = LinkParser()
+    parser.feed(fetch_text(url))
+    return parser.hrefs
+
+
+def download_file(url: str, destination: Path) -> tuple[str, int] | None:
+    request = Request(url, headers={"User-Agent": USER_AGENT})
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        with urlopen(request, timeout=120) as response, destination.open("wb") as output:
+            while chunk := response.read(1024 * 1024):
+                digest.update(chunk)
+                output.write(chunk)
+                total += len(chunk)
+        return digest.hexdigest(), total
+    except HTTPError as exc:
+        if destination.exists():
+            destination.unlink()
+        if exc.code in (404, 410):
+            return None
+        raise ReleaseError(f"HTTP {exc.code} while downloading {url}: {exc.reason}") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        if destination.exists():
+            destination.unlink()
+        raise ReleaseError(f"Download failed for {url}: {exc}") from exc
+
+
+def approved_signers() -> set[str]:
+    path = Path(__file__).with_name("octave-release-signers.txt")
+    if not path.is_file():
+        raise ReleaseError(f"Repository-controlled signer allowlist is missing: {path}")
+    signers = {
+        line.strip().upper()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    if not signers or any(not re.fullmatch(r"[0-9A-F]{16,40}", item) for item in signers):
+        raise ReleaseError(f"Signer allowlist has no valid OpenPGP key IDs: {path}")
+    return signers
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_signature(
+    archive: Path,
+    signature: Path,
+    keyring: Path,
+    gnupg_home: Path,
+    signers: set[str],
+) -> str:
+    gnupg_home.mkdir(mode=0o700)
+    import_result = subprocess.run(
+        ["gpg", "--batch", "--homedir", str(gnupg_home), "--import", str(keyring)],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    if import_result.returncode != 0:
+        raise ReleaseError(f"Could not import the official GNU keyring: {import_result.stdout.strip()}")
+    verify_result = subprocess.run(
+        [
+            "gpg", "--batch", "--homedir", str(gnupg_home), "--status-fd", "1",
+            "--verify", str(signature), str(archive),
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    status_lines = [line for line in verify_result.stdout.splitlines() if line.startswith("[GNUPG:]")]
+    valid = [line.split() for line in status_lines if line.startswith("[GNUPG:] VALIDSIG ")]
+    if verify_result.returncode != 0 or len(valid) != 1:
+        detail = (verify_result.stderr + "\n" + verify_result.stdout).strip()
+        raise ReleaseError(f"OpenPGP signature verification failed for {archive.name}: {detail}")
+    fields = valid[0]
+    signer_fingerprint = fields[2].upper()
+    primary_fingerprint = fields[-1].upper() if len(fields) > 11 else signer_fingerprint
+    accepted = any(
+        primary_fingerprint.endswith(allowed) or signer_fingerprint.endswith(allowed)
+        for allowed in signers
+    )
+    if not accepted:
+        raise ReleaseError(
+            f"Signature for {archive.name} came from an unapproved key "
+            f"(primary fingerprint {primary_fingerprint})"
+        )
+    return primary_fingerprint
+
+
+def resolve_inputs(args: argparse.Namespace) -> int:
+    token = args.token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        raise ReleaseError("GitHub token is required to inspect published downstream releases")
+    version = args.version
+    tag = args.tag or ""
+    if args.mode == "tag":
+        match = PUSH_TAG_RE.fullmatch(tag)
+        if not match:
+            raise ReleaseError(
+                f"Tag {tag!r} must use v<upstream-version>-<revision> or a prerelease suffix"
+            )
+        version = match.group("version")
+        existing, _, existing_status = github_json(
+            args.repository,
+            f"releases/tags/{quote(tag, safe='')}",
+            token=token,
+        )
+        if existing_status == 200 and isinstance(existing, dict) and not existing.get("draft"):
+            existing_url = existing.get("html_url") or f"https://github.com/{args.repository}/releases/tag/{tag}"
+            append_summary(
+                args.summary,
+                f"## Runtime release already published\n\n"
+                f"Release [`{tag}`]({existing_url}) "
+                "is already published. No rebuild was started.",
+            )
+            write_outputs({"proceed": "false", "publish": "false", "state": "already_published"})
+            return 0
+    else:
+        version = parse_latest_stable()
+        tag = f"v{version}-1"
+        if args.publish:
+            default_ref = f"refs/heads/{args.default_branch}"
+            if args.ref != default_ref:
+                raise ReleaseError(
+                    f"Manual publishing is restricted to the default branch ({args.default_branch}); "
+                    f"this run uses {args.ref}"
+                )
+            current, current_tag = highest_published_version(args.repository, token)
+            if current and tuple(map(int, version.split("."))) <= tuple(map(int, current.split("."))):
+                append_summary(
+                    args.summary,
+                    f"## Runtime release skipped\n\nGNU Octave **{version}** is already covered by "
+                    f"published downstream release [`{current_tag}`](https://github.com/{args.repository}/releases/tag/{current_tag}) "
+                    f"(highest published upstream version: {current}).",
+                )
+                write_outputs({"proceed": "false", "publish": "false", "state": "up_to_date"})
+                return 0
+
+    if not OCTAVE_VERSION_RE.fullmatch(version or ""):
+        raise ReleaseError(f"Invalid GNU Octave version: {version!r}")
+
+    source_archive = f"octave-{version}.tar.xz"
+    windows_archive = f"octave-{version}-w64.7z"
+    source_url = f"{GNU_ROOT}/{source_archive}"
+    source_sig_url = source_url + ".sig"
+    windows_url = f"{GNU_WINDOWS}/{windows_archive}"
+    windows_sig_url = windows_url + ".sig"
+
+    try:
+        source_files = parse_listing(GNU_ROOT)
+        windows_files = parse_listing(GNU_WINDOWS)
+    except ReleaseError:
+        raise
+    absent: list[str] = []
+    for filename, listing in (
+        (source_archive, source_files),
+        (source_archive + ".sig", source_files),
+        (windows_archive, windows_files),
+        (windows_archive + ".sig", windows_files),
+    ):
+        if filename not in listing:
+            absent.append(filename)
+    if absent:
+        append_summary(
+            args.summary,
+            f"## Runtime build waiting for upstream files\n\nGNU Octave **{version}** is the selected stable release, "
+            f"but these expected files are not on the official GNU archive yet: {', '.join(f'`{name}`' for name in absent)}. "
+            "No platform builds were started. Retry this workflow after GNU publishes the files and signatures.",
+        )
+        write_outputs({"proceed": "false", "publish": "false", "state": "not_ready"})
+        return 0
+
+    gpg = shutil.which("gpg")
+    if not gpg:
+        raise ReleaseError("GnuPG is required to verify upstream signatures")
+
+    with tempfile.TemporaryDirectory(prefix="octave-release-inputs-") as temporary:
+        work = Path(temporary)
+        keyring_path = work / "gnu-keyring.gpg"
+        downloaded = download_file(GNU_KEYRING, keyring_path)
+        if downloaded is None:
+            raise ReleaseError("The official GNU OpenPGP keyring is not available")
+
+        source_path = work / source_archive
+        source_sig_path = work / f"{source_archive}.sig"
+        windows_path = work / windows_archive
+        windows_sig_path = work / f"{windows_archive}.sig"
+        source_result = download_file(source_url, source_path)
+        source_sig_result = download_file(source_sig_url, source_sig_path)
+        windows_result = download_file(windows_url, windows_path)
+        windows_sig_result = download_file(windows_sig_url, windows_sig_path)
+        missing = [
+            filename
+            for filename, result in (
+                (source_archive, source_result),
+                (source_archive + ".sig", source_sig_result),
+                (windows_archive, windows_result),
+                (windows_archive + ".sig", windows_sig_result),
+            )
+            if result is None
+        ]
+        if missing:
+            append_summary(
+                args.summary,
+                f"## Runtime build waiting for upstream files\n\nGNU Octave **{version}** is selected, "
+                f"but these files returned 404: {', '.join(f'`{name}`' for name in missing)}. "
+                "No platform builds were started. Retry after the upstream files are published.",
+            )
+            write_outputs({"proceed": "false", "publish": "false", "state": "not_ready"})
+            return 0
+
+        signers = approved_signers()
+        source_signer = verify_signature(
+            source_path, source_sig_path, keyring_path, work / "gpg-source", signers
+        )
+        windows_signer = verify_signature(
+            windows_path, windows_sig_path, keyring_path, work / "gpg-windows", signers
+        )
+
+        metadata = {
+            "format_version": 1,
+            "octave_version": version,
+            "tag": tag,
+            "publish": args.mode == "tag" or bool(args.publish),
+            "source_archive": source_archive,
+            "source_url": source_url,
+            "source_signature_url": source_sig_url,
+            "source_sha256": source_result[0],
+            "source_size": source_result[1],
+            "source_signer_fingerprint": source_signer,
+            "windows_archive": windows_archive,
+            "windows_url": windows_url,
+            "windows_signature_url": windows_sig_url,
+            "windows_sha256": windows_result[0],
+            "windows_size": windows_result[1],
+            "windows_signer_fingerprint": windows_signer,
+            "workflow_sha": args.workflow_sha,
+            "workflow_run_url": args.run_url,
+            "resolver": args.mode,
+        }
+        Path(args.metadata).write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    publish = args.mode == "tag" or bool(args.publish)
+    append_summary(
+        args.summary,
+        f"## Runtime inputs verified\n\n"
+        f"- GNU Octave: **{version}**\n"
+        f"- Downstream tag: `{tag}`\n"
+        f"- Source archive: `{source_archive}` (`{metadata['source_sha256']}`)\n"
+        f"- Windows archive: `{windows_archive}` (`{metadata['windows_sha256']}`)\n"
+        f"- Source signer fingerprint: `{metadata['source_signer_fingerprint']}`\n"
+        f"- Windows signer fingerprint: `{metadata['windows_signer_fingerprint']}`\n"
+        f"- Workflow commit: `{args.workflow_sha}`\n"
+        f"- Mode: {'publish' if publish else 'build only'}",
+    )
+    write_outputs(
+        {
+            "proceed": "true",
+            "publish": "true" if publish else "false",
+            "state": "ready",
+            "octave_version": version,
+            "tag": tag,
+            "source_archive": source_archive,
+            "source_url": source_url,
+            "source_sha256": metadata["source_sha256"],
+            "windows_archive": windows_archive,
+            "windows_url": windows_url,
+            "windows_sha256": metadata["windows_sha256"],
+        }
+    )
+    return 0
+
+
+def parse_asset_files(root: Path, version: str) -> list[Path]:
+    paths = [
+        root / "windows-headless/featool-octave-runtime-win-x64.7z",
+        root / "windows-headless/featool-octave-runtime-win-x64.7z.sha256",
+        root / "windows-qt/featool-octave-runtime-win-x64-qt.7z",
+        root / "windows-qt/featool-octave-runtime-win-x64-qt.7z.sha256",
+        root / "linux/featool-octave-runtime-linux-x64.tar.zst",
+        root / "linux/featool-octave-runtime-linux-x64.tar.zst.sha256",
+        root / "linux/featool-octave-runtime-linux-x64.manifest.json",
+        root / "macos-arm64/featool-octave-runtime-macos-arm64.tar.zst",
+        root / "macos-arm64/featool-octave-runtime-macos-arm64.tar.zst.sha256",
+        root / "macos-arm64/featool-octave-runtime-macos-arm64.manifest.json",
+        root / "release-metadata.json",
+    ]
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        raise ReleaseError("Required release artifacts are missing: " + ", ".join(missing))
+    for archive in (
+        paths[0], paths[2], paths[4], paths[7]
+    ):
+        checksum = Path(str(archive) + ".sha256")
+        first_field = checksum.read_text(encoding="ascii").split()
+        digest = file_sha256(archive)
+        if not first_field or first_field[0].lower() != digest:
+            raise ReleaseError(f"Archive checksum file does not match its bytes: {checksum}")
+    for manifest_path, platform, architecture in (
+        (paths[6], "linux-x64", None),
+        (paths[9], "macos-arm64", "arm64"),
+    ):
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ReleaseError(f"Could not read runtime manifest {manifest_path}: {exc}") from exc
+        if manifest.get("octave_version") != version or manifest.get("platform") != platform:
+            raise ReleaseError(f"Runtime manifest identity mismatch: {manifest_path}")
+        if architecture and manifest.get("architecture") != architecture:
+            raise ReleaseError(f"Runtime architecture mismatch: {manifest_path}")
+        if manifest.get("profile") != "headless-cli-featool":
+            raise ReleaseError(f"Runtime profile mismatch: {manifest_path}")
+        if platform.startswith("macos-") and (
+            manifest.get("deployment_target") != "15.0"
+            or manifest.get("observed_max_macos_minos") != "15.0"
+            or manifest.get("signing") != "adhoc"
+            or manifest.get("runtime_layout", {}).get("mkoctfile") != "bin/mkoctfile"
+            or manifest.get("runtime_layout", {}).get("octave_config") != "bin/octave-config"
+        ):
+            raise ReleaseError(f"macOS runtime manifest does not meet the deployment or MEX layout contract: {manifest_path}")
+    linux = json.loads(paths[6].read_text(encoding="utf-8"))
+    if (
+        linux.get("selected_glibc_baseline") != "2.17"
+        or linux.get("abi_max_required", {}).get("GLIBC") != "2.17"
+        or not str(linux.get("build_image", "")).startswith("quay.io/pypa/manylinux2014_x86_64@sha256:")
+    ):
+        raise ReleaseError("Linux release manifest does not meet the glibc 2.17 qualification contract")
+    return paths
+
+
+def fetch_asset_digest(repository: str, asset: dict[str, Any], token: str) -> str:
+    digest = asset.get("digest")
+    if isinstance(digest, str) and digest.startswith("sha256:"):
+        return digest.split(":", 1)[1].lower()
+    url = asset.get("url")
+    if not isinstance(url, str):
+        raise ReleaseError(f"GitHub release asset has no API URL: {asset.get('name')}")
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/octet-stream",
+        "X-GitHub-Api-Version": API_VERSION,
+    }
+    request = Request(url, headers=headers)
+    digest_state = hashlib.sha256()
+    try:
+        with urlopen(request, timeout=120) as response:
+            while chunk := response.read(1024 * 1024):
+                digest_state.update(chunk)
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        raise ReleaseError(f"Could not verify existing release asset {asset.get('name')}: {exc}") from exc
+    return digest_state.hexdigest()
+
+
+def ensure_tag(repository: str, tag: str, commit: str, metadata: dict[str, Any], token: str) -> None:
+    annotation = (
+        f"GNU Octave runtime release {metadata['octave_version']}\n"
+        f"upstream_version: {metadata['octave_version']}\n"
+        f"source_sha256: {metadata['source_sha256']}\n"
+        f"windows_sha256: {metadata['windows_sha256']}\n"
+        f"workflow_sha: {metadata['workflow_sha']}\n"
+    )
+    ref_path = f"git/ref/tags/{quote(tag, safe='')}"
+    ref, _, status = github_json(repository, ref_path, token=token)
+    if status == 404:
+        tag_object, _, _ = github_json(
+            repository,
+            "git/tags",
+            token=token,
+            method="POST",
+            payload={
+                "tag": tag,
+                "message": annotation,
+                "object": commit,
+                "type": "commit",
+                "tagger": {
+                    "name": "GitHub Actions",
+                    "email": "41898282+github-actions[bot]@users.noreply.github.com",
+                    "date": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+                },
+            },
+        )
+        created_ref, _, create_status = github_json(
+            repository,
+            "git/refs",
+            token=token,
+            method="POST",
+            payload={"ref": f"refs/tags/{tag}", "sha": tag_object["sha"]},
+        )
+        if create_status in (200, 201):
+            ref = created_ref
+        else:
+            ref, _, status = github_json(repository, ref_path, token=token)
+            if status == 404:
+                raise ReleaseError(f"Could not create annotated tag {tag}")
+    obj = (ref or {}).get("object", {})
+    if obj.get("type") != "tag":
+        raise ReleaseError(f"Refusing to reuse non-annotated tag {tag}")
+    tag_object, _, status = github_json(repository, f"git/tags/{obj.get('sha')}", token=token)
+    if status != 200 or not isinstance(tag_object, dict):
+        raise ReleaseError(f"Could not inspect annotated tag {tag}")
+    if tag_object.get("message") != annotation:
+        raise ReleaseError(f"Existing tag {tag} has different release inputs")
+    target = tag_object.get("object", {})
+    if target.get("type") != "commit" or target.get("sha") != commit:
+        raise ReleaseError(f"Existing tag {tag} does not point to this run's workflow commit")
+
+
+def tag_commit(repository: str, tag: str, token: str) -> str:
+    ref, _, status = github_json(repository, f"git/ref/tags/{quote(tag, safe='')}", token=token)
+    if status != 200 or not isinstance(ref, dict):
+        raise ReleaseError(f"Tag ref does not exist: {tag}")
+    obj = ref.get("object", {})
+    if obj.get("type") == "commit":
+        return str(obj.get("sha", ""))
+    if obj.get("type") == "tag":
+        tag_obj, _, status = github_json(repository, f"git/tags/{obj.get('sha')}", token=token)
+        if status != 200 or not isinstance(tag_obj, dict):
+            raise ReleaseError(f"Could not dereference tag {tag}")
+        target = tag_obj.get("object", {})
+        if target.get("type") != "commit":
+            raise ReleaseError(f"Tag {tag} does not point directly to a commit")
+        return str(target.get("sha", ""))
+    raise ReleaseError(f"Tag {tag} has unsupported target type {obj.get('type')!r}")
+
+
+def release_body(metadata: dict[str, Any], run_url: str, tag: str) -> str:
+    return "\n".join(
+        [
+            f"GNU Octave {metadata['octave_version']} runtime packages.",
+            "",
+            f"Build and qualification run: {run_url}",
+            f"Workflow commit: `{metadata['workflow_sha']}`",
+            f"Source archive SHA-256: `{metadata['source_sha256']}`",
+            f"Windows archive SHA-256: `{metadata['windows_sha256']}`",
+            "",
+            f"Release metadata is attached as `release-metadata.json`. Tag: `{tag}`.",
+        ]
+    )
+
+
+def publish_release(args: argparse.Namespace) -> int:
+    token = args.token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        raise ReleaseError("A GitHub token is required to publish the release")
+    metadata = json.loads(Path(args.metadata).read_text(encoding="utf-8"))
+    tag = args.tag or str(metadata.get("tag", ""))
+    commit = str(metadata.get("workflow_sha", ""))
+    if not tag or not commit:
+        raise ReleaseError("Release metadata must contain the tag and workflow commit SHA")
+    if metadata.get("publish") is not True:
+        raise ReleaseError("Build-only metadata cannot be used to publish a release")
+
+    paths = parse_asset_files(Path(args.assets_root), str(metadata["octave_version"]))
+    release, _, status = github_json(
+        args.repository, f"releases/tags/{quote(tag, safe='')}", token=token
+    )
+    if args.mode == "manual":
+        covered_version, covered_tag = highest_published_version(args.repository, token)
+        candidate = tuple(int(part) for part in str(metadata["octave_version"]).split("."))
+        covered = tuple(int(part) for part in covered_version.split(".")) if covered_version else None
+        if covered is not None and candidate <= covered:
+            if isinstance(release, dict) and not release.get("draft"):
+                existing_url = release.get("html_url") or (
+                    f"https://github.com/{args.repository}/releases/tag/{tag}"
+                )
+                append_summary(
+                    args.summary,
+                    f"## Runtime release already published\n\n"
+                    f"Release {tag} is already published at {existing_url}. "
+                    "No release changes were made.",
+                )
+                return 0
+            append_summary(
+                args.summary,
+                f"## Runtime release skipped\n\n"
+                f"GNU Octave **{metadata['octave_version']}** became covered by published release "
+                f"`{covered_tag}` while these builds were running. No tag or release was written.",
+            )
+            return 0
+    if args.mode == "manual":
+        ensure_tag(args.repository, tag, commit, metadata, token)
+    elif tag_commit(args.repository, tag, token) != commit:
+        raise ReleaseError(f"Tag {tag} does not point to the built commit {commit}")
+
+    release, _, status = github_json(
+        args.repository, f"releases/tags/{quote(tag, safe='')}", token=token
+    )
+    if status == 404:
+        tag_match = PUSH_TAG_RE.fullmatch(tag)
+        suffix = tag_match.group("suffix") if tag_match else None
+        is_prerelease = bool(suffix and not suffix.isdigit())
+        release, _, status = github_json(
+            args.repository,
+            "releases",
+            token=token,
+            method="POST",
+            payload={
+                "tag_name": tag,
+                "target_commitish": commit,
+                "name": f"Minimal GNU Octave runtime {tag}",
+                "body": release_body(metadata, args.run_url, tag),
+                "draft": True,
+                "prerelease": is_prerelease,
+            },
+        )
+        if status not in (200, 201) or not isinstance(release, dict):
+            raise ReleaseError(f"Could not create a draft release for {tag}")
+
+    release_id = release.get("id")
+    if not isinstance(release_id, int):
+        raise ReleaseError(f"GitHub returned an invalid release record for {tag}")
+    existing_assets = {asset["name"]: asset for asset in release.get("assets", []) if isinstance(asset, dict)}
+    expected_assets = {path.name: path for path in paths}
+    for name, path in expected_assets.items():
+        local_digest = file_sha256(path)
+        existing = existing_assets.get(name)
+        if existing:
+            remote_digest = fetch_asset_digest(args.repository, existing, token)
+            if remote_digest != local_digest:
+                raise ReleaseError(f"Refusing to overwrite existing release asset with different bytes: {name}")
+            continue
+        subprocess.run(
+            ["gh", "release", "upload", tag, str(path), "--repo", args.repository],
+            check=True,
+            env={**os.environ, "GH_TOKEN": token},
+        )
+        # Refresh the asset list after each upload so retries only ever add missing names.
+        release, _, status = github_json(
+            args.repository, f"releases/{release_id}", token=token
+        )
+        if status != 200 or not isinstance(release, dict):
+            raise ReleaseError(f"Could not refresh draft release {tag}")
+        existing_assets = {asset["name"]: asset for asset in release.get("assets", []) if isinstance(asset, dict)}
+        uploaded = existing_assets.get(name)
+        if not uploaded or fetch_asset_digest(args.repository, uploaded, token) != local_digest:
+            raise ReleaseError(f"Uploaded release asset failed byte-for-byte verification: {name}")
+
+    release, _, status = github_json(args.repository, f"releases/{release_id}", token=token)
+    if status != 200 or not isinstance(release, dict):
+        raise ReleaseError(f"Could not inspect final release asset set for {tag}")
+    final_assets = {asset["name"]: asset for asset in release.get("assets", []) if isinstance(asset, dict)}
+    if set(final_assets) != set(expected_assets):
+        extras = sorted(set(final_assets) - set(expected_assets))
+        missing = sorted(set(expected_assets) - set(final_assets))
+        raise ReleaseError(f"Release asset set mismatch; missing={missing}, extra={extras}")
+    for name, path in expected_assets.items():
+        if fetch_asset_digest(args.repository, final_assets[name], token) != file_sha256(path):
+            raise ReleaseError(f"Release asset digest changed during publication: {name}")
+
+    if release.get("draft"):
+        _, _, status = github_json(
+            args.repository,
+            f"releases/{release_id}",
+            token=token,
+            method="PATCH",
+            payload={"draft": False},
+        )
+        if status not in (200, 201):
+            raise ReleaseError(f"Could not publish draft release {tag}")
+    url = str(release.get("html_url", f"https://github.com/{args.repository}/releases/tag/{tag}"))
+    append_summary(
+        args.summary,
+        f"## Runtime release published\n\n- Release: [{tag}]({url})\n- GNU Octave: **{metadata['octave_version']}**\n- Build run: {args.run_url}\n- Verified assets: {len(expected_assets)}",
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    resolve = subparsers.add_parser("resolve", help="download and verify the selected upstream archives")
+    resolve.add_argument("--mode", choices=("manual", "tag"), required=True)
+    resolve.add_argument("--publish", action="store_true")
+    resolve.add_argument("--repository", required=True)
+    resolve.add_argument("--tag", default="")
+    resolve.add_argument("--version", default="")
+    resolve.add_argument("--ref", default="")
+    resolve.add_argument("--default-branch", default="main")
+    resolve.add_argument("--workflow-sha", required=True)
+    resolve.add_argument("--run-url", required=True)
+    resolve.add_argument("--metadata", default="release-inputs.json")
+    resolve.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))
+    resolve.add_argument("--token", default=None)
+    resolve.set_defaults(func=resolve_inputs)
+    publish = subparsers.add_parser("publish", help="publish a verified runtime release")
+    publish.add_argument("--mode", choices=("manual", "tag"), required=True)
+    publish.add_argument("--repository", required=True)
+    publish.add_argument("--tag", default="")
+    publish.add_argument("--metadata", required=True)
+    publish.add_argument("--assets-root", required=True)
+    publish.add_argument("--run-url", required=True)
+    publish.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))
+    publish.add_argument("--token", default=None)
+    publish.set_defaults(func=publish_release)
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    try:
+        return int(args.func(args))
+    except (ReleaseError, HTTPError, URLError, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

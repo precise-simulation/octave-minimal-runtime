@@ -49,6 +49,40 @@ for Qt. The builder removes Octave's generated bundled-package registry because
 its only cross-run difference is a wall-clock timestamp and all referenced
 bundled packages are already pruned from the runtime.
 
+### Release latest GNU Octave
+
+Use **Actions → Release latest GNU Octave → Run workflow** on the repository's
+default branch. The default mode detects the latest stable version on the GNU
+Octave download page and publishes it only when it is newer than the highest
+published downstream release tagged `v<version>-<revision>`. The workflow derives
+the next tag as `v<version>-1`. Manual publishing is restricted to the default
+branch.
+
+Select **Build only** to build and qualify that latest stable version without
+creating a tag or release. Its runtime packages and build evidence remain
+available as Actions artifacts. The standalone platform workflows still default
+to the pinned GNU Octave 11.3.0 URLs and SHA-256 values documented below.
+
+Before building, the resolver downloads the official source tarball and Windows
+x64 archive with their detached signatures. It imports the official GNU
+OpenPGP keyring, accepts only signers listed in
+[`util/octave-release-signers.txt`](util/octave-release-signers.txt), computes
+SHA-256 digests, and passes the verified URLs and digests to each platform
+build. Each platform verifies the exact archive bytes it consumes. If an
+expected upstream archive or signature has not appeared yet, the run ends with
+a summary and starts no builds; network, parsing, and signature errors fail the
+run.
+
+Pushing a tag such as `v11.3.0-4` or `v11.3.0-rc1` runs a version-specific
+rebuild or prerelease. The tag's upstream version selects the Octave inputs, and
+the platform packaging and runtime checks require that same version. Publishing
+is serialized across manual and tag runs. After every package and checksum
+passes, a manual release gets an annotated tag at the build commit. The publisher
+creates or resumes a matching draft, uploads only missing assets, rejects
+same-name assets with different bytes, verifies the complete asset set, attaches
+`release-metadata.json`, and publishes the draft. A rerun can resume an
+interrupted upload from the original run's artifacts.
+
 ## Linux headless source build
 
 `.github/workflows/build-linux-runtime.yml` is the first Linux x86-64 hosted
