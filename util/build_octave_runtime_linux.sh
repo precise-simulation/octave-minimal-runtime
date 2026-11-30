@@ -12,12 +12,11 @@ Usage: build_octave_runtime_linux.sh \
   --build-image IMAGE --glibc-baseline VERSION \
   [--dependency-prefix DIR] [--python COMMAND] \
   [--expected-build-glibc VERSION] [--expected-gcc-major N] \
-  [--jobs N] [--validate]
+  [--jobs N] [--graphics-support] [--validate]
 
 Build GNU Octave from source, install it into the disposable container's
 configured prefix, prune development content, assemble a relocatable ELF
-dependency closure, and write runtime-manifest.json.  The current checkpoint is
-headless-only.
+dependency closure, and write runtime-manifest.json.
 EOF
 }
 
@@ -34,6 +33,7 @@ expected_build_glibc=""
 expected_gcc_major=""
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
 validate=0
+graphics_support=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -50,10 +50,7 @@ while [[ $# -gt 0 ]]; do
     --expected-gcc-major) expected_gcc_major="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     --validate) validate=1; shift ;;
-    --graphics-support)
-      printf 'error: --graphics-support is not implemented in the first Linux checkpoint\n' >&2
-      exit 2
-      ;;
+    --graphics-support) graphics_support=1; PROFILE="featool-qt-graphics"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -178,11 +175,14 @@ configure_args=(
   "--disable-static"
   "--enable-relocate-all"
   "--enable-shared"
-  "--without-qt"
   "--without-fltk"
-  "--without-opengl"
   "--without-magick"
 )
+if [[ "$graphics_support" -eq 1 ]]; then
+  configure_args+=("--with-qt=5")
+else
+  configure_args+=("--without-qt" "--without-opengl")
+fi
 printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
 
 configure_flags="-O2 -g0 -fPIC"
@@ -236,6 +236,11 @@ printf 'destination=%s\n' "$destination"
 
 pushd "$object_dir" >/dev/null
 "$canonical_source_dir/configure" "${configure_args[@]}" 2>&1 | tee "$build_dir/configure.out"
+if [[ "$graphics_support" -eq 1 ]] &&
+   ! grep -Eq '^[[:space:]]*Build Octave Qt GUI:[[:space:]]+yes' "$build_dir/configure.out"; then
+  printf 'error: Octave configure did not enable Qt\n' >&2
+  exit 1
+fi
 make -j"$jobs" \
   CFLAGS="$compile_flags" \
   CXXFLAGS="$compile_flags" \
@@ -314,15 +319,29 @@ rm -rf \
   "$destination/share/metainfo" \
   "$destination/share/octave/$OCTAVE_VERSION/doc" \
   "$destination/share/octave/$OCTAVE_VERSION/etc/tests" \
-  "$destination/share/octave/$OCTAVE_VERSION/fonts" \
   "$destination/share/octave/$OCTAVE_VERSION/locale"
+if [[ "$graphics_support" -eq 0 ]]; then
+  rm -rf "$destination/share/octave/$OCTAVE_VERSION/fonts"
+fi
 rm -f \
   "$destination/share/octave/$OCTAVE_VERSION/etc/CITATION" \
   "$destination/share/octave/$OCTAVE_VERSION/etc/NEWS"
 find "$destination" -type f \( -name '*.a' -o -name '*.la' \) -delete
 rm -rf "$destination/lib/pkgconfig" "$destination/lib/cmake"
 
-if [[ -d "$destination/bin" ]]; then
+if [[ "$graphics_support" -eq 1 ]]; then
+  test -x "$destination/bin/octave"
+  gui_executable="$(find "$destination/libexec" -type f -name octave-gui -print -quit)"
+  test -x "$gui_executable"
+  qt_plugins="$(qmake -qt=5 -query QT_INSTALL_PLUGINS)"
+  plugin_root="$destination/lib/qt/plugins"
+  for plugin in platforms/libqxcb.so xcbglintegrations/libqxcb-glx-integration.so; do
+    install -D -m 0755 "$qt_plugins/$plugin" "$plugin_root/$plugin"
+  done
+  gui_bin="$(dirname "$gui_executable")"
+  printf '[Paths]\nPlugins = %s\n' "$(realpath --relative-to="$gui_bin" "$plugin_root")" \
+    > "$gui_bin/qt.conf"
+elif [[ -d "$destination/bin" ]]; then
   find "$destination/bin" -mindepth 1 -maxdepth 1 \
     ! -name 'octave-cli' \
     ! -name "octave-cli-$OCTAVE_VERSION" \
@@ -359,9 +378,16 @@ if [ -z "${CURLOPT_CAINFO:-}" ] && [ -z "${CURLOPT_CAPATH:-}" ]; then
     fi
   done
 fi
+if [ "${0##*/}" = featool-octave-qt ]; then
+  unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+  exec "$runtime_root/bin/octave" --no-gui --no-init-all "$@"
+fi
 exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
 EOF
 chmod 0755 "$destination/bin/featool-octave"
+if [[ "$graphics_support" -eq 1 ]]; then
+  ln -s featool-octave "$destination/bin/featool-octave-qt"
+fi
 
 runtime_prepare_args=(
   "$runtime_tool" prepare
@@ -372,6 +398,7 @@ runtime_prepare_args=(
   --configured-prefix "$CONFIGURED_PREFIX" \
   --build-image "$build_image" \
   --glibc-baseline "$glibc_baseline" \
+  --profile "$PROFILE" \
   --configure-args-file "$build_dir/configure-args.txt" \
   --octave-source-prefix "$source_dir" \
   --forbidden-prefix "$source_dir" \

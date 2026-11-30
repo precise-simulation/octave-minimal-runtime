@@ -174,7 +174,7 @@ jobs:
       - name: Download Windows headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-win-x64
+          name: featool-octave-runtime-win-x64-headless
           path: release-assets/windows-headless
 
       - name: Download Windows Qt runtime
@@ -183,23 +183,41 @@ jobs:
           name: featool-octave-runtime-win-x64-qt
           path: release-assets/windows-qt
 
-      - name: Download canonical Linux runtime
+      - name: Download Linux headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-linux-x64
-          path: release-assets/linux
+          name: featool-octave-runtime-linux-x64-headless
+          path: release-assets/linux-headless
 
-      - name: Download macOS arm64 runtime
+      - name: Download Linux Qt runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-macos-arm64
-          path: release-assets/macos-arm64
+          name: featool-octave-runtime-linux-x64-qt
+          path: release-assets/linux-qt
 
-      - name: Download macOS x86_64 runtime
+      - name: Download macOS arm64 headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-macos-x86_64
-          path: release-assets/macos-x86_64
+          name: featool-octave-runtime-macos-arm64-headless
+          path: release-assets/macos-arm64-headless
+
+      - name: Download macOS arm64 qt runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-arm64-qt
+          path: release-assets/macos-arm64-qt
+
+      - name: Download macOS x64 headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-x64-headless
+          path: release-assets/macos-x64-headless
+
+      - name: Download macOS x64 qt runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-x64-qt
+          path: release-assets/macos-x64-qt
 
       - name: Assemble release metadata and publish
         shell: bash

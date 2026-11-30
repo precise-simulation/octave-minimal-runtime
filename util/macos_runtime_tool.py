@@ -20,6 +20,7 @@ from pathlib import Path
 
 OCTAVE_VERSION = "11.3.0"
 PROFILE = "headless-cli-featool"
+QT_PROFILE = "featool-qt-graphics"
 ARCHITECTURE = os.environ.get("MACOS_RUNTIME_ARCHITECTURE", platform.machine()).lower()
 if ARCHITECTURE == "amd64":
     ARCHITECTURE = "x86_64"
@@ -295,7 +296,7 @@ def copy_external_dependency(source: Path, dependency_root: Path) -> Path:
 
 
 def stage_dependency_closure(
-    root: Path, configured_prefix: Path
+    root: Path, configured_prefix: Path, qt_platform_plugin: Path | None = None
 ) -> tuple[list[DependencyEdge], list[dict[str, str]]]:
     dependency_root = root / DEPENDENCY_DIR
     dependency_root.mkdir(parents=True, exist_ok=True)
@@ -326,6 +327,25 @@ def stage_dependency_closure(
     }
     edges: list[DependencyEdge] = []
     provenance: dict[str, dict[str, str]] = {}
+    if qt_platform_plugin is not None:
+        gui = next((path for path in all_root_machos if path.name == "octave-gui"), None)
+        if gui is None or not qt_platform_plugin.is_file():
+            raise RuntimeErrorWithContext("Qt profile requires octave-gui and the Cocoa platform plugin")
+        plugin = qt_platform_plugin.resolve()
+        plugin_root = root / "lib/qt/plugins"
+        platform_dir = plugin_root / "platforms"
+        platform_dir.mkdir(parents=True, exist_ok=True)
+        staged_plugin = copy_external_dependency(plugin, platform_dir)
+        (gui.parent / "qt.conf").write_text(
+            f"[Paths]\nPlugins = {os.path.relpath(plugin_root, gui.parent)}\n", encoding="ascii"
+        )
+        source_to_staged[plugin] = staged_plugin
+        queue.append((plugin, staged_plugin, ()))
+        provenance[staged_plugin.name] = {
+            "path": staged_plugin.relative_to(root).as_posix(),
+            "source_path": str(plugin),
+            "sha256": sha256_file(plugin),
+        }
 
     while queue:
         source_image, staged_image, inherited_rpaths = queue.pop(0)
@@ -388,6 +408,14 @@ def relative_loader_reference(image: Path, target: Path) -> str:
     return "@loader_path/" + relative
 
 
+def octave_module_rpath(image: Path, root: Path) -> str | None:
+    if image.resolve() == (root / "bin/octave-cli").resolve():
+        return OCTAVE_EXECUTABLE_RPATH
+    if image.name == "octave-gui":
+        return relative_loader_reference(image, root / OCTAVE_LIBRARY_DIR)
+    return None
+
+
 def patch_dependency_closure(root: Path, edges: list[DependencyEdge]) -> None:
     seen: set[tuple[Path, str, Path]] = set()
     for edge in edges:
@@ -409,10 +437,9 @@ def patch_dependency_closure(root: Path, edges: list[DependencyEdge]) -> None:
             run(["install_name_tool", "-id", identifier, str(image)])
         for entry in rpaths(image):
             run(["install_name_tool", "-delete_rpath", entry, str(image)])
-
-    octave_cli = (root / "bin/octave-cli").resolve()
-    if octave_cli.is_file() and is_macho(octave_cli):
-        run(["install_name_tool", "-add_rpath", OCTAVE_EXECUTABLE_RPATH, str(octave_cli)])
+        module_rpath = octave_module_rpath(image, root)
+        if module_rpath is not None:
+            run(["install_name_tool", "-add_rpath", module_rpath, str(image)])
 
 
 def ad_hoc_sign(root: Path) -> None:
@@ -547,7 +574,6 @@ def audit_dependency_resolution(root: Path) -> None:
 def audit_loader_metadata(root: Path) -> None:
     failures: list[str] = []
     octave_library_root = (root / OCTAVE_LIBRARY_DIR).resolve()
-    octave_cli = (root / "bin/octave-cli").resolve()
     for image in macho_files(root):
         identifier = dylib_id(image)
         if identifier is not None:
@@ -569,7 +595,8 @@ def audit_loader_metadata(root: Path) -> None:
                     f"{image.relative_to(root)} has non-canonical dependency: {dependency}"
                 )
         entries = rpaths(image)
-        expected_rpaths = [OCTAVE_EXECUTABLE_RPATH] if image.resolve() == octave_cli else []
+        module_rpath = octave_module_rpath(image, root)
+        expected_rpaths = [module_rpath] if module_rpath is not None else []
         if entries != expected_rpaths:
             failures.append(
                 f"{image.relative_to(root)} has unexpected rpaths: {entries}; "
@@ -714,7 +741,7 @@ def first_line(argv: list[str]) -> str:
     return text.splitlines()[0] if text else ""
 
 
-def build_provenance() -> dict[str, object]:
+def build_provenance(profile: str) -> dict[str, object]:
     provenance: dict[str, object] = {
         "machine": first_line(["uname", "-m"]),
         "macos": first_line(["sw_vers", "-productVersion"]),
@@ -729,7 +756,10 @@ def build_provenance() -> dict[str, object]:
     }
     if shutil.which("brew") is not None:
         provenance["homebrew"] = first_line(["brew", "--version"])
-        result = run(["brew", "list", "--versions", *HOMEBREW_BUILD_FORMULAE], check=False)
+        formulae = list(HOMEBREW_BUILD_FORMULAE)
+        if profile == QT_PROFILE:
+            formulae.extend(("qtbase", "qttools", "qt5compat", "qscintilla2"))
+        result = run(["brew", "list", "--versions", *formulae], check=False)
         if result.returncode == 0:
             provenance["homebrew_packages"] = sorted(
                 line for line in result.stdout.splitlines() if line.strip()
@@ -756,7 +786,7 @@ def write_manifest(
         "artifact": ARTIFACT,
         "platform": PLATFORM,
         "architecture": ARCHITECTURE,
-        "profile": PROFILE,
+        "profile": args.profile,
         "octave_version": OCTAVE_VERSION,
         "source_url": args.source_url,
         "source_archive": args.source_archive,
@@ -778,7 +808,7 @@ def write_manifest(
             "qualification_dir": "share/featool/qualification",
         },
         "configure_args": read_configure_args(args.configure_args_file),
-        "build_provenance": build_provenance(),
+        "build_provenance": build_provenance(args.profile),
         **payload_totals(entries),
         "files": entries,
     }
@@ -1121,7 +1151,7 @@ def verify_archive(archive: Path, expected_profile: str, smoke: bool) -> None:
         raise RuntimeErrorWithContext("tar command is missing")
     with tempfile.TemporaryDirectory(prefix="featool-octave-macos-archive-") as temp:
         root = Path(temp)
-        run([tar_command, "--zstd", "-xf", str(archive), "-C", str(root)])
+        run([tar_command, "-xf", str(archive), "-C", str(root)])
         verify_tree(root, expected_profile, smoke)
 
 
@@ -1130,7 +1160,11 @@ def prepare(args: argparse.Namespace) -> int:
     if not root.is_dir():
         raise RuntimeErrorWithContext(f"runtime root is missing: {root}")
     require_commands(["codesign", "file", "install_name_tool", "otool", "sw_vers", "xcodebuild"])
-    edges, dependency_provenance = stage_dependency_closure(root, Path(args.configured_prefix))
+    if (args.profile == QT_PROFILE) != (args.qt_platform_plugin is not None):
+        raise RuntimeErrorWithContext("--qt-platform-plugin is required for the Qt profile only")
+    edges, dependency_provenance = stage_dependency_closure(
+        root, Path(args.configured_prefix), args.qt_platform_plugin
+    )
     patch_dependency_closure(root, edges)
     sanitized_prefix_files = sanitize_configured_prefix(root, args.configured_prefix)
     ensure_internal_symlinks(root)
@@ -1196,6 +1230,8 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--source-archive", required=True)
     prepare_parser.add_argument("--source-sha256", required=True)
     prepare_parser.add_argument("--configured-prefix", required=True)
+    prepare_parser.add_argument("--profile", choices=(PROFILE, QT_PROFILE), default=PROFILE)
+    prepare_parser.add_argument("--qt-platform-plugin", type=Path)
     prepare_parser.add_argument("--deployment-target", required=True)
     prepare_parser.add_argument("--configure-args-file", type=Path)
     prepare_parser.add_argument("--forbidden-prefix", action="append", default=[])

@@ -38,12 +38,14 @@ on:
       - .github/workflows/build-macos-runtime.yml
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
+      - util/qualify_qt_graphics.m
       - README.md
   pull_request:
     paths:
       - .github/workflows/build-macos-runtime.yml
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
+      - util/qualify_qt_graphics.m
       - README.md
 
 permissions:
@@ -67,6 +69,14 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
 
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [headless, qt]
+    env:
+      RUNTIME_ASSET: featool-octave-runtime-macos-arm64-${{ matrix.profile }}
+      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
+
     steps:
       - name: Check out runtime builder
         uses: actions/checkout@v7
@@ -89,7 +99,7 @@ jobs:
             brew --version
           } | tee "$RUNNER_TEMP/macos-build-baseline.txt"
 
-      - name: Install headless Octave build dependencies
+      - name: Install Octave build dependencies
         shell: bash
         run: |
           set -euxo pipefail
@@ -110,6 +120,9 @@ jobs:
             suite-sparse
             zstd
           )
+          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+            formulae+=(qtbase qttools qt5compat qscintilla2)
+          fi
           brew install "${formulae[@]}"
           brew list --versions "${formulae[@]}" | LC_ALL=C sort \
             > "$RUNNER_TEMP/macos-build-packages.txt"
@@ -135,6 +148,10 @@ jobs:
           runtime_dir="$RUNNER_TEMP/featool-octave-macos-arm64"
           rm -rf "$build_dir"
           mkdir -p "$build_dir" "$runtime_dir"
+          profile_arg=""
+          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+            profile_arg=--graphics-support
+          fi
           bash ./util/build_octave_runtime_macos.sh \
             --source-dir "$OCTAVE_SOURCE" \
             --build-dir "$build_dir" \
@@ -143,7 +160,7 @@ jobs:
             --source-archive "$OCTAVE_ARCHIVE" \
             --source-sha256 "$OCTAVE_SHA256" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
-            --validate
+            --validate ${profile_arg:+"$profile_arg"}
           printf 'MACOS_RUNTIME=%s\n' "$runtime_dir" >> "$GITHUB_ENV"
           printf 'MACOS_BUILD_DIR=%s\n' "$build_dir" >> "$GITHUB_ENV"
 
@@ -153,7 +170,7 @@ jobs:
           set -euxo pipefail
           output="$GITHUB_WORKSPACE/artifacts"
           mkdir -p "$output"
-          archive="$output/featool-octave-runtime-macos-arm64.tar.zst"
+          archive="$output/$RUNTIME_ASSET.tar.gz"
           gtar="$(brew --prefix gnu-tar)/libexec/gnubin/tar"
 
           "$gtar" \
@@ -163,8 +180,8 @@ jobs:
             --group=0 \
             --numeric-owner \
             -C "$MACOS_RUNTIME" \
-            -cf - . | zstd -19 -T0 -o "$archive"
-          repeat_archive="$RUNNER_TEMP/featool-octave-runtime-macos-arm64-repeat.tar.zst"
+            -cf - . | gzip -n -9 > "$archive"
+          repeat_archive="$RUNNER_TEMP/$RUNTIME_ASSET-repeat.tar.gz"
           "$gtar" \
             --sort=name \
             --mtime="@$SOURCE_DATE_EPOCH" \
@@ -172,7 +189,7 @@ jobs:
             --group=0 \
             --numeric-owner \
             -C "$MACOS_RUNTIME" \
-            -cf - . | zstd -19 -T0 -o "$repeat_archive"
+            -cf - . | gzip -n -9 > "$repeat_archive"
           cmp "$archive" "$repeat_archive"
           rm "$repeat_archive"
 
@@ -181,7 +198,7 @@ jobs:
             shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256"
           )
           cp "$MACOS_RUNTIME/runtime-manifest.json" \
-            "$output/featool-octave-runtime-macos-arm64.manifest.json"
+            "$output/$RUNTIME_ASSET.manifest.json"
           cp "$MACOS_BUILD_DIR/configure.out" \
             "$output/octave-$OCTAVE_VERSION-macos-arm64-configure.txt"
           cp "$RUNNER_TEMP/macos-build-baseline.txt" "$output/"
@@ -190,7 +207,7 @@ jobs:
           python3 ./util/macos_runtime_tool.py verify \
             --runtime-root "$MACOS_RUNTIME" \
             --octave-version "$OCTAVE_VERSION" \
-            --expected-profile headless-cli-featool \
+            --expected-profile "$RUNTIME_PROFILE" \
             --archive "$archive" \
             --smoke
 
@@ -200,14 +217,14 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          archive="$GITHUB_WORKSPACE/artifacts/featool-octave-runtime-macos-arm64.tar.zst"
+          archive="$GITHUB_WORKSPACE/artifacts/$RUNTIME_ASSET.tar.gz"
           extracted="$RUNNER_TEMP/featool-octave-macos-arm64-no-homebrew"
           home="$RUNNER_TEMP/featool-octave-no-homebrew-home"
           rm -rf "$extracted" "$home"
           mkdir -p "$extracted" "$home"
 
           gtar="$(brew --prefix gnu-tar)/libexec/gnubin/tar"
-          "$gtar" --zstd -xf "$archive" -C "$extracted"
+          "$gtar" -xzf "$archive" -C "$extracted"
           runtime="$extracted"
           test -x "$runtime/bin/featool-octave"
           test -x "$runtime/bin/mkoctfile"
@@ -296,6 +313,14 @@ jobs:
             --quiet \
             --eval "addpath('$RUNNER_TEMP'); y=octave_runtime_no_homebrew_probe(41); assert(y==42); z=octave_runtime_oct_probe(41); assert(z==42); disp('MACOS_NO_HOMEBREW_MEX=pass'); disp('MACOS_NO_HOMEBREW_OCT=pass')"
 
+          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+            qt_result="$(env -i HOME="$home" PATH="/usr/bin:/bin" LANG=C LC_ALL=C \
+              QT_QPA_PLATFORM=cocoa "$runtime/bin/featool-octave-qt" --quiet \
+              "$GITHUB_WORKSPACE/util/qualify_qt_graphics.m")"
+            printf '%s\n' "$qt_result"
+            grep -Fx 'QT_GRAPHICS=pass' <<<"$qt_result"
+          fi
+
           restore_homebrew
           trap - EXIT
           test -x "$homebrew_prefix/bin/brew"
@@ -303,11 +328,11 @@ jobs:
       - name: Upload macOS arm64 runtime
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-macos-arm64
+          name: ${{ env.RUNTIME_ASSET }}
           path: |
-            artifacts/featool-octave-runtime-macos-arm64.tar.zst
-            artifacts/featool-octave-runtime-macos-arm64.tar.zst.sha256
-            artifacts/featool-octave-runtime-macos-arm64.manifest.json
+            artifacts/${{ env.RUNTIME_ASSET }}.tar.gz
+            artifacts/${{ env.RUNTIME_ASSET }}.tar.gz.sha256
+            artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
             artifacts/octave-${{ env.OCTAVE_VERSION }}-macos-arm64-configure.txt
             artifacts/macos-build-baseline.txt
             artifacts/macos-build-packages.txt
@@ -322,11 +347,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [headless, qt]
+    env:
+      RUNTIME_ASSET: featool-octave-runtime-macos-arm64-${{ matrix.profile }}
+      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
+
     steps:
       - name: Download current macOS arm64 runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-macos-arm64
+          name: ${{ env.RUNTIME_ASSET }}
           path: ${{ runner.temp }}/determinism/current
 
       - name: Download comparison run macOS arm64 runtime
@@ -347,7 +380,7 @@ jobs:
           test "$(jq -r .conclusion <<<"$metadata")" = success
           gh run download "$COMPARE_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
-            --name featool-octave-runtime-macos-arm64 \
+            --name "$RUNTIME_ASSET" \
             --dir "$RUNNER_TEMP/determinism/previous"
 
       - name: Compare fresh hosted build outputs
@@ -364,19 +397,19 @@ jobs:
           for directory in "$current" "$previous"; do
             (
               cd "$directory"
-              sha256sum --check --strict featool-octave-runtime-macos-arm64.tar.zst.sha256
+              sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
             )
           done
 
-          current_sha="$(sha256sum "$current/featool-octave-runtime-macos-arm64.tar.zst" | awk '{print $1}')"
-          previous_sha="$(sha256sum "$previous/featool-octave-runtime-macos-arm64.tar.zst" | awk '{print $1}')"
+          current_sha="$(sha256sum "$current/$RUNTIME_ASSET.tar.gz" | awk '{print $1}')"
+          previous_sha="$(sha256sum "$previous/$RUNTIME_ASSET.tar.gz" | awk '{print $1}')"
           printf 'current_run=%s\ncomparison_run=%s\ncurrent_sha256=%s\ncomparison_sha256=%s\n' \
             "$GITHUB_RUN_ID" "$COMPARE_RUN_ID" "$current_sha" "$previous_sha" \
             | tee "$evidence/comparison.txt"
           test "$current_sha" = "$previous_sha"
           cmp \
-            "$current/featool-octave-runtime-macos-arm64.manifest.json" \
-            "$previous/featool-octave-runtime-macos-arm64.manifest.json"
+            "$current/$RUNTIME_ASSET.manifest.json" \
+            "$previous/$RUNTIME_ASSET.manifest.json"
           printf 'archive_identity=pass\nmanifest_identity=pass\n' \
             | tee -a "$evidence/comparison.txt"
 
@@ -384,7 +417,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-macos-arm64-determinism-evidence
+          name: ${{ env.RUNTIME_ASSET }}-determinism-evidence
           path: ${{ runner.temp }}/determinism/evidence
           if-no-files-found: warn
           compression-level: 0

@@ -465,61 +465,72 @@ def resolve_inputs(args: argparse.Namespace) -> int:
 
 
 def parse_asset_files(root: Path, version: str) -> list[Path]:
-    paths = [
-        root / "windows-headless/featool-octave-runtime-win-x64.7z",
-        root / "windows-headless/featool-octave-runtime-win-x64.7z.sha256",
-        root / "windows-qt/featool-octave-runtime-win-x64-qt.7z",
-        root / "windows-qt/featool-octave-runtime-win-x64-qt.7z.sha256",
-        root / "linux/featool-octave-runtime-linux-x64.tar.zst",
-        root / "linux/featool-octave-runtime-linux-x64.tar.zst.sha256",
-        root / "linux/featool-octave-runtime-linux-x64.manifest.json",
-        root / "macos-arm64/featool-octave-runtime-macos-arm64.tar.zst",
-        root / "macos-arm64/featool-octave-runtime-macos-arm64.tar.zst.sha256",
-        root / "macos-arm64/featool-octave-runtime-macos-arm64.manifest.json",
-        root / "macos-x86_64/featool-octave-runtime-macos-x86_64.tar.zst",
-        root / "macos-x86_64/featool-octave-runtime-macos-x86_64.tar.zst.sha256",
-        root / "macos-x86_64/featool-octave-runtime-macos-x86_64.manifest.json",
-        root / "release-metadata.json",
-    ]
+    platforms = (
+        ("windows", "win-x64", None),
+        ("linux", "linux-x64", "linux-x64"),
+        ("macos-arm64", "macos-arm64", "macos-arm64"),
+        ("macos-x64", "macos-x64", "macos-x86_64"),
+    )
+    profiles = (
+        ("headless", "headless-cli-featool"),
+        ("qt", "featool-qt-graphics"),
+    )
+    metadata = root / "release-metadata.json"
+    paths = [metadata]
+    packages = []
+    for directory, platform, manifest_platform in platforms:
+        for suffix, profile in profiles:
+            base = root / f"{directory}-{suffix}" / f"featool-octave-runtime-{platform}-{suffix}"
+            archive = base.with_suffix(".tar.gz")
+            checksum = base.with_suffix(".tar.gz.sha256")
+            paths.extend((archive, checksum))
+            manifest_path = base.with_suffix(".manifest.json") if manifest_platform else None
+            if manifest_path:
+                paths.append(manifest_path)
+            packages.append((archive, checksum, manifest_path, manifest_platform, profile))
+
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
         raise ReleaseError("Required release artifacts are missing: " + ", ".join(missing))
-    for archive in (paths[0], paths[2], paths[4], paths[7], paths[10]):
-        checksum = Path(str(archive) + ".sha256")
-        first_field = checksum.read_text(encoding="ascii").split()
-        digest = file_sha256(archive)
-        if not first_field or first_field[0].lower() != digest:
-            raise ReleaseError(f"Archive checksum file does not match its bytes: {checksum}")
-    for manifest_path, platform, architecture in (
-        (paths[6], "linux-x64", None),
-        (paths[9], "macos-arm64", "arm64"),
-        (paths[12], "macos-x86_64", "x86_64"),
-    ):
+
+    for archive, checksum, manifest_path, platform, profile in packages:
+        fields = checksum.read_text(encoding="ascii").split()
+        if len(fields) != 2 or fields[0].lower() != file_sha256(archive) or fields[1] != archive.name:
+            raise ReleaseError(f"Archive checksum file does not match its name and bytes: {checksum}")
+        if manifest_path is None:
+            continue
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ReleaseError(f"Could not read runtime manifest {manifest_path}: {exc}") from exc
-        if manifest.get("octave_version") != version or manifest.get("platform") != platform:
+        identity = {
+            "artifact": f"featool-octave-runtime-{platform}",
+            "octave_version": version,
+            "platform": platform,
+            "profile": profile,
+        }
+        if any(manifest.get(key) != value for key, value in identity.items()):
             raise ReleaseError(f"Runtime manifest identity mismatch: {manifest_path}")
-        if architecture and manifest.get("architecture") != architecture:
-            raise ReleaseError(f"Runtime architecture mismatch: {manifest_path}")
-        if manifest.get("profile") != "headless-cli-featool":
-            raise ReleaseError(f"Runtime profile mismatch: {manifest_path}")
-        if platform.startswith("macos-") and (
-            manifest.get("deployment_target") != "15.0"
-            or manifest.get("observed_max_macos_minos") != "15.0"
-            or manifest.get("signing") != "adhoc"
-            or manifest.get("runtime_layout", {}).get("mkoctfile") != "bin/mkoctfile"
-            or manifest.get("runtime_layout", {}).get("octave_config") != "bin/octave-config"
-        ):
-            raise ReleaseError(f"macOS runtime manifest does not meet the deployment or MEX layout contract: {manifest_path}")
-    linux = json.loads(paths[6].read_text(encoding="utf-8"))
-    if (
-        linux.get("selected_glibc_baseline") != "2.17"
-        or linux.get("abi_max_required", {}).get("GLIBC") != "2.17"
-        or not str(linux.get("build_image", "")).startswith("quay.io/pypa/manylinux2014_x86_64@sha256:")
-    ):
-        raise ReleaseError("Linux release manifest does not meet the glibc 2.17 qualification contract")
+        if platform.startswith("macos-"):
+            layout = manifest.get("runtime_layout", {})
+            if (
+                manifest.get("architecture") != platform.removeprefix("macos-")
+                or manifest.get("deployment_target") != "15.0"
+                or manifest.get("observed_max_macos_minos") != "15.0"
+                or manifest.get("signing") != "adhoc"
+                or layout.get("mkoctfile") != "bin/mkoctfile"
+                or layout.get("octave_config") != "bin/octave-config"
+            ):
+                raise ReleaseError(f"macOS manifest does not meet the deployment or MEX contract: {manifest_path}")
+        elif platform == "linux-x64":
+            glibc = str(manifest.get("abi_max_required", {}).get("GLIBC", ""))
+            if (
+                manifest.get("selected_glibc_baseline") != "2.35"
+                or not re.fullmatch(r"[0-9]+[.][0-9]+", glibc)
+                or tuple(map(int, glibc.split("."))) > (2, 35)
+                or not str(manifest.get("build_image", "")).startswith("ubuntu:22.04@sha256:")
+            ):
+                raise ReleaseError(f"Linux manifest does not meet the glibc 2.35 contract: {manifest_path}")
     return paths
 
 
@@ -623,6 +634,12 @@ def release_body(metadata: dict[str, Any], run_url: str, tag: str) -> str:
     return "\n".join(
         [
             f"GNU Octave {metadata['octave_version']} runtime packages.",
+            "",
+            "Both headless and Qt graphics profiles are available for Windows x64, Linux x64, "
+            "macOS Apple Silicon, and macOS Intel. All packages use `.tar.gz`.",
+            "",
+            "Both Linux profiles require glibc 2.35. The Linux Qt profile also uses the host's "
+            "OpenGL stack and C++ runtime.",
             "",
             f"Build and qualification run: {run_url}",
             f"Workflow commit: `{metadata['workflow_sha']}`",

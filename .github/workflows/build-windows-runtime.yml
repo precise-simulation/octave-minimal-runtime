@@ -254,26 +254,34 @@ jobs:
           New-Item -ItemType Directory -Path $output -Force | Out-Null
 
           $archives = @(
-            @{ Name = 'featool-octave-runtime-win-x64'; Source = $env:HEADLESS_RUNTIME },
-            @{ Name = 'featool-octave-runtime-win-x64-qt'; Source = $env:QT_RUNTIME }
+            @{ Name = 'featool-octave-runtime-win-x64-headless'; Source = $env:HEADLESS_RUNTIME; Profile = 'headless-cli-featool' },
+            @{ Name = 'featool-octave-runtime-win-x64-qt'; Source = $env:QT_RUNTIME; Profile = 'featool-qt-graphics' }
           )
 
           foreach ($item in $archives) {
-            $archive = Join-Path $output ($item.Name + '.7z')
-            Push-Location $item.Source
-            try {
-              & 7z a -t7z $archive '.\*' -mx=9 -mtm=off -mtc=off -mta=off
-              if ($LASTEXITCODE -ne 0) {
-                throw "Could not create $archive"
-              }
-            } finally {
-              Pop-Location
+            $archive = Join-Path $output ($item.Name + '.tar.gz')
+            @'
+          import gzip
+          import sys
+          import tarfile
+
+          def normalize(entry):
+              entry.mtime = 0
+              return entry
+
+          source, archive_path = sys.argv[1:]
+          with open(archive_path, "wb") as output:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+                  with tarfile.open(fileobj=compressed, mode="w") as archive:
+                      archive.add(source, arcname=".", filter=normalize)
+          '@ | python - $item.Source $archive
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not create $archive"
             }
             $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-            $profile = if ($item.Name.EndsWith('-qt')) { 'featool-qt-graphics' } else { 'headless-cli-featool' }
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
               -RuntimeRoot $item.Source `
-              -ExpectedProfile $profile `
+              -ExpectedProfile $item.Profile `
               -ArchivePath $archive
             if ($LASTEXITCODE -ne 0) {
               throw "Archive verification failed for $archive with exit code $LASTEXITCODE"
@@ -285,10 +293,10 @@ jobs:
       - name: Upload headless runtime
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-win-x64
+          name: featool-octave-runtime-win-x64-headless
           path: |
-            artifacts/featool-octave-runtime-win-x64.7z
-            artifacts/featool-octave-runtime-win-x64.7z.sha256
+            artifacts/featool-octave-runtime-win-x64-headless.tar.gz
+            artifacts/featool-octave-runtime-win-x64-headless.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -299,8 +307,8 @@ jobs:
         with:
           name: featool-octave-runtime-win-x64-qt
           path: |
-            artifacts/featool-octave-runtime-win-x64-qt.7z
-            artifacts/featool-octave-runtime-win-x64-qt.7z.sha256
+            artifacts/featool-octave-runtime-win-x64-qt.tar.gz
+            artifacts/featool-octave-runtime-win-x64-qt.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
           overwrite: true

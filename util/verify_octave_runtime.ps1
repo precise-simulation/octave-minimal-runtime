@@ -106,24 +106,26 @@ Write-Output "runtime_bytes=$($Runtime.Bytes)"
 
 if ($ArchivePath) {
     $ArchivePath = (Resolve-Path -LiteralPath $ArchivePath).Path
-    $SevenZipCommand = Get-Command -Name $SevenZip -ErrorAction Stop
-    $SevenZipPath = $SevenZipCommand.Source
-    if (-not $SevenZipPath) {
-        $SevenZipPath = $SevenZipCommand.Definition
-    }
-
-    & $SevenZipPath t $ArchivePath
-    if ($LASTEXITCODE -ne 0) {
-        throw "7-Zip archive integrity test failed with exit code $LASTEXITCODE"
-    }
-
     $TempRoot = [IO.Path]::GetTempPath()
     $ExtractRoot = Join-Path $TempRoot ('featool-octave-archive-check-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $ExtractRoot -Force | Out-Null
     try {
-        & $SevenZipPath x $ArchivePath "-o$ExtractRoot" -y
+        if ($ArchivePath.EndsWith('.tar.gz', [StringComparison]::OrdinalIgnoreCase)) {
+            & tar.exe -xzf $ArchivePath -C $ExtractRoot
+        } else {
+            $SevenZipCommand = Get-Command -Name $SevenZip -ErrorAction Stop
+            $SevenZipPath = $SevenZipCommand.Source
+            if (-not $SevenZipPath) {
+                $SevenZipPath = $SevenZipCommand.Definition
+            }
+            & $SevenZipPath t $ArchivePath
+            if ($LASTEXITCODE -ne 0) {
+                throw "7-Zip archive integrity test failed with exit code $LASTEXITCODE"
+            }
+            & $SevenZipPath x $ArchivePath "-o$ExtractRoot" -y
+        }
         if ($LASTEXITCODE -ne 0) {
-            throw "7-Zip archive extraction failed with exit code $LASTEXITCODE"
+            throw "Archive extraction failed with exit code $LASTEXITCODE"
         }
         $ExtractedRuntime = Assert-RuntimeTree $ExtractRoot $ExpectedProfile
         if ($ExtractedRuntime.Files -ne $Runtime.Files -or $ExtractedRuntime.Bytes -ne $Runtime.Bytes) {

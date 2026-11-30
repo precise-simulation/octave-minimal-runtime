@@ -9,7 +9,7 @@ usage() {
 Usage: build_octave_runtime_macos.sh \
   --source-dir DIR --build-dir DIR --destination DIR \
   --source-url URL --source-archive NAME --source-sha256 SHA256 \
-  [--deployment-target VERSION] [--jobs N] [--validate]
+  [--deployment-target VERSION] [--jobs N] [--graphics-support] [--validate]
 EOF
 }
 
@@ -22,6 +22,7 @@ source_sha256=""
 deployment_target="15.0"
 jobs="$(sysctl -n hw.ncpu 2>/dev/null || printf '3')"
 validate=0
+graphics_support=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -33,6 +34,7 @@ while [[ $# -gt 0 ]]; do
     --source-sha256) source_sha256="$2"; shift 2 ;;
     --deployment-target) deployment_target="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
+    --graphics-support) graphics_support=1; PROFILE="featool-qt-graphics"; shift ;;
     --validate) validate=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -152,15 +154,34 @@ configure_args=(
   "--with-hdf5-includedir=$hdf5_prefix/include"
   "--with-hdf5-libdir=$hdf5_prefix/lib"
   "--with-x=no"
-  "--without-qt"
   "--without-fltk"
-  "--without-opengl"
   "--without-magick"
 )
+platform_plugin_arg=""
+if [[ "$graphics_support" -eq 1 ]]; then
+  qtbase_prefix="$(brew --prefix qtbase)"
+  qttools_prefix="$(brew --prefix qttools)"
+  qtcompat_prefix="$(brew --prefix qt5compat)"
+  fontconfig_prefix="$(brew --prefix fontconfig)"
+  freetype_prefix="$(brew --prefix freetype)"
+  export PATH="$qtbase_prefix/bin:$qttools_prefix/bin:$PATH"
+  export PKG_CONFIG_PATH="$qtbase_prefix/lib/pkgconfig:$qttools_prefix/lib/pkgconfig:$qtcompat_prefix/lib/pkgconfig:$PKG_CONFIG_PATH"
+  export LDFLAGS="$LDFLAGS -L$fontconfig_prefix/lib -L$freetype_prefix/lib"
+  qt_plugins="$("$qtbase_prefix/bin/qmake" -query QT_INSTALL_PLUGINS)"
+  platform_plugin_arg="--qt-platform-plugin=$qt_plugins/platforms/libqcocoa.dylib"
+  configure_args+=("--with-qt=6")
+else
+  configure_args+=("--without-qt" "--without-opengl")
+fi
 printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
 
 pushd "$object_dir" >/dev/null
 "$canonical_source_dir/configure" "${configure_args[@]}" 2>&1 | tee "$build_dir/configure.out"
+if [[ "$graphics_support" -eq 1 ]] &&
+   ! grep -Eq '^[[:space:]]*Build Octave Qt GUI:[[:space:]]+yes' "$build_dir/configure.out"; then
+  printf 'error: Octave configure did not enable Qt\n' >&2
+  exit 1
+fi
 make -j"$jobs" CFLAGS="$compile_flags" CXXFLAGS="$compile_flags" FFLAGS="$compile_flags" FCFLAGS="$compile_flags"
 make install
 popd >/dev/null
@@ -197,11 +218,16 @@ cp "$probe_dir/octave_runtime_mex_probe.c" "$qualification_dir/octave_runtime_me
 cp "$probe_dir/octave_runtime_mex_probe.mex" "$qualification_dir/octave_runtime_mex_probe.mex"
 cp "$probe_dir/octave_runtime_oct_probe.cc" "$qualification_dir/octave_runtime_oct_probe.cc"
 
-rm -rf "$destination/share/doc" "$destination/share/info" "$destination/share/man" "$destination/share/applications" "$destination/share/icons" "$destination/share/metainfo" "$destination/share/octave/$OCTAVE_VERSION/doc" "$destination/share/octave/$OCTAVE_VERSION/etc/tests" "$destination/share/octave/$OCTAVE_VERSION/fonts" "$destination/share/octave/$OCTAVE_VERSION/locale"
+rm -rf "$destination/share/doc" "$destination/share/info" "$destination/share/man" "$destination/share/applications" "$destination/share/icons" "$destination/share/metainfo" "$destination/share/octave/$OCTAVE_VERSION/doc" "$destination/share/octave/$OCTAVE_VERSION/etc/tests" "$destination/share/octave/$OCTAVE_VERSION/locale"
+if [[ "$graphics_support" -eq 0 ]]; then
+  rm -rf "$destination/share/octave/$OCTAVE_VERSION/fonts"
+fi
 find "$destination" -type f \( -name '*.a' -o -name '*.la' \) -delete
 rm -rf "$destination/lib/pkgconfig" "$destination/lib/cmake"
 
-if [[ -d "$destination/bin" ]]; then
+if [[ "$graphics_support" -eq 1 ]]; then
+  test -x "$destination/bin/octave"
+else
   find "$destination/bin" -mindepth 1 -maxdepth 1 \
     ! -name 'octave-cli' \
     ! -name "octave-cli-$OCTAVE_VERSION" \
@@ -341,11 +367,18 @@ export OCTAVE_EXEC_HOME="$runtime_root"
 export PATH="$runtime_root/bin:/usr/bin:/bin"
 unset OCTAVE_PATH OCTAVE_SITE_INITFILE OCTAVE_VERSION_INITFILE
 unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_INSERT_LIBRARIES
+if [ "${0##*/}" = featool-octave-qt ]; then
+  unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+  exec "$runtime_root/bin/octave" --no-gui --no-init-all "$@"
+fi
 exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
 EOF
 chmod 0755 "$destination/bin/featool-octave"
+if [[ "$graphics_support" -eq 1 ]]; then
+  ln -s featool-octave "$destination/bin/featool-octave-qt"
+fi
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}"
+python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --expected-profile "$PROFILE" --smoke

@@ -112,6 +112,22 @@ env -i \
   LC_ALL=C \
   "$launcher" --quiet --eval "$mex_eval"
 
+if [[ "$expected_profile" == featool-qt-graphics ]]; then
+  qt_launcher="$runtime_root/bin/featool-octave-qt"
+  qt_probe="$(dirname -- "${BASH_SOURCE[0]}")/qualify_qt_graphics.m"
+  env -i \
+    HOME="$work_dir/home" \
+    PATH="/usr/bin:/bin" \
+    LANG=C \
+    LC_ALL=C \
+    LIBGL_ALWAYS_SOFTWARE=1 \
+    QT_QPA_PLATFORM=xcb \
+    timeout 90s xvfb-run -a -s '-screen 0 1280x1024x24' \
+    "$qt_launcher" --quiet "$qt_probe" \
+    | tee "$work_dir/qt-graphics.log"
+  grep -Fx 'QT_GRAPHICS=pass' "$work_dir/qt-graphics.log"
+fi
+
 # The launcher must discover a supported target-host CA bundle when no explicit
 # curl CA override is present.  Temporarily append the workflow-local test CA to
 # that exact bundle so the real HTTPS request proves the default host-CA path.
