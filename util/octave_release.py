@@ -476,14 +476,15 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
         root / "macos-arm64/featool-octave-runtime-macos-arm64.tar.zst",
         root / "macos-arm64/featool-octave-runtime-macos-arm64.tar.zst.sha256",
         root / "macos-arm64/featool-octave-runtime-macos-arm64.manifest.json",
+        root / "macos-x86_64/featool-octave-runtime-macos-x86_64.tar.zst",
+        root / "macos-x86_64/featool-octave-runtime-macos-x86_64.tar.zst.sha256",
+        root / "macos-x86_64/featool-octave-runtime-macos-x86_64.manifest.json",
         root / "release-metadata.json",
     ]
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
         raise ReleaseError("Required release artifacts are missing: " + ", ".join(missing))
-    for archive in (
-        paths[0], paths[2], paths[4], paths[7]
-    ):
+    for archive in (paths[0], paths[2], paths[4], paths[7], paths[10]):
         checksum = Path(str(archive) + ".sha256")
         first_field = checksum.read_text(encoding="ascii").split()
         digest = file_sha256(archive)
@@ -492,6 +493,7 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
     for manifest_path, platform, architecture in (
         (paths[6], "linux-x64", None),
         (paths[9], "macos-arm64", "arm64"),
+        (paths[12], "macos-x86_64", "x86_64"),
     ):
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

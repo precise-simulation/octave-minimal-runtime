@@ -65,6 +65,11 @@ runtime_tool="$script_dir/macos_runtime_tool.py"
 test -f "$runtime_tool"
 
 source_dir="$(cd "$source_dir" && pwd -P)"
+export MACOS_RUNTIME_ARCHITECTURE="${MACOS_RUNTIME_ARCHITECTURE:-$(uname -m)}"
+case "$MACOS_RUNTIME_ARCHITECTURE" in
+  arm64|x86_64) ;;
+  *) printf 'error: unsupported macOS runtime architecture: %s\n' "$MACOS_RUNTIME_ARCHITECTURE" >&2; exit 1 ;;
+esac
 mkdir -p "$build_dir" "$destination"
 build_dir="$(cd "$build_dir" && pwd -P)"
 destination="$(cd "$destination" && pwd -P)"

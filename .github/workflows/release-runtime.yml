@@ -129,6 +129,18 @@ jobs:
       octave_url: ${{ needs.resolve.outputs.source_url }}
       octave_sha256: ${{ needs.resolve.outputs.source_sha256 }}
 
+  build-macos-intel:
+    if: ${{ needs.resolve.outputs.proceed == 'true' }}
+    needs: resolve
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/build-macos-intel-runtime.yml
+    with:
+      octave_version: ${{ needs.resolve.outputs.octave_version }}
+      octave_url: ${{ needs.resolve.outputs.source_url }}
+      octave_sha256: ${{ needs.resolve.outputs.source_sha256 }}
+
   publish:
     name: Publish verified runtime release
     if: ${{ needs.resolve.outputs.publish == 'true' }}
@@ -137,6 +149,7 @@ jobs:
       - build-windows
       - build-linux
       - build-macos-arm64
+      - build-macos-intel
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -181,6 +194,12 @@ jobs:
         with:
           name: featool-octave-runtime-macos-arm64
           path: release-assets/macos-arm64
+
+      - name: Download macOS x86_64 runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-x86_64
+          path: release-assets/macos-x86_64
 
       - name: Assemble release metadata and publish
         shell: bash

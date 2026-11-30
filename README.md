@@ -49,6 +49,8 @@ for Qt. The builder removes Octave's generated bundled-package registry because
 its only cross-run difference is a wall-clock timestamp and all referenced
 bundled packages are already pruned from the runtime.
 
+## GitHub Releases
+
 ### Release latest GNU Octave
 
 Use **Actions → Release latest GNU Octave → Run workflow** on the repository's
@@ -82,6 +84,10 @@ creates or resumes a matching draft, uploads only missing assets, rejects
 same-name assets with different bytes, verifies the complete asset set, attaches
 `release-metadata.json`, and publishes the draft. A rerun can resume an
 interrupted upload from the original run's artifacts.
+The release includes the Windows headless and Qt packages, the Linux x64
+package and manifest, and both macOS arm64 and x86_64 packages and manifests.
+Each archive is accompanied by its SHA-256 file. The signed upstream input
+metadata is attached as release-metadata.json.
 
 ## Linux headless source build
 
@@ -190,14 +196,29 @@ Homebrew/GFortran dylibs that must be bundled. The production workflow adds
 recursive Mach-O relocation, minimum-macOS auditing, ad-hoc signing, archive
 relocation tests, and build/toolchain provenance to that source-build result.
 
-`.github/workflows/release-runtime.yml` builds and verifies the macOS arm64
-artifact alongside the Windows and Linux runtimes and publishes its archive,
+`.github/workflows/release-runtime.yml` builds and verifies the macOS arm64 and Intel artifacts alongside the Windows and Linux runtimes and publishes its archive,
 checksum, and manifest. The current standalone macOS artifact is ad-hoc signed;
 a Gatekeeper/notarization distribution can replace that signing stage with
 Developer ID signing and notarization after the MEX library-validation policy is
-qualified. If a release tag already exists, publication compares same-named
-assets byte-for-byte and refuses to replace an existing asset with different
-content.
+qualified. A published release tag is reported as already published. A matching draft can be resumed by uploading missing assets; existing assets must have matching bytes.
+
+## macOS Intel headless source build
+
+`.github/workflows/build-macos-intel-runtime.yml` builds the same pinned GNU
+Octave 11.3.0 source on the `macos-15-intel` runner, targeting x86_64 macOS 15.
+It shares `util/build_octave_runtime_macos.sh` and
+`util/macos_runtime_tool.py` with the Apple Silicon lane; both select the
+architecture from `MACOS_RUNTIME_ARCHITECTURE` (defaulting to `uname -m`) and
+apply the same headless pruning, Mach-O relocation, ad-hoc signing,
+deployment-floor audit, archive determinism check, and numerical/MEX
+qualification.
+
+Intel Homebrew lives at `/usr/local`, whose parent entry is on the read-only
+system volume, so the host-isolation probe hides the contents of `/usr/local`
+and restores them afterwards instead of renaming the directory. Hosted run
+`46343822903` passed this lane with 1,956 files, 147,456,811 payload bytes
+(about 140.6 MiB), and a 22.8 MiB `tar.zst` archive. The artifact supports Intel
+Macs on macOS 15 and later.
 
 ## Authenticated FEATool qualification
 
