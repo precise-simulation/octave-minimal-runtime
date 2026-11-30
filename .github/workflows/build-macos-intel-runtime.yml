@@ -33,20 +33,17 @@ on:
   push:
     branches:
       - main
-      - 'feat/**'
     paths:
       - .github/workflows/build-macos-intel-runtime.yml
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/qualify_qt_graphics.m
-      - README.md
   pull_request:
     paths:
       - .github/workflows/build-macos-intel-runtime.yml
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/qualify_qt_graphics.m
-      - README.md
 
 permissions:
   contents: read
