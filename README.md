@@ -57,6 +57,11 @@ bundled packages are already pruned from the runtime.
 
 ## GitHub Releases
 
+Maintainer release and recovery procedures are in [`RELEASING.md`](RELEASING.md).
+The active workflows and publisher validation define the current release
+contract; completed plans document historical qualification work and may describe
+older release baselines.
+
 ### Release latest GNU Octave
 
 Use **Actions → Release latest GNU Octave → Run workflow** on the repository's
