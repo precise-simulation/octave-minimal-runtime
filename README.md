@@ -157,7 +157,9 @@ with `strace` from a controlled working directory and `TMPDIR`. A host-side audi
 considers only successful opens and executions after the packaged `octave-cli`
 starts. Executions must stay inside the runtime. Host libraries are limited to
 the documented glibc/NSS surface under `/lib`, `/lib64`, `/usr/lib`, or
-`/usr/lib64`; runtime data may use the resolver/NSS configuration, supported CA
+`/usr/lib64`; the Qt profile additionally permits the host `libstdc++.so.6`
+needed by its graphics stack. Runtime data may use the resolver/NSS and user
+identity configuration, timezone and TLS-library configuration, supported CA
 bundles, `/dev/null`, `/dev/random`, `/dev/urandom`, and kernel information
 under `/proc` and `/sys`. Other successful file access must remain inside the
 runtime tree, qualification work directory, or workflow-provided test CA. The

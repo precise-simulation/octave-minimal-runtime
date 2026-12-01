@@ -409,6 +409,7 @@ jobs:
             --runtime-root /opt/compat-runtime \
             --work-dir /tmp/featool-qualification \
             --https-ca /qualification/ca.crt \
+            --expected-profile "$RUNTIME_PROFILE" \
             --probe numerical \
             --probe mex \
             --probe host-ca \

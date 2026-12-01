@@ -65,14 +65,18 @@ TRACE_HOST_FILES = frozenset(
         "/dev/random",
         "/dev/urandom",
         "/etc/gai.conf",
+        "/etc/gnutls/config",
         "/etc/host.conf",
         "/etc/hosts",
         "/etc/ld.so.cache",
+        "/etc/localtime",
         "/etc/nsswitch.conf",
+        "/etc/passwd",
         "/etc/resolv.conf",
         "/etc/pki/tls/certs/ca-bundle.crt",
         "/etc/ssl/ca-bundle.pem",
         "/etc/ssl/certs/ca-certificates.crt",
+        "/usr/lib/ssl/openssl.cnf",
     )
 )
 TRACE_HOST_PATH_PREFIXES = ("/proc", "/sys")
@@ -347,6 +351,7 @@ def trace_event_allowed(
     runtime_root: str,
     work_dir: str,
     https_ca: str,
+    host_library_allowlist: frozenset[str],
 ) -> bool:
     if event == "exec":
         return trace_path_is_within(path, runtime_root)
@@ -354,7 +359,7 @@ def trace_event_allowed(
         return True
     if event == "load":
         return (
-            posixpath.basename(path) in TRACE_HOST_LIBRARY_ALLOWLIST
+            posixpath.basename(path) in host_library_allowlist
             and any(trace_path_is_within(path, directory) for directory in TRACE_SYSTEM_LIBRARY_DIRS)
         )
     if trace_path_is_within(path, work_dir):
@@ -363,9 +368,18 @@ def trace_event_allowed(
         return True
     if path == https_ca or path in TRACE_HOST_FILES:
         return True
-    if posixpath.basename(path) not in TRACE_HOST_LIBRARY_ALLOWLIST:
+    if posixpath.basename(path) not in host_library_allowlist:
         return False
     return any(trace_path_is_within(path, directory) for directory in TRACE_SYSTEM_LIBRARY_DIRS)
+
+
+def trace_host_library_allowlist(profile: str) -> frozenset[str]:
+    if profile not in (PROFILE, QT_PROFILE):
+        raise RuntimeErrorWithContext(f"unsupported trace profile: {profile}")
+    allowed = set(TRACE_HOST_LIBRARY_ALLOWLIST)
+    if profile == QT_PROFILE:
+        allowed.add("libstdc++.so.6")
+    return frozenset(allowed)
 
 
 def audit_qualification_traces(
@@ -375,6 +389,7 @@ def audit_qualification_traces(
     runtime_root: str,
     work_dir: str,
     https_ca: str,
+    expected_profile: str,
     probes: Iterable[str],
 ) -> dict[str, int]:
     expected = set(probes)
@@ -396,6 +411,7 @@ def audit_qualification_traces(
     normalized_runtime = normalize_trace_path(runtime_root)
     normalized_work = normalize_trace_path(work_dir)
     normalized_ca = normalize_trace_path(https_ca)
+    host_library_allowlist = trace_host_library_allowlist(expected_profile)
     cwd = normalize_trace_path(posixpath.join(normalized_work, "cwd"))
     failures: list[str] = []
     counts: dict[str, int] = {}
@@ -420,6 +436,7 @@ def audit_qualification_traces(
                 runtime_root=normalized_runtime,
                 work_dir=normalized_work,
                 https_ca=normalized_ca,
+                host_library_allowlist=host_library_allowlist,
             ):
                 failures.append(f"{probe}: {event} {accessed}")
     if failures:
@@ -1359,6 +1376,7 @@ def audit_trace(args: argparse.Namespace) -> int:
         runtime_root=args.runtime_root,
         work_dir=args.work_dir,
         https_ca=args.https_ca,
+        expected_profile=args.expected_profile,
         probes=args.probe,
     )
     for probe in sorted(counts):
@@ -1420,6 +1438,7 @@ def build_parser() -> argparse.ArgumentParser:
     trace_parser.add_argument("--runtime-root", required=True)
     trace_parser.add_argument("--work-dir", required=True)
     trace_parser.add_argument("--https-ca", required=True)
+    trace_parser.add_argument("--expected-profile", choices=(PROFILE, QT_PROFILE), default=PROFILE)
     trace_parser.add_argument("--probe", action="append", required=True)
     trace_parser.add_argument(
         "--octave-version", default=OCTAVE_VERSION, type=octave_version_arg, help=argparse.SUPPRESS
