@@ -152,6 +152,18 @@ and relocation smoke checks on the extracted tree. Compatibility jobs test the
 archives in clean Ubuntu 22.04 and 24.04 containers. The Qt jobs also open a
 plot and a waitbar under Xvfb.
 
+The compatibility jobs also trace the numerical, MEX, host-CA, and HTTPS probes
+with `strace` from a controlled working directory and `TMPDIR`. A host-side audit
+considers only successful opens and executions after the packaged `octave-cli`
+starts. Executions must stay inside the runtime. Host libraries are limited to
+the documented glibc/NSS surface under `/lib`, `/lib64`, `/usr/lib`, or
+`/usr/lib64`; runtime data may use the resolver/NSS configuration, supported CA
+bundles, `/dev/null`, `/dev/random`, `/dev/urandom`, and kernel information
+under `/proc` and `/sys`. Other successful file access must remain inside the
+runtime tree, qualification work directory, or workflow-provided test CA. The
+job also verifies that the manifest embedded in the extracted archive exactly
+matches the standalone manifest artifact before qualification begins.
+
 Hosted run `45781365018` passed this complete Linux path at commit `95bbb4d`.
 The qualified headless payload contains 1,182 files and 102,752,311 bytes
 (about 98.0 MiB); its `tar.zst` is 25,847,102 bytes with SHA-256

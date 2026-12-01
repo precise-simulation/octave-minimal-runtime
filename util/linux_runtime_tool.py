@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import stat
@@ -40,6 +42,42 @@ BASE_HOST_LIBRARY_ALLOWLIST = (
     "libutil.so.1",
 )
 
+# Runtime qualification traces permit only the documented glibc host surface.
+# NSS modules are loaded dynamically during HTTPS probes and therefore do not
+# appear in the static DT_NEEDED closure audited above.
+TRACE_HOST_LIBRARY_ALLOWLIST = frozenset(
+    (
+        *BASE_HOST_LIBRARY_ALLOWLIST,
+        "libmvec.so.1",
+        "libnss_dns.so.2",
+        "libnss_files.so.2",
+    )
+)
+TRACE_SYSTEM_LIBRARY_DIRS = (
+    "/lib",
+    "/lib64",
+    "/usr/lib",
+    "/usr/lib64",
+)
+TRACE_HOST_FILES = frozenset(
+    (
+        "/dev/null",
+        "/dev/random",
+        "/dev/urandom",
+        "/etc/gai.conf",
+        "/etc/host.conf",
+        "/etc/hosts",
+        "/etc/ld.so.cache",
+        "/etc/nsswitch.conf",
+        "/etc/resolv.conf",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+    )
+)
+TRACE_HOST_PATH_PREFIXES = ("/proc", "/sys")
+TRACE_PROBE_NAMES = frozenset(("numerical", "mex", "host-ca", "https"))
+
 # Host glibc components that are not available at every supported baseline.
 HOST_LIBRARY_MIN_GLIBC = {
     "libmvec.so.1": "2.22",
@@ -63,6 +101,19 @@ COMPILER_RUNTIME_PREFIXES = (
 VERSION_RE = re.compile(r"\b(GLIBCXX|GLIBC|CXXABI|GCC)_([0-9]+(?:\.[0-9]+)*)\b")
 NEEDED_RE = re.compile(r"Shared library: \[(.+?)\]")
 RPATH_RE = re.compile(r"Library (?:rpath|runpath): \[(.*?)\]")
+LOADER_TRY_RE = re.compile(r"^\s*(?:(\d+):\s*)?trying file=(/\S+)")
+LOADER_MAP_RE = re.compile(
+    r"^\s*(?:(\d+):\s*)?file=(\S+)\s+\[\d+\];\s+generating link map"
+)
+STRACE_EXEC_RE = re.compile(
+    r'^\s*(?:(?:\[pid\s+\d+\]|\d+)\s+)?execve\("((?:\\.|[^"\\])*)".*\)\s+=\s+0(?:\s|$)'
+)
+STRACE_OPEN_RE = re.compile(
+    r'^\s*(?:(?:\[pid\s+\d+\]|\d+)\s+)?open\("((?:\\.|[^"\\])*)".*\)\s+=\s+(\d+)(?:<[^>]*>)?(?:\s|$)'
+)
+STRACE_OPENAT_RE = re.compile(
+    r'^\s*(?:(?:\[pid\s+\d+\]|\d+)\s+)?openat\(([^,]+),\s*"((?:\\.|[^"\\])*)".*\)\s+=\s+(\d+)(?:<[^>]*>)?(?:\s|$)'
+)
 
 OCTAVE_FORTRAN_DIAGNOSTIC_SUFFIXES = (
     "/liboctave/external/ranlib/advnst.f",
@@ -180,6 +231,203 @@ def path_is_within(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def normalize_trace_path(path: str, *, base: str | None = None) -> str:
+    if not path.startswith("/"):
+        if base is None:
+            raise RuntimeErrorWithContext(f"trace contains unresolved relative path: {path!r}")
+        path = posixpath.join(base, path)
+    return posixpath.normpath(path)
+
+
+def trace_path_is_within(path: str, root: str) -> bool:
+    root = posixpath.normpath(root)
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def decode_strace_string(value: str) -> str:
+    try:
+        decoded = ast.literal_eval(f'"{value}"')
+    except (SyntaxError, ValueError) as exc:
+        raise RuntimeErrorWithContext(f"cannot decode strace path {value!r}: {exc}") from exc
+    if not isinstance(decoded, str):
+        raise RuntimeErrorWithContext(f"invalid strace path literal: {value!r}")
+    return decoded
+
+
+def parse_loader_trace(path: Path, *, runtime_root: str) -> list[tuple[str, str]]:
+    loaded: list[tuple[str, str]] = []
+    pending: dict[str, str] = {}
+    runtime_executable = f"{runtime_root.rstrip('/')}/bin/octave-cli"
+    runtime_started = False
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not runtime_started:
+            if runtime_executable not in line:
+                continue
+            runtime_started = True
+            pending.clear()
+        trying = LOADER_TRY_RE.match(line)
+        if trying:
+            pid = trying.group(1) or "default"
+            pending[pid] = normalize_trace_path(trying.group(2))
+            continue
+        mapped = LOADER_MAP_RE.match(line)
+        if not mapped:
+            continue
+        pid = mapped.group(1) or "default"
+        label = mapped.group(2)
+        if label.startswith("/"):
+            loaded.append(("load", normalize_trace_path(label)))
+            pending.pop(pid, None)
+            continue
+        candidate = pending.pop(pid, None)
+        if candidate is not None and posixpath.basename(candidate) == label:
+            loaded.append(("load", candidate))
+    if not runtime_started:
+        raise RuntimeErrorWithContext(
+            f"loader trace never reached packaged Octave executable: {runtime_executable}"
+        )
+    return loaded
+
+
+def parse_strace_trace(path: Path, *, cwd: str, runtime_root: str) -> list[tuple[str, str]]:
+    accessed: list[tuple[str, str]] = []
+    runtime_executable = f"{runtime_root.rstrip('/')}/bin/octave-cli"
+    runtime_started = False
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        match = STRACE_EXEC_RE.match(line)
+        if match:
+            executed = normalize_trace_path(decode_strace_string(match.group(1)), base=cwd)
+            if not runtime_started:
+                if executed == runtime_executable:
+                    runtime_started = True
+                    accessed.append(("exec", executed))
+                continue
+            accessed.append(("exec", executed))
+            continue
+        if not runtime_started:
+            continue
+        match = STRACE_OPEN_RE.match(line)
+        if match:
+            accessed.append(
+                ("open", normalize_trace_path(decode_strace_string(match.group(1)), base=cwd))
+            )
+            continue
+        match = STRACE_OPENAT_RE.match(line)
+        if not match:
+            continue
+        dirfd, raw_path = match.group(1).strip(), match.group(2)
+        decoded = decode_strace_string(raw_path)
+        if decoded.startswith("/"):
+            accessed.append(("open", normalize_trace_path(decoded)))
+            continue
+        at_fdcwd = re.fullmatch(r"AT_FDCWD(?:<(/[^>]*)>)?", dirfd)
+        if at_fdcwd is not None:
+            base = normalize_trace_path(at_fdcwd.group(1)) if at_fdcwd.group(1) else cwd
+        else:
+            annotated = re.fullmatch(r"\d+<(/[^>]*)>", dirfd)
+            if annotated is None:
+                raise RuntimeErrorWithContext(
+                    f"trace contains relative openat path with unresolved dirfd: {line.strip()}"
+                )
+            base = normalize_trace_path(annotated.group(1))
+        accessed.append(("open", normalize_trace_path(decoded, base=base)))
+    if not runtime_started:
+        raise RuntimeErrorWithContext(
+            f"strace never reached packaged Octave executable: {runtime_executable}"
+        )
+    return accessed
+
+
+def trace_event_allowed(
+    event: str,
+    path: str,
+    *,
+    runtime_root: str,
+    work_dir: str,
+    https_ca: str,
+) -> bool:
+    if event == "exec":
+        return trace_path_is_within(path, runtime_root)
+    if trace_path_is_within(path, runtime_root):
+        return True
+    if event == "load":
+        return (
+            posixpath.basename(path) in TRACE_HOST_LIBRARY_ALLOWLIST
+            and any(trace_path_is_within(path, directory) for directory in TRACE_SYSTEM_LIBRARY_DIRS)
+        )
+    if trace_path_is_within(path, work_dir):
+        return True
+    if any(trace_path_is_within(path, prefix) for prefix in TRACE_HOST_PATH_PREFIXES):
+        return True
+    if path == https_ca or path in TRACE_HOST_FILES:
+        return True
+    if posixpath.basename(path) not in TRACE_HOST_LIBRARY_ALLOWLIST:
+        return False
+    return any(trace_path_is_within(path, directory) for directory in TRACE_SYSTEM_LIBRARY_DIRS)
+
+
+def audit_qualification_traces(
+    trace_dir: Path,
+    *,
+    trace_mode: str,
+    runtime_root: str,
+    work_dir: str,
+    https_ca: str,
+    probes: Iterable[str],
+) -> dict[str, int]:
+    expected = set(probes)
+    unknown = expected - TRACE_PROBE_NAMES
+    if unknown:
+        raise RuntimeErrorWithContext(
+            "unknown qualification trace probe(s): " + ", ".join(sorted(unknown))
+        )
+    trace_dir = trace_dir.resolve()
+    if not trace_dir.is_dir():
+        raise RuntimeErrorWithContext(f"qualification trace directory is missing: {trace_dir}")
+    actual = {path.stem for path in trace_dir.glob("*.trace") if path.is_file()}
+    if actual != expected:
+        raise RuntimeErrorWithContext(
+            "qualification trace set mismatch: "
+            f"expected {sorted(expected)!r}, found {sorted(actual)!r}"
+        )
+
+    normalized_runtime = normalize_trace_path(runtime_root)
+    normalized_work = normalize_trace_path(work_dir)
+    normalized_ca = normalize_trace_path(https_ca)
+    cwd = normalize_trace_path(posixpath.join(normalized_work, "cwd"))
+    failures: list[str] = []
+    counts: dict[str, int] = {}
+    for probe in sorted(expected):
+        trace_path = trace_dir / f"{probe}.trace"
+        if trace_mode == "loader":
+            paths = parse_loader_trace(trace_path, runtime_root=normalized_runtime)
+        elif trace_mode == "strace":
+            paths = parse_strace_trace(
+                trace_path,
+                cwd=cwd,
+                runtime_root=normalized_runtime,
+            )
+        else:
+            raise RuntimeErrorWithContext(f"unsupported qualification trace mode: {trace_mode}")
+        unique_events = sorted(set(paths))
+        counts[probe] = len(unique_events)
+        for event, accessed in unique_events:
+            if not trace_event_allowed(
+                event,
+                accessed,
+                runtime_root=normalized_runtime,
+                work_dir=normalized_work,
+                https_ca=normalized_ca,
+            ):
+                failures.append(f"{probe}: {event} {accessed}")
+    if failures:
+        raise RuntimeErrorWithContext(
+            "qualification trace accessed paths outside the host contract:\n"
+            + "\n".join(failures[:80])
+        )
+    return counts
 
 
 def internal_library_map(root: Path) -> dict[str, Path]:
@@ -1104,6 +1352,21 @@ def verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def audit_trace(args: argparse.Namespace) -> int:
+    counts = audit_qualification_traces(
+        args.trace_dir,
+        trace_mode=args.trace_mode,
+        runtime_root=args.runtime_root,
+        work_dir=args.work_dir,
+        https_ca=args.https_ca,
+        probes=args.probe,
+    )
+    for probe in sorted(counts):
+        print(f"qualification_trace_probe={probe} unique_events={counts[probe]}")
+    print("qualification_trace_audit=pass")
+    return 0
+
+
 def octave_version_arg(value: str) -> str:
     if re.fullmatch(r"\d+\.\d+\.\d+", value) is None:
         raise argparse.ArgumentTypeError(f"invalid Octave version: {value}")
@@ -1147,6 +1410,21 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument("--archive", type=Path)
     verify_parser.add_argument("--smoke", action="store_true")
     verify_parser.set_defaults(func=verify)
+
+    trace_parser = subparsers.add_parser(
+        "audit-trace",
+        help="audit qualification loader/strace evidence against the host contract",
+    )
+    trace_parser.add_argument("--trace-dir", type=Path, required=True)
+    trace_parser.add_argument("--trace-mode", choices=("loader", "strace"), required=True)
+    trace_parser.add_argument("--runtime-root", required=True)
+    trace_parser.add_argument("--work-dir", required=True)
+    trace_parser.add_argument("--https-ca", required=True)
+    trace_parser.add_argument("--probe", action="append", required=True)
+    trace_parser.add_argument(
+        "--octave-version", default=OCTAVE_VERSION, type=octave_version_arg, help=argparse.SUPPRESS
+    )
+    trace_parser.set_defaults(func=audit_trace)
     return parser
 
 
