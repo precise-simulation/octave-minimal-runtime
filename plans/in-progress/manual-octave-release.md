@@ -11,6 +11,7 @@ affected_files:
   - .github/workflows/build-windows-runtime.yml
   - .github/workflows/build-linux-runtime.yml
   - .github/workflows/build-macos-runtime.yml
+  - .github/workflows/build-macos-intel-runtime.yml
   - util/build_octave_runtime.ps1
   - util/verify_octave_runtime.ps1
   - util/build_octave_runtime_linux.sh
@@ -18,8 +19,16 @@ affected_files:
   - util/qualify_linux_runtime.sh
   - util/linux_runtime_tool.py
   - util/macos_runtime_tool.py
+  - util/octave_release.py
+  - util/octave-release-signers.txt
   - README.md
+  - RELEASING.md
 ---
+
+The workflow and publisher described below are implemented. This plan remains in
+progress until its operational acceptance checks are explicitly recorded. For
+the current maintainer procedure and release baseline, use
+[`RELEASING.md`](../../RELEASING.md).
 
 ## Maintainer workflow
 
@@ -57,9 +66,9 @@ rebuilds such as `v11.3.0-4` and prereleases.
 
 ## Build and qualify
 
-Reuse the existing Windows headless and Qt packages, Linux x64 manylinux
-package, and macOS arm64 package. Include the macOS Intel lane when it becomes
-part of the standard release workflow.
+Reuse the existing Windows, Linux x64, macOS arm64, and macOS Intel build
+workflows. Each platform contributes both the headless and Qt profile to the
+standard release workflow.
 
 Make the release's selected version and archive metadata explicit inputs to the
 reusable build workflows. Carry the version through packaging, versioned paths
@@ -68,8 +77,8 @@ defaults for the existing standalone workflows and build scripts. For tag-push
 releases, require the packaged version to agree with the upstream portion of
 the tag so a new tag cannot publish the old pinned runtime.
 
-Use the existing package names and qualification checks, including the Linux
-glibc 2.17 baseline and macOS deployment target and module checks. Verify
+Use the existing package names and qualification checks, including the current
+Linux glibc 2.35 baseline and macOS deployment target and module checks. Verify
 the expected runtime version in the Windows build and all available manifests.
 The existing FEATool-specific Windows qualification continues to run through
 its explicit dispatch, with its separate private inputs.

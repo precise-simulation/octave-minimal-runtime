@@ -18,6 +18,12 @@ affected_files:
   - README.md
 ---
 
+> Historical status: this plan records the glibc 2.17/manylinux release path that
+> was promoted for `v11.3.0-2`. Commit `dfccec8` later replaced that canonical
+> Linux release lane with the current dual-profile Ubuntu 22.04/glibc 2.35 path.
+> See [`README.md`](../../README.md) and [`RELEASING.md`](../../RELEASING.md) for
+> the active release contract.
+
 ## Goal
 
 Produce the existing headless GNU Octave 11.3.0 Linux x86-64 runtime on GitHub
