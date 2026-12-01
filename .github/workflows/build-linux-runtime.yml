@@ -85,8 +85,8 @@ jobs:
         run: |
           set -euxo pipefail
           export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends \
+          apt-get -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
             binutils \
             bison \
             build-essential \
@@ -118,7 +118,7 @@ jobs:
             xz-utils \
             zlib1g-dev
           if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
-            apt-get install -y --no-install-recommends \
+            apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
               libfontconfig1-dev libfreetype6-dev libgl1-mesa-dev libgl2ps-dev \
               libglu1-mesa-dev libqscintilla2-qt5-dev libqt5opengl5-dev \
               qtbase5-dev qttools5-dev
