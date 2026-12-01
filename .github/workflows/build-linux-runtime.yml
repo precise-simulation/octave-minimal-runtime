@@ -252,8 +252,10 @@ jobs:
         include:
           - target: ubuntu-22.04
             image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+            trace_mode: strace
           - target: ubuntu-24.04
             image: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+            trace_mode: strace
     env:
       RUNTIME_ASSET: featool-octave-runtime-linux-x64-${{ matrix.profile }}
       RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
@@ -337,17 +339,20 @@ jobs:
         shell: bash
         env:
           TARGET_IMAGE: ${{ matrix.image }}
+          TRACE_MODE: ${{ matrix.trace_mode }}
         run: |
           set -euxo pipefail
           evidence="$RUNNER_TEMP/compat-evidence/${{ matrix.target }}"
           mkdir -p "$evidence"
-          archive_sha="$(sha256sum "$RUNNER_TEMP/linux-runtime-artifact/$RUNTIME_ASSET.tar.gz" | awk '{print $1}')"
+          artifact_dir="$RUNNER_TEMP/linux-runtime-artifact"
+          archive_sha="$(sha256sum "$artifact_dir/$RUNTIME_ASSET.tar.gz" | awk '{print $1}')"
+          manifest_sha="$(sha256sum "$artifact_dir/$RUNTIME_ASSET.manifest.json" | awk '{print $1}')"
 
           docker pull "$TARGET_IMAGE"
           docker image inspect "$TARGET_IMAGE" --format '{{json .RepoDigests}}' \
             > "$evidence/image-repodigests.json"
-          printf 'target=%s\nimage=%s\narchive_sha256=%s\n' \
-            '${{ matrix.target }}' "$TARGET_IMAGE" "$archive_sha" \
+          printf 'target=%s\nimage=%s\narchive_sha256=%s\nmanifest_sha256=%s\ntrace_mode=%s\n' \
+            '${{ matrix.target }}' "$TARGET_IMAGE" "$archive_sha" "$manifest_sha" "$TRACE_MODE" \
             > "$evidence/summary.txt"
 
           docker run --rm \
@@ -359,18 +364,22 @@ jobs:
             --volume "$evidence:/evidence" \
             --env RUNTIME_PROFILE \
             --env OCTAVE_VERSION \
+            --env TRACE_MODE \
+            --env EXPECTED_MANIFEST_SHA256="$manifest_sha" \
             "$TARGET_IMAGE" \
             /bin/bash -lc '
               set -euo pipefail
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --no-install-recommends binutils ca-certificates python3
+              apt-get install -y --no-install-recommends binutils ca-certificates python3 strace
               if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
                 apt-get install -y --no-install-recommends fontconfig fonts-freefont-otf \
                   libgl1-mesa-dri libglx-mesa0 xauth xvfb
               fi
               mkdir -p /opt/compat-runtime
               tar -xf /runtime.tar -C /opt/compat-runtime
+              printf "%s  %s\n" "$EXPECTED_MANIFEST_SHA256" \
+                /opt/compat-runtime/runtime-manifest.json | sha256sum --check
               {
                 cat /etc/os-release || true
                 getconf GNU_LIBC_VERSION
@@ -386,10 +395,26 @@ jobs:
                 --octave-version "$OCTAVE_VERSION"
                 --runtime-tool /workspace/util/linux_runtime_tool.py
                 --python /usr/bin/python3
+                --trace-mode "$TRACE_MODE"
+                --trace-dir /evidence/trace
               )
               bash /workspace/util/qualify_linux_runtime.sh "${args[@]}" \
                 2>&1 | tee /evidence/qualification.log
             '
+
+          python3 util/linux_runtime_tool.py audit-trace \
+            --octave-version "$OCTAVE_VERSION" \
+            --trace-dir "$evidence/trace" \
+            --trace-mode "$TRACE_MODE" \
+            --runtime-root /opt/compat-runtime \
+            --work-dir /tmp/featool-qualification \
+            --https-ca /qualification/ca.crt \
+            --expected-profile "$RUNTIME_PROFILE" \
+            --probe numerical \
+            --probe mex \
+            --probe host-ca \
+            --probe https \
+            | tee "$evidence/trace-audit.log"
 
       - name: Upload compatibility evidence for ${{ matrix.target }}
         if: ${{ always() }}
