@@ -50,7 +50,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: macos-runtime-${{ github.workflow }}-${{ github.ref }}
+  group: macos-arm64-runtime-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
