@@ -101,10 +101,9 @@ interrupted upload from the original run's artifacts.
 Archive names use `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`.
 Every archive has a matching SHA-256 file.
 
-The release workflow also publishes runner-oriented zstd archives for the Windows
-x64 and Linux x64 headless profiles. Each contains the same runtime tree as its
-`.tar.gz`, compressed with zstd level 19 to favor repeated downloads while
-retaining fast decompression.
+The release workflow also publishes runner-oriented zstd archives for every
+headless profile. Each contains the same runtime tree as its `.tar.gz`, compressed
+with zstd level 19 to favor repeated downloads while retaining fast decompression.
 
 On Windows, use `setup-windows` to download, verify, extract, and expose the
 runtime as `octave`/`octave-cli` while preserving the job's existing `PATH` and
@@ -126,14 +125,26 @@ On Linux, use `setup-linux` for the equivalent setup:
 - run: octave --quiet --eval "disp(OCTAVE_VERSION)"
 ```
 
+On macOS, `setup-macos` selects the Apple Silicon or Intel runtime from the
+runner architecture:
+
+```yaml
+- uses: precise-simulation/octave-minimal-runtime/setup-macos@main
+  with:
+    release: v11.3.0-6
+- run: octave --quiet --eval "disp(OCTAVE_VERSION)"
+```
+
 Pin the action ref in production CI. For byte-level runtime pinning, also pass
 `expected-sha256` with the checksum for the selected release archive; the action
 still verifies the published `.sha256` sidecar when no explicit pin is supplied.
 `download-base-url` can point at an HTTPS mirror; `file://` URLs are also
 accepted for qualification workflows.
 The Windows action supports Windows x64 runners. The Linux action supports Linux
-x64 runners with glibc 2.35 or newer;
-`ubuntu-24.04` is the currently qualified GitHub-hosted runner target.
+x64 runners with glibc 2.35 or newer; `ubuntu-24.04` is the currently qualified
+GitHub-hosted runner target. The macOS action supports macOS 15 or newer on
+`arm64` and `x86_64`; the qualified hosted targets are `macos-15` and
+`macos-15-intel`.
 
 The `headless` and `qt` suffixes are available for Windows x64, Linux x64,
 macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
@@ -257,6 +268,8 @@ extracted to a different absolute path and verified again. Hosted qualification
 also removes `/opt/homebrew` from the filesystem while rerunning the numerical
 and packaged-MEX probes. The Qt profile also opens a plot and a waitbar with
 Homebrew unavailable.
+The headless build also emits the equivalent zstd runner archive and qualifies it
+through `setup-macos` on a fresh `macos-15` job.
 Manual or reusable workflow calls can set `compare_run_id` to a prior successful
 run of the same commit; a separate determinism job then requires the archive and
 manifest bytes to match exactly.
@@ -294,6 +307,8 @@ and restores them afterwards instead of renaming the directory. Hosted run
 `46343822903` passed this lane with 1,956 files, 147,456,811 payload bytes
 (about 140.6 MiB), and a 22.8 MiB `tar.zst` archive. The artifact supports Intel
 Macs on macOS 15 and later.
+The headless workflow publishes a zstd runner archive and qualifies it through
+`setup-macos` on `macos-15-intel`.
 
 ## Authenticated FEATool qualification
 

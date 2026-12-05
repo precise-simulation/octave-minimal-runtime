@@ -485,7 +485,7 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
             archive = base.with_suffix(".tar.gz")
             checksum = base.with_suffix(".tar.gz.sha256")
             paths.extend((archive, checksum))
-            if platform in {"win-x64", "linux-x64"} and suffix == "headless":
+            if suffix == "headless":
                 runner_archive = base.with_name(base.name + "-runner.tar.zst")
                 runner_checksum = base.with_name(base.name + "-runner.tar.zst.sha256")
                 paths.extend((runner_archive, runner_checksum))
@@ -654,8 +654,8 @@ def release_body(metadata: dict[str, Any], run_url: str, tag: str) -> str:
             "",
             "Both headless and Qt graphics profiles are available for Windows x64, Linux x64, "
             "macOS Apple Silicon, and macOS Intel. The standard packages use `.tar.gz`.",
-            "The Windows x64 and Linux x64 headless profiles also include `.tar.zst` runner "
-            "packages for fast GitHub Actions setup.",
+            "All headless profiles also include `.tar.zst` runner packages for fast GitHub "
+            "Actions setup.",
             "",
             "Both Linux profiles require glibc 2.35. The Linux Qt profile also uses the host's "
             "OpenGL stack and C++ runtime.",

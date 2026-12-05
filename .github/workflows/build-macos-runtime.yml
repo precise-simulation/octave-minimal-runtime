@@ -35,12 +35,14 @@ on:
       - main
     paths:
       - .github/workflows/build-macos-runtime.yml
+      - setup-macos/**
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/qualify_qt_graphics.m
   pull_request:
     paths:
       - .github/workflows/build-macos-runtime.yml
+      - setup-macos/**
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/qualify_qt_graphics.m
@@ -168,6 +170,7 @@ jobs:
           output="$GITHUB_WORKSPACE/artifacts"
           mkdir -p "$output"
           archive="$output/$RUNTIME_ASSET.tar.gz"
+          tar_file="$RUNNER_TEMP/$RUNTIME_ASSET.tar"
           gtar="$(brew --prefix gnu-tar)/libexec/gnubin/tar"
 
           "$gtar" \
@@ -177,7 +180,8 @@ jobs:
             --group=0 \
             --numeric-owner \
             -C "$MACOS_RUNTIME" \
-            -cf - . | gzip -n -9 > "$archive"
+            -cf "$tar_file" .
+          gzip -n -9 -c "$tar_file" > "$archive"
           repeat_archive="$RUNNER_TEMP/$RUNTIME_ASSET-repeat.tar.gz"
           "$gtar" \
             --sort=name \
@@ -194,6 +198,21 @@ jobs:
             cd "$output"
             shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256"
           )
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            runner_archive="$output/$RUNTIME_ASSET-runner.tar.zst"
+            zstd -q -T0 -19 -f "$tar_file" -o "$runner_archive"
+            (
+              cd "$output"
+              shasum -a 256 "$(basename "$runner_archive")" > "$(basename "$runner_archive").sha256"
+            )
+            python3 ./util/macos_runtime_tool.py verify \
+              --runtime-root "$MACOS_RUNTIME" \
+              --octave-version "$OCTAVE_VERSION" \
+              --expected-profile "$RUNTIME_PROFILE" \
+              --archive "$runner_archive" \
+              --smoke
+          fi
+          rm "$tar_file"
           cp "$MACOS_RUNTIME/runtime-manifest.json" \
             "$output/$RUNTIME_ASSET.manifest.json"
           cp "$MACOS_BUILD_DIR/configure.out" \
@@ -209,6 +228,9 @@ jobs:
             --smoke
 
           du -sh "$MACOS_RUNTIME" "$archive"
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            du -sh "$output/$RUNTIME_ASSET-runner.tar.zst"
+          fi
 
       - name: Qualify extracted runtime with Homebrew unavailable
         shell: bash
@@ -329,6 +351,8 @@ jobs:
           path: |
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz.sha256
+            artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst
+            artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst.sha256
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
             artifacts/octave-${{ env.OCTAVE_VERSION }}-macos-arm64-configure.txt
             artifacts/macos-build-baseline.txt
@@ -337,6 +361,40 @@ jobs:
           compression-level: 0
           overwrite: true
           retention-days: 7
+
+  runner-setup:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Check out runner setup action
+        uses: actions/checkout@v7
+
+      - name: Download freshly built headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-macos-arm64-headless
+          path: ${{ runner.temp }}/runner-release
+
+      - name: Set runner environment sentinel
+        shell: bash
+        run: printf 'OCTAVE_PATH=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Install freshly built runner archive
+        id: setup
+        uses: ./setup-macos
+        with:
+          download-base-url: file://${{ runner.temp }}/runner-release
+
+      - name: Qualify runner setup path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ steps.setup.outputs.asset }}" = \
+            featool-octave-runtime-macos-arm64-headless-runner.tar.zst
+          octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
+          octave-cli --quiet --eval \
+            "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_CLI_SETUP=pass')"
 
   determinism:
     if: ${{ inputs.compare_run_id != '' }}
@@ -395,6 +453,9 @@ jobs:
             (
               cd "$directory"
               sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
+              if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+                sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"
+              fi
             )
           done
 
@@ -404,6 +465,13 @@ jobs:
             "$GITHUB_RUN_ID" "$COMPARE_RUN_ID" "$current_sha" "$previous_sha" \
             | tee "$evidence/comparison.txt"
           test "$current_sha" = "$previous_sha"
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            current_runner_sha="$(sha256sum "$current/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
+            previous_runner_sha="$(sha256sum "$previous/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
+            printf 'current_runner_sha256=%s\ncomparison_runner_sha256=%s\n' \
+              "$current_runner_sha" "$previous_runner_sha" | tee -a "$evidence/comparison.txt"
+            test "$current_runner_sha" = "$previous_runner_sha"
+          fi
           cmp \
             "$current/$RUNTIME_ASSET.manifest.json" \
             "$previous/$RUNTIME_ASSET.manifest.json"

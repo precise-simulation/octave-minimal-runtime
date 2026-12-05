@@ -80,9 +80,9 @@ rerunning it.
 
 Archives use
 `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`, with a matching
-`.sha256` file for every archive. Windows x64 and Linux x64 headless additionally
-publish `-runner.tar.zst` archives and matching checksums for GitHub-hosted runner
-use. Linux and macOS packages also publish their runtime
+`.sha256` file for every archive. Every headless profile additionally publishes a
+`-runner.tar.zst` archive and matching checksum for GitHub-hosted runner use.
+Linux and macOS packages also publish their runtime
 manifests separately. Every release includes `release-metadata.json` with the
 verified upstream URLs and hashes and the workflow commit used to build the
 artifacts.

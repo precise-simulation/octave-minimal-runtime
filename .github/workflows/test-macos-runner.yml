@@ -1,0 +1,47 @@
+name: Test macOS runner setup
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/test-macos-runner.yml
+      - setup-macos/**
+  pull_request:
+    paths:
+      - .github/workflows/test-macos-runner.yml
+      - setup-macos/**
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: arm64
+          - runner: macos-15-intel
+            architecture: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set runner environment sentinel
+        shell: bash
+        run: printf 'OCTAVE_PATH=%s\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install current released runtime
+        uses: ./setup-macos
+        with:
+          release: v11.3.0-6
+      - name: Run Octave through runner shims
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = '${{ matrix.architecture }}'
+          octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp(['RUNNER_OCTAVE=', OCTAVE_VERSION])"
+          octave-cli --quiet --eval \
+            "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_SETUP=pass')"
