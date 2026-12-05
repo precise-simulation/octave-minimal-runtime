@@ -98,10 +98,29 @@ interrupted upload from the original run's artifacts.
 Archive names use `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`.
 Every archive has a matching SHA-256 file.
 
+The release workflow also publishes
+`featool-octave-runtime-linux-x64-headless-runner.tar.zst`. It contains the same
+runtime tree as the `.tar.gz`, compressed with zstd for faster GitHub-hosted
+runner setup. Use the repository's `setup-linux` action to download, verify,
+extract, and expose it as `octave`/`octave-cli` while preserving the job's
+existing `PATH`:
+
+```yaml
+- uses: precise-simulation/octave-minimal-runtime/setup-linux@main
+  with:
+    release: v11.3.0-6
+- run: octave --quiet --eval "disp(OCTAVE_VERSION)"
+```
+
+Pin the action ref and `release` to immutable revisions in production CI. The
+action supports Linux x64 runners with glibc 2.35 or newer; `ubuntu-24.04` is the
+currently qualified GitHub-hosted runner target.
+
 The `headless` and `qt` suffixes are available for Windows x64, Linux x64,
 macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
 
-On every platform, use `tar -xzf` followed by the downloaded archive filename.
+For the standard `.tar.gz` packages, use `tar -xzf` followed by the downloaded
+archive filename. The `setup-linux` action handles the runner archive directly.
 
 Linux and macOS also publish each runtime manifest as a separate file.
 The release includes the verified upstream inputs in `release-metadata.json`.
@@ -151,11 +170,12 @@ the glibc 2.35 symbol ceiling.
 
 The workflow validates sparse linear algebra, ARPACK, FFTW, HDF5, Qhull
 geometry, libcurl URL I/O, JSON support, and an externally compiled MEX probe
-under a minimal environment. It then emits a metadata-preserving `.tar.gz`,
-extracts it to a different absolute path, and reruns manifest, ELF, dependency,
-and relocation smoke checks on the extracted tree. Compatibility jobs test the
-archives in clean Ubuntu 22.04 and 24.04 containers. The Qt jobs also open a
-plot and a waitbar under Xvfb.
+under a minimal environment. It then emits a metadata-preserving `.tar.gz` and,
+for headless, an equivalent zstd-compressed runner archive. It extracts the
+archives to a different absolute path and reruns manifest, ELF, dependency, and
+relocation smoke checks on the extracted tree. Compatibility jobs use the runner
+archive for headless and test in clean Ubuntu 22.04 and 24.04 containers. The Qt
+jobs also open a plot and a waitbar under Xvfb.
 
 The compatibility jobs also trace the numerical, MEX, host-CA, and HTTPS probes
 with `strace` from a controlled working directory and `TMPDIR`. A host-side audit
@@ -171,10 +191,10 @@ runtime tree, qualification work directory, or workflow-provided test CA. The
 job also verifies that the manifest embedded in the extracted archive exactly
 matches the standalone manifest artifact before qualification begins.
 
-Hosted run `45781365018` passed this complete Linux path at commit `95bbb4d`.
+Hosted run `45781365018` passed the Linux qualification path at commit `95bbb4d`.
 The qualified headless payload contains 1,182 files and 102,752,311 bytes
-(about 98.0 MiB); its `tar.zst` is 25,847,102 bytes with SHA-256
-`c57caa5936362e238d820a57e7f89b17727183729900622d746182375c130988`.
+(about 98.0 MiB). The release workflow publishes both the standard `.tar.gz` and
+the runner-oriented `.tar.zst`; release checksums define their exact bytes.
 The runtime closure contains 61 bundled non-host dependency SONAMEs and the
 manifest records 259 installed `dpkg` package/version entries. Maximum required
 symbol versions are `GLIBC_2.35`, `GLIBCXX_3.4.30`, `CXXABI_1.3.9`, and

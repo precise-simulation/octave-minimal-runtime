@@ -80,10 +80,12 @@ rerunning it.
 
 Archives use
 `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`, with a matching
-`.sha256` file for every archive. Linux and macOS packages also publish their
-runtime manifests separately. Every release includes `release-metadata.json`
-with the verified upstream URLs and hashes and the workflow commit used to build
-the artifacts.
+`.sha256` file for every archive. Linux x64 headless additionally publishes
+`featool-octave-runtime-linux-x64-headless-runner.tar.zst` and its checksum for
+GitHub-hosted runner use. Linux and macOS packages also publish their runtime
+manifests separately. Every release includes `release-metadata.json` with the
+verified upstream URLs and hashes and the workflow commit used to build the
+artifacts.
 
 The publisher validates the complete expected asset set before making the draft
 public. It also checks package identity and version, the Linux glibc/build-image

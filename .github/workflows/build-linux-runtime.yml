@@ -116,6 +116,7 @@ jobs:
             rapidjson-dev \
             strace \
             xz-utils \
+            zstd \
             zlib1g-dev
           if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
             apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
@@ -193,6 +194,7 @@ jobs:
           output="$GITHUB_WORKSPACE/artifacts"
           mkdir -p "$output"
           archive="$output/$RUNTIME_ASSET.tar.gz"
+          tar_file="$RUNNER_TEMP/$RUNTIME_ASSET.tar"
 
           tar \
             --sort=name \
@@ -201,12 +203,28 @@ jobs:
             --group=0 \
             --numeric-owner \
             -C "$LINUX_RUNTIME" \
-            -cf - . | gzip -n -9 > "$archive"
+            -cf "$tar_file" .
+          gzip -n -9 -c "$tar_file" > "$archive"
 
           (
             cd "$output"
             sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256"
           )
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            runner_archive="$output/$RUNTIME_ASSET-runner.tar.zst"
+            zstd -q -T0 -10 -f "$tar_file" -o "$runner_archive"
+            (
+              cd "$output"
+              sha256sum "$(basename "$runner_archive")" > "$(basename "$runner_archive").sha256"
+            )
+            python3 ./util/linux_runtime_tool.py verify \
+              --runtime-root "$LINUX_RUNTIME" \
+              --octave-version "$OCTAVE_VERSION" \
+              --expected-profile "$RUNTIME_PROFILE" \
+              --archive "$runner_archive" \
+              --smoke
+          fi
+          rm "$tar_file"
           cp "$LINUX_RUNTIME/runtime-manifest.json" \
             "$output/$RUNTIME_ASSET.manifest.json"
           cp "$LINUX_BUILD_DIR/configure.out" \
@@ -222,6 +240,9 @@ jobs:
             --smoke
 
           du -sh "$LINUX_RUNTIME" "$archive"
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            du -sh "$output/$RUNTIME_ASSET-runner.tar.zst"
+          fi
           cat "$LINUX_RUNTIME/runtime-manifest.json" | python3 -c \
             "import json,sys; m=json.load(sys.stdin); print('payload_files='+str(m['payload_files'])); print('payload_bytes='+str(m['payload_bytes'])); print('abi_max_required='+json.dumps(m['abi_max_required'],sort_keys=True))"
 
@@ -232,6 +253,8 @@ jobs:
           path: |
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz.sha256
+            artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst
+            artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst.sha256
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
             artifacts/octave-${{ env.OCTAVE_VERSION }}-linux-configure.txt
             artifacts/linux-build-packages.txt
@@ -280,7 +303,16 @@ jobs:
             cd "$artifact_dir"
             sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
           )
-          gzip -dc "$archive" > "$RUNNER_TEMP/featool-runtime.tar"
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            runner_archive="$artifact_dir/$RUNTIME_ASSET-runner.tar.zst"
+            (
+              cd "$artifact_dir"
+              sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"
+            )
+            zstd -q -dc "$runner_archive" > "$RUNNER_TEMP/featool-runtime.tar"
+          else
+            gzip -dc "$archive" > "$RUNNER_TEMP/featool-runtime.tar"
+          fi
 
           tls="$RUNNER_TEMP/compat-tls"
           mkdir -p "$tls"
@@ -493,6 +525,9 @@ jobs:
             (
               cd "$directory"
               sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
+              if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+                sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"
+              fi
             )
           done
 
@@ -502,6 +537,13 @@ jobs:
             "$GITHUB_RUN_ID" "$COMPARE_RUN_ID" "$current_sha" "$previous_sha" \
             | tee "$evidence/comparison.txt"
           test "$current_sha" = "$previous_sha"
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            current_runner_sha="$(sha256sum "$current/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
+            previous_runner_sha="$(sha256sum "$previous/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
+            printf 'current_runner_sha256=%s\ncomparison_runner_sha256=%s\n' \
+              "$current_runner_sha" "$previous_runner_sha" | tee -a "$evidence/comparison.txt"
+            test "$current_runner_sha" = "$previous_runner_sha"
+          fi
           cmp \
             "$current/$RUNTIME_ASSET.manifest.json" \
             "$previous/$RUNTIME_ASSET.manifest.json"

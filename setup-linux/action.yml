@@ -1,0 +1,24 @@
+name: Setup minimal GNU Octave for Linux
+description: Download and activate the released Linux x64 headless FEATool Octave runtime.
+inputs:
+  release:
+    description: Release tag to install, or latest.
+    required: false
+    default: latest
+  repository:
+    description: Repository containing the runtime release assets.
+    required: false
+    default: precise-simulation/octave-minimal-runtime
+outputs:
+  runtime-root:
+    description: Extracted GNU Octave runtime root.
+    value: ${{ steps.setup.outputs.runtime-root }}
+runs:
+  using: composite
+  steps:
+    - id: setup
+      shell: bash
+      env:
+        OCTAVE_RUNTIME_RELEASE: ${{ inputs.release }}
+        OCTAVE_RUNTIME_REPOSITORY: ${{ inputs.repository }}
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"
