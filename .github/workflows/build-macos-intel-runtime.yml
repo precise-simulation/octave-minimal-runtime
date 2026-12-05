@@ -459,6 +459,9 @@ jobs:
             (
               cd "$directory"
               sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
+              if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+                sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"
+              fi
             )
           done
 
@@ -468,6 +471,13 @@ jobs:
             "$GITHUB_RUN_ID" "$COMPARE_RUN_ID" "$current_sha" "$previous_sha" \
             | tee "$evidence/comparison.txt"
           test "$current_sha" = "$previous_sha"
+          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+            current_runner_sha="$(sha256sum "$current/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
+            previous_runner_sha="$(sha256sum "$previous/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
+            printf 'current_runner_sha256=%s\ncomparison_runner_sha256=%s\n' \
+              "$current_runner_sha" "$previous_runner_sha" | tee -a "$evidence/comparison.txt"
+            test "$current_runner_sha" = "$previous_runner_sha"
+          fi
           cmp \
             "$current/$RUNTIME_ASSET.manifest.json" \
             "$previous/$RUNTIME_ASSET.manifest.json"
