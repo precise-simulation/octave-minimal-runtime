@@ -43,7 +43,10 @@ on `windows-2025`. It:
 7. repeats both builds and compares their manifest hashes;
 8. extracts each `.tar.gz` archive and verifies the complete payload
    against the embedded manifest;
-9. publishes `.tar.gz` archives and SHA-256 files as workflow artifacts.
+9. recompresses the exact headless tar payload as a zstd level 19 runner archive,
+   verifies it after extraction, and tests it through `setup-windows`;
+10. publishes `.tar.gz` archives, the headless runner `.tar.zst`, and SHA-256
+    files as workflow artifacts.
 
 Hosted run `45770870709` passed the Windows checks with the earlier `.7z`
 packaging twice on independent `windows-2025` runners at commit `6cad911`.
@@ -98,13 +101,23 @@ interrupted upload from the original run's artifacts.
 Archive names use `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`.
 Every archive has a matching SHA-256 file.
 
-The release workflow also publishes
-`featool-octave-runtime-linux-x64-headless-runner.tar.zst`. It contains the same
-runtime tree as the `.tar.gz`, compressed with zstd level 19 to favor repeated
-downloads while retaining fast, low-memory decompression. Use the repository's
-`setup-linux` action to download, verify,
-extract, and expose it as `octave`/`octave-cli` while preserving the job's
-existing `PATH` and `OCTAVE_PATH`:
+The release workflow also publishes runner-oriented zstd archives for the Windows
+x64 and Linux x64 headless profiles. Each contains the same runtime tree as its
+`.tar.gz`, compressed with zstd level 19 to favor repeated downloads while
+retaining fast decompression.
+
+On Windows, use `setup-windows` to download, verify, extract, and expose the
+runtime as `octave`/`octave-cli` while preserving the job's existing `PATH` and
+`OCTAVE_PATH`:
+
+```yaml
+- uses: precise-simulation/octave-minimal-runtime/setup-windows@main
+  with:
+    release: v11.3.0-6
+- run: octave --quiet --eval "disp(OCTAVE_VERSION)"
+```
+
+On Linux, use `setup-linux` for the equivalent setup:
 
 ```yaml
 - uses: precise-simulation/octave-minimal-runtime/setup-linux@main
@@ -118,14 +131,15 @@ Pin the action ref in production CI. For byte-level runtime pinning, also pass
 still verifies the published `.sha256` sidecar when no explicit pin is supplied.
 `download-base-url` can point at an HTTPS mirror; `file://` URLs are also
 accepted for qualification workflows.
-The action supports Linux x64 runners with glibc 2.35 or newer;
+The Windows action supports Windows x64 runners. The Linux action supports Linux
+x64 runners with glibc 2.35 or newer;
 `ubuntu-24.04` is the currently qualified GitHub-hosted runner target.
 
 The `headless` and `qt` suffixes are available for Windows x64, Linux x64,
 macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
 
 For the standard `.tar.gz` packages, use `tar -xzf` followed by the downloaded
-archive filename. The `setup-linux` action handles the runner archive directly.
+archive filename. The platform setup actions handle the runner archives directly.
 
 Linux and macOS also publish each runtime manifest as a separate file.
 The release includes the verified upstream inputs in `release-metadata.json`.
