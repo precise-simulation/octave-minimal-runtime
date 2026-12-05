@@ -30,11 +30,13 @@ on:
       - main
     paths:
       - .github/workflows/build-windows-runtime.yml
+      - setup-windows/**
       - util/build_octave_runtime.ps1
       - util/verify_octave_runtime.ps1
   pull_request:
     paths:
       - .github/workflows/build-windows-runtime.yml
+      - setup-windows/**
       - util/build_octave_runtime.ps1
       - util/verify_octave_runtime.ps1
 
@@ -286,6 +288,40 @@ jobs:
             }
             "$hash  $([IO.Path]::GetFileName($archive))" |
               Set-Content -LiteralPath ($archive + '.sha256') -Encoding ascii
+
+            if ($item.Profile -eq 'headless-cli-featool') {
+              $tarPath = Join-Path $env:RUNNER_TEMP ($item.Name + '.tar')
+              $runnerArchive = Join-Path $output ($item.Name + '-runner.tar.zst')
+              @'
+          import gzip
+          import shutil
+          import sys
+
+          source, destination = sys.argv[1:]
+          with gzip.open(source, "rb") as compressed, open(destination, "wb") as tar_stream:
+              shutil.copyfileobj(compressed, tar_stream)
+          '@ | python - $archive $tarPath
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not recover deterministic tar payload from $archive"
+              }
+
+              & zstd.exe -q -T0 -19 -f $tarPath -o $runnerArchive
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not create $runnerArchive"
+              }
+              Remove-Item -LiteralPath $tarPath -Force
+
+              $runnerHash = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$runnerHash  $([IO.Path]::GetFileName($runnerArchive))" |
+                Set-Content -LiteralPath ($runnerArchive + '.sha256') -Encoding ascii
+              & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
+                -RuntimeRoot $item.Source `
+                -ExpectedProfile $item.Profile `
+                -ArchivePath $runnerArchive
+              if ($LASTEXITCODE -ne 0) {
+                throw "Runner archive verification failed for $runnerArchive with exit code $LASTEXITCODE"
+              }
+            }
           }
 
       - name: Upload headless runtime
@@ -295,6 +331,8 @@ jobs:
           path: |
             artifacts/featool-octave-runtime-win-x64-headless.tar.gz
             artifacts/featool-octave-runtime-win-x64-headless.tar.gz.sha256
+            artifacts/featool-octave-runtime-win-x64-headless-runner.tar.zst
+            artifacts/featool-octave-runtime-win-x64-headless-runner.tar.zst.sha256
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -311,6 +349,47 @@ jobs:
           compression-level: 0
           overwrite: true
           retention-days: 7
+
+  runner-setup:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Check out runner setup action
+        uses: actions/checkout@v7
+
+      - name: Download freshly built headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-win-x64-headless
+          path: ${{ runner.temp }}\runner-release
+
+      - name: Resolve local release URL
+        id: local-release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $path = (Resolve-Path -LiteralPath '${{ runner.temp }}\runner-release').Path
+          $uri = [Uri]::new($path + [IO.Path]::DirectorySeparatorChar)
+          "base-url=$($uri.AbsoluteUri.TrimEnd('/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Install freshly built runner archive
+        id: setup
+        uses: ./setup-windows
+        with:
+          download-base-url: ${{ steps.local-release.outputs.base-url }}
+
+      - name: Qualify runner setup path
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ('${{ steps.setup.outputs.asset }}' -ne 'featool-octave-runtime-win-x64-headless-runner.tar.zst') {
+            throw "Unexpected runner asset: ${{ steps.setup.outputs.asset }}"
+          }
+          octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
+          if ($LASTEXITCODE -ne 0) { throw "octave shim failed with exit code $LASTEXITCODE" }
+          octave-cli --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_CLI_SETUP=pass')"
+          if ($LASTEXITCODE -ne 0) { throw "octave-cli shim failed with exit code $LASTEXITCODE" }
 
   qualify:
     if: github.event_name == 'workflow_dispatch' && inputs.qualify_featool

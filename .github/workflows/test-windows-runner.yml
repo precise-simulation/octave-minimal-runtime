@@ -1,0 +1,40 @@
+name: Test Windows runner setup
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/test-windows-runner.yml
+      - setup-windows/**
+  pull_request:
+    paths:
+      - .github/workflows/test-windows-runner.yml
+      - setup-windows/**
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set runner environment sentinel
+        shell: pwsh
+        run: |
+          "OCTAVE_PATH=$env:RUNNER_TEMP" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install current released runtime
+        uses: ./setup-windows
+        with:
+          release: v11.3.0-6
+      - name: Run Octave through runner shims
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp(['RUNNER_OCTAVE=', OCTAVE_VERSION])"
+          if ($LASTEXITCODE -ne 0) { throw "octave shim failed with exit code $LASTEXITCODE" }
+          octave-cli --quiet --eval "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_SETUP=pass')"
+          if ($LASTEXITCODE -ne 0) { throw "octave-cli shim failed with exit code $LASTEXITCODE" }

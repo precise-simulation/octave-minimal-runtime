@@ -5,7 +5,8 @@ param(
     [string]$ExpectedProfile = '',
     [string]$ExpectedVersion = '11.3.0',
     [string]$ArchivePath = '',
-    [string]$SevenZip = '7z.exe'
+    [string]$SevenZip = '7z.exe',
+    [string]$Zstd = 'zstd.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -108,10 +109,23 @@ if ($ArchivePath) {
     $ArchivePath = (Resolve-Path -LiteralPath $ArchivePath).Path
     $TempRoot = [IO.Path]::GetTempPath()
     $ExtractRoot = Join-Path $TempRoot ('featool-octave-archive-check-' + [guid]::NewGuid().ToString('N'))
+    $TempTar = $null
     New-Item -ItemType Directory -Path $ExtractRoot -Force | Out-Null
     try {
         if ($ArchivePath.EndsWith('.tar.gz', [StringComparison]::OrdinalIgnoreCase)) {
             & tar.exe -xzf $ArchivePath -C $ExtractRoot
+        } elseif ($ArchivePath.EndsWith('.tar.zst', [StringComparison]::OrdinalIgnoreCase)) {
+            $ZstdCommand = Get-Command -Name $Zstd -ErrorAction Stop
+            $ZstdPath = $ZstdCommand.Source
+            if (-not $ZstdPath) {
+                $ZstdPath = $ZstdCommand.Definition
+            }
+            $TempTar = Join-Path $TempRoot ('featool-octave-archive-check-' + [guid]::NewGuid().ToString('N') + '.tar')
+            & $ZstdPath -q -d -f $ArchivePath -o $TempTar
+            if ($LASTEXITCODE -ne 0) {
+                throw "zstd archive decompression failed with exit code $LASTEXITCODE"
+            }
+            & tar.exe -xf $TempTar -C $ExtractRoot
         } else {
             $SevenZipCommand = Get-Command -Name $SevenZip -ErrorAction Stop
             $SevenZipPath = $SevenZipCommand.Source
@@ -133,6 +147,9 @@ if ($ArchivePath) {
         }
     } finally {
         Remove-Item -LiteralPath $ExtractRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if ($TempTar) {
+            Remove-Item -LiteralPath $TempTar -Force -ErrorAction SilentlyContinue
+        }
     }
     Write-Output 'runtime_archive=pass'
 }

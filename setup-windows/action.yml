@@ -1,0 +1,40 @@
+name: Setup minimal GNU Octave for Windows
+description: Download and activate the released Windows x64 headless FEATool Octave runtime.
+inputs:
+  release:
+    description: Release tag to install, or latest.
+    required: false
+    default: latest
+  repository:
+    description: Repository containing the runtime release assets.
+    required: false
+    default: precise-simulation/octave-minimal-runtime
+  expected-sha256:
+    description: Optional SHA-256 pin for the selected runtime archive.
+    required: false
+    default: ''
+  download-base-url:
+    description: Optional release-asset base URL override, primarily for mirrors and qualification.
+    required: false
+    default: ''
+outputs:
+  runtime-root:
+    description: Extracted GNU Octave runtime root.
+    value: ${{ steps.setup.outputs.runtime-root }}
+  asset:
+    description: Runtime archive selected by the setup action.
+    value: ${{ steps.setup.outputs.asset }}
+  asset-sha256:
+    description: SHA-256 of the selected runtime archive.
+    value: ${{ steps.setup.outputs.asset-sha256 }}
+runs:
+  using: composite
+  steps:
+    - id: setup
+      shell: pwsh
+      env:
+        OCTAVE_RUNTIME_RELEASE: ${{ inputs.release }}
+        OCTAVE_RUNTIME_REPOSITORY: ${{ inputs.repository }}
+        OCTAVE_RUNTIME_EXPECTED_SHA256: ${{ inputs.expected-sha256 }}
+        OCTAVE_RUNTIME_BASE_URL: ${{ inputs.download-base-url }}
+      run: '& "$env:GITHUB_ACTION_PATH\setup.ps1"'
