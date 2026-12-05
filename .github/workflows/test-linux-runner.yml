@@ -1,0 +1,33 @@
+name: Test Linux runner setup
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/test-linux-runner.yml
+      - setup-linux/**
+  pull_request:
+    paths:
+      - .github/workflows/test-linux-runner.yml
+      - setup-linux/**
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install current released runtime
+        uses: ./setup-linux
+      - name: Run Octave through runner shims
+        shell: bash
+        run: |
+          set -euo pipefail
+          octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp(['RUNNER_OCTAVE=', OCTAVE_VERSION])"
+          OCTAVE_PATH="$RUNNER_TEMP" octave-cli --quiet --eval \
+            "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_SETUP=pass')"

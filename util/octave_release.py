@@ -484,6 +484,10 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
             archive = base.with_suffix(".tar.gz")
             checksum = base.with_suffix(".tar.gz.sha256")
             paths.extend((archive, checksum))
+            if platform == "linux-x64" and suffix == "headless":
+                runner_archive = base.with_name(base.name + "-runner.tar.zst")
+                runner_checksum = base.with_name(base.name + "-runner.tar.zst.sha256")
+                paths.extend((runner_archive, runner_checksum))
             manifest_path = base.with_suffix(".manifest.json") if manifest_platform else None
             if manifest_path:
                 paths.append(manifest_path)
@@ -531,6 +535,18 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
                 or not str(manifest.get("build_image", "")).startswith("ubuntu:22.04@sha256:")
             ):
                 raise ReleaseError(f"Linux manifest does not meet the glibc 2.35 contract: {manifest_path}")
+    linux_runner = root / "linux-headless" / "featool-octave-runtime-linux-x64-headless-runner.tar.zst"
+    linux_runner_checksum = linux_runner.with_name(linux_runner.name + ".sha256")
+    fields = linux_runner_checksum.read_text(encoding="ascii").split()
+    if (
+        len(fields) != 2
+        or fields[0].lower() != file_sha256(linux_runner)
+        or fields[1] != linux_runner.name
+    ):
+        raise ReleaseError(
+            "Linux runner archive checksum file does not match its name and bytes: "
+            f"{linux_runner_checksum}"
+        )
     return paths
 
 
@@ -636,7 +652,9 @@ def release_body(metadata: dict[str, Any], run_url: str, tag: str) -> str:
             f"GNU Octave {metadata['octave_version']} runtime packages.",
             "",
             "Both headless and Qt graphics profiles are available for Windows x64, Linux x64, "
-            "macOS Apple Silicon, and macOS Intel. All packages use `.tar.gz`.",
+            "macOS Apple Silicon, and macOS Intel. The standard packages use `.tar.gz`.",
+            "The Linux x64 headless profile also includes a `.tar.zst` runner package for fast "
+            "GitHub Actions setup.",
             "",
             "Both Linux profiles require glibc 2.35. The Linux Qt profile also uses the host's "
             "OpenGL stack and C++ runtime.",
