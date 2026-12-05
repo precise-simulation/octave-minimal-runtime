@@ -39,6 +39,7 @@ on:
       - util/linux_runtime_tool.py
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
+      - setup-linux/**
   pull_request:
     paths:
       - .github/workflows/build-linux-runtime.yml
@@ -46,6 +47,7 @@ on:
       - util/linux_runtime_tool.py
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
+      - setup-linux/**
 
 permissions:
   contents: read
@@ -262,6 +264,34 @@ jobs:
           compression-level: 0
           overwrite: true
           retention-days: 7
+
+  runner-setup:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out runner setup action
+        uses: actions/checkout@v7
+
+      - name: Download freshly built headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-linux-x64-headless
+          path: ${{ runner.temp }}/runner-release
+
+      - name: Install freshly built runner archive
+        id: setup
+        uses: ./setup-linux
+        with:
+          download-base-url: file://${{ runner.temp }}/runner-release
+
+      - name: Qualify runner setup path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ steps.setup.outputs.asset }}" = \
+            featool-octave-runtime-linux-x64-headless-runner.tar.zst
+          octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
 
   compatibility:
     needs: build

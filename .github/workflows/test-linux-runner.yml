@@ -29,4 +29,5 @@ jobs:
         run: |
           set -euo pipefail
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp(['RUNNER_OCTAVE=', OCTAVE_VERSION])"
-          octave-cli --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_SETUP=pass')"
+          OCTAVE_PATH="$RUNNER_TEMP" octave-cli --quiet --eval \
+            "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_SETUP=pass')"

@@ -103,7 +103,7 @@ The release workflow also publishes
 runtime tree as the `.tar.gz`, compressed with zstd for faster GitHub-hosted
 runner setup. Use the repository's `setup-linux` action to download, verify,
 extract, and expose it as `octave`/`octave-cli` while preserving the job's
-existing `PATH`:
+existing `PATH` and `OCTAVE_PATH`:
 
 ```yaml
 - uses: precise-simulation/octave-minimal-runtime/setup-linux@main
@@ -112,9 +112,13 @@ existing `PATH`:
 - run: octave --quiet --eval "disp(OCTAVE_VERSION)"
 ```
 
-Pin the action ref and `release` to immutable revisions in production CI. The
-action supports Linux x64 runners with glibc 2.35 or newer; `ubuntu-24.04` is the
-currently qualified GitHub-hosted runner target.
+Pin the action ref in production CI. For byte-level runtime pinning, also pass
+`expected-sha256` with the checksum for the selected release archive; the action
+still verifies the published `.sha256` sidecar when no explicit pin is supplied.
+`download-base-url` can point at an HTTPS mirror; `file://` URLs are also
+accepted for qualification workflows.
+The action supports Linux x64 runners with glibc 2.35 or newer;
+`ubuntu-24.04` is the currently qualified GitHub-hosted runner target.
 
 The `headless` and `qt` suffixes are available for Windows x64, Linux x64,
 macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
