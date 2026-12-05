@@ -100,8 +100,9 @@ Every archive has a matching SHA-256 file.
 
 The release workflow also publishes
 `featool-octave-runtime-linux-x64-headless-runner.tar.zst`. It contains the same
-runtime tree as the `.tar.gz`, compressed with zstd for faster GitHub-hosted
-runner setup. Use the repository's `setup-linux` action to download, verify,
+runtime tree as the `.tar.gz`, compressed with zstd level 19 to favor repeated
+downloads while retaining fast, low-memory decompression. Use the repository's
+`setup-linux` action to download, verify,
 extract, and expose it as `octave`/`octave-cli` while preserving the job's
 existing `PATH` and `OCTAVE_PATH`:
 
