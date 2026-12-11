@@ -409,15 +409,17 @@ if [[ "$graphics_support" -eq 1 ]]; then
   ln -s featool-octave "$destination/bin/featool-octave-qt"
 fi
 
-private_openblas_args=()
+private_dependency_args=(
+  --private-dependency-prefix "$arpack_prefix"
+)
 if [[ "$openblas_prefix_explicit" -eq 1 ]]; then
-  private_openblas_args+=(
+  private_dependency_args+=(
     --private-dependency-prefix "$openblas_prefix"
     --forbidden-prefix "$openblas_prefix"
     --openblas-provenance-file "$openblas_provenance_file"
   )
 fi
-python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --arpack-provenance-file "$arpack_provenance_file" --private-dependency-prefix "$arpack_prefix" "${private_openblas_args[@]}" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
+python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --arpack-provenance-file "$arpack_provenance_file" "${private_dependency_args[@]}" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --expected-profile "$PROFILE" --smoke
