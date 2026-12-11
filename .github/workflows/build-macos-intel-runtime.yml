@@ -68,6 +68,9 @@ env:
   OCTAVE_SHA256: ${{ inputs.octave_sha256 || '2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1' }}
   MACOSX_DEPLOYMENT_TARGET: '15.0'
   SOURCE_DATE_EPOCH: '1780272000'
+  HOMEBREW_CORE_REF: a18de1aa60a07cc0b90be90c00ffffa6a7a787bb
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_FROM_API: '1'
 
 jobs:
   build:
@@ -104,6 +107,25 @@ jobs:
             brew --version
           } | tee "$RUNNER_TEMP/macos-build-baseline.txt"
 
+      - name: Pin Intel Homebrew bottle snapshot
+        shell: bash
+        run: |
+          set -euxo pipefail
+          brew_repo="$(brew --repository)"
+          core_repo="$brew_repo/Library/Taps/homebrew/homebrew-core"
+          if [[ ! -d "$core_repo/.git" ]]; then
+            rm -rf "$core_repo"
+            mkdir -p "$core_repo"
+            git -C "$core_repo" init
+            git -C "$core_repo" remote add origin https://github.com/Homebrew/homebrew-core.git
+          fi
+          git -C "$core_repo" fetch --force --depth=1 origin "$HOMEBREW_CORE_REF"
+          git -C "$core_repo" checkout --force --detach FETCH_HEAD
+          test "$(git -C "$core_repo" rev-parse HEAD)" = "$HOMEBREW_CORE_REF"
+          printf 'homebrew_core_ref=%s\n' "$HOMEBREW_CORE_REF" \
+            | tee -a "$RUNNER_TEMP/macos-build-baseline.txt"
+          brew tap | grep -Fx homebrew/core
+
       - name: Install Octave build dependencies
         shell: bash
         run: |
@@ -127,7 +149,12 @@ jobs:
           if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
             formulae+=(qtbase qttools qt5compat qscintilla2)
           fi
-          brew install "${formulae[@]}"
+          # Homebrew stopped publishing new Intel bottles in September 2026.
+          # The pinned core snapshot predates that cutoff and has qualified
+          # Sequoia x86_64 bottles.  Refuse to fall back to source builds so a
+          # future metadata regression fails quickly instead of exhausting the
+          # hosted-runner timeout compiling GCC/Qt.
+          brew install --force-bottle "${formulae[@]}"
           brew list --versions "${formulae[@]}" | LC_ALL=C sort \
             > "$RUNNER_TEMP/macos-build-packages.txt"
 
