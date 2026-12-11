@@ -325,10 +325,11 @@ OpenBLAS dylib. `util/build_openblas_macos.sh` keeps the complete LP64
 BLAS/LAPACK/CBLAS/LAPACKE interface and pthread runtime, but limits dynamic CPU
 kernels to the OpenBLAS Prescott fallback plus Haswell and Skylake-X. Octave and
 the private serial ARPACK build are both linked against this private prefix.
-The runtime manifest records the source hash, build options, selected runtime
-core, toolchain, and resulting dylib hash/size, while Homebrew OpenBLAS is
-excluded from Intel build provenance. The Apple Silicon lane continues to use
-Homebrew OpenBLAS.
+The runtime manifest records the source hash, build options, effective dynamic
+core list, toolchain, and resulting dylib hash/size. Homebrew OpenBLAS remains
+installed on the Intel build host for dependency stability but is excluded from
+runtime build provenance when the private OpenBLAS prefix is selected. The Apple
+Silicon lane continues to use Homebrew OpenBLAS.
 
 Intel Homebrew lives at `/usr/local`, whose parent entry is on the read-only
 system volume, so the host-isolation probe hides the contents of `/usr/local`

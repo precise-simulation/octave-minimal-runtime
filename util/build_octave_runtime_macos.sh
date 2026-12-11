@@ -52,6 +52,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$openblas_prefix_explicit" -eq 0 && -n "$openblas_provenance_file" ]]; then
+  printf 'error: --openblas-prefix is required with --openblas-provenance-file\n' >&2
+  exit 2
+fi
+
 for required_name in source_dir build_dir destination source_url source_archive source_sha256 arpack_prefix arpack_provenance_file; do
   if [[ -z "${!required_name}" ]]; then
     printf 'error: --%s is required\n' "${required_name//_/-}" >&2

@@ -126,6 +126,7 @@ jobs:
             gnu-tar
             hdf5
             libtool
+            openblas
             pcre2
             qhull
             rapidjson
@@ -591,21 +592,33 @@ jobs:
 
           python3 - \
             "$root/current/$RUNTIME_ASSET.manifest.json" \
-            "$root/previous/$RUNTIME_ASSET.manifest.json" <<'PY'
+            "$root/previous/$RUNTIME_ASSET.manifest.json" \
+            "$OCTAVE_VERSION" \
+            "$MACOSX_DEPLOYMENT_TARGET" \
+            "$OCTAVE_SHA256" <<'PY'
           import json
           import os
           import sys
 
           current = json.load(open(sys.argv[1], encoding="utf-8"))
           previous = json.load(open(sys.argv[2], encoding="utf-8"))
-          identity = ("artifact", "platform", "architecture", "profile", "octave_version", "deployment_target")
+          identity = (
+              "artifact",
+              "platform",
+              "architecture",
+              "profile",
+              "octave_version",
+              "source_sha256",
+              "deployment_target",
+          )
           expected = {
               "artifact": "featool-octave-runtime-macos-x86_64",
               "platform": "macos-x86_64",
               "architecture": "x86_64",
               "profile": "headless-cli-featool",
-              "octave_version": "11.3.0",
-              "deployment_target": "15.0",
+              "octave_version": sys.argv[3],
+              "source_sha256": sys.argv[5].lower(),
+              "deployment_target": sys.argv[4],
           }
           for key in identity:
               if current.get(key) != expected[key] or previous.get(key) != expected[key]:
