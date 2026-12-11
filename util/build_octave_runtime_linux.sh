@@ -10,7 +10,7 @@ Usage: build_octave_runtime_linux.sh \
   --source-dir DIR --build-dir DIR --destination DIR \
   --source-archive NAME --source-sha256 SHA256 \
   --build-image IMAGE --glibc-baseline VERSION \
-  [--dependency-prefix DIR] [--python COMMAND] \
+  [--dependency-prefix DIR] [--curl-prefix DIR] [--python COMMAND] \
   [--expected-build-glibc VERSION] [--expected-gcc-major N] \
   [--jobs N] [--graphics-support] [--validate]
 
@@ -28,6 +28,7 @@ source_sha256=""
 build_image=""
 glibc_baseline=""
 dependency_prefix=""
+curl_prefix=""
 python_command="python3"
 expected_build_glibc=""
 expected_gcc_major=""
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --build-image) build_image="$2"; shift 2 ;;
     --glibc-baseline) glibc_baseline="$2"; shift 2 ;;
     --dependency-prefix) dependency_prefix="$2"; shift 2 ;;
+    --curl-prefix) curl_prefix="$2"; shift 2 ;;
     --python) python_command="$2"; shift 2 ;;
     --expected-build-glibc) expected_build_glibc="$2"; shift 2 ;;
     --expected-gcc-major) expected_gcc_major="$2"; shift 2 ;;
@@ -100,6 +102,25 @@ if [[ -n "$dependency_prefix" ]]; then
   fi
   if [[ ! -d "$dependency_prefix/lib" ]] && [[ ! -d "$dependency_prefix/lib64" ]]; then
     printf 'error: dependency prefix library directories are missing: %s\n' "$dependency_prefix" >&2
+    exit 1
+  fi
+fi
+if [[ -n "$curl_prefix" ]]; then
+  curl_prefix="$(realpath "$curl_prefix")"
+  if [[ -n "$dependency_prefix" ]]; then
+    printf 'error: --curl-prefix cannot be combined with --dependency-prefix\n' >&2
+    exit 2
+  fi
+  if [[ ! -f "$curl_prefix/include/curl/curl.h" ]]; then
+    printf 'error: curl prefix header is missing: %s/include/curl/curl.h\n' "$curl_prefix" >&2
+    exit 1
+  fi
+  if [[ ! -x "$curl_prefix/bin/curl-config" || ! -x "$curl_prefix/bin/openssl" ]]; then
+    printf 'error: curl prefix tools are incomplete: %s\n' "$curl_prefix/bin" >&2
+    exit 1
+  fi
+  if [[ ! -d "$curl_prefix/lib" ]] && [[ ! -d "$curl_prefix/lib64" ]]; then
+    printf 'error: curl prefix library directories are missing: %s\n' "$curl_prefix" >&2
     exit 1
   fi
 fi
@@ -212,6 +233,14 @@ if [[ -n "$dependency_prefix" ]]; then
 else
   export CPPFLAGS="${CPPFLAGS:-} -I/usr/include/hdf5/serial -I/usr/include/suitesparse"
   export LDFLAGS="${LDFLAGS:-} -L/usr/lib/x86_64-linux-gnu/hdf5/serial"
+  if [[ -n "$curl_prefix" ]]; then
+    export PATH="$curl_prefix/bin:$PATH"
+    export CPPFLAGS="-I$curl_prefix/include $CPPFLAGS"
+    export LDFLAGS="-L$curl_prefix/lib -L$curl_prefix/lib64 -Wl,-rpath-link,$curl_prefix/lib -Wl,-rpath-link,$curl_prefix/lib64 $LDFLAGS"
+    export PKG_CONFIG_PATH="$curl_prefix/lib/pkgconfig:$curl_prefix/lib64/pkgconfig:$curl_prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
+    export LD_LIBRARY_PATH="$curl_prefix/lib:$curl_prefix/lib64:${LD_LIBRARY_PATH:-}"
+    export CURL_CONFIG="$curl_prefix/bin/curl-config"
+  fi
 fi
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1780272000}"
 export TZ="UTC"
@@ -229,6 +258,7 @@ printf 'gfortran_version=%s\n' "$gfortran_version"
 printf 'python=%s\n' "$(command -v "$python_command")"
 "$python_command" --version
 printf 'dependency_prefix=%s\n' "${dependency_prefix:-none}"
+printf 'curl_prefix=%s\n' "${curl_prefix:-none}"
 printf 'source_dir=%s\n' "$source_dir"
 printf 'canonical_source_dir=%s\n' "$canonical_source_dir"
 printf 'build_dir=%s\n' "$build_dir"
@@ -277,6 +307,9 @@ EOF
 install_ld_path="$(find "$install_root/lib" -type d -print | paste -sd: -)"
 if [[ -n "$dependency_prefix" ]]; then
   install_ld_path="$install_ld_path:$dependency_prefix/lib:$dependency_prefix/lib64"
+fi
+if [[ -n "$curl_prefix" ]]; then
+  install_ld_path="$install_ld_path:$curl_prefix/lib:$curl_prefix/lib64"
 fi
 if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
   install_ld_path="$install_ld_path:$LD_LIBRARY_PATH"
@@ -408,6 +441,9 @@ runtime_prepare_args=(
 if [[ -n "$dependency_prefix" ]]; then
   runtime_prepare_args+=(--dependency-prefix "$dependency_prefix")
 fi
+if [[ -n "$curl_prefix" ]]; then
+  runtime_prepare_args+=(--dependency-prefix "$curl_prefix")
+fi
 "$python_command" "${runtime_prepare_args[@]}"
 
 if [[ "$validate" -eq 1 ]]; then
@@ -434,9 +470,13 @@ if [[ "$validate" -eq 1 ]]; then
 
   tls_probe_dir="$build_dir/tls-probe"
   mkdir -p "$tls_probe_dir"
-  if [[ -n "$dependency_prefix" ]]; then
-    openssl_command="$dependency_prefix/bin/openssl"
-    openssl_env="$dependency_prefix/lib:$dependency_prefix/lib64:${LD_LIBRARY_PATH:-}"
+  tls_dependency_prefix="$dependency_prefix"
+  if [[ -n "$curl_prefix" ]]; then
+    tls_dependency_prefix="$curl_prefix"
+  fi
+  if [[ -n "$tls_dependency_prefix" ]]; then
+    openssl_command="$tls_dependency_prefix/bin/openssl"
+    openssl_env="$tls_dependency_prefix/lib:$tls_dependency_prefix/lib64:${LD_LIBRARY_PATH:-}"
     if [[ ! -x "$openssl_command" ]]; then
       printf 'error: HTTPS validation requires the private OpenSSL command: %s\n' "$openssl_command" >&2
       exit 1
