@@ -256,13 +256,33 @@ jobs:
 
           foreach ($required in @(
             'mingw64\bin\octave.exe',
-            'mingw64\bin\qt.conf',
-            'mingw64\qt6\plugins\platforms'
+            'mingw64\bin\qt.conf'
           )) {
             $path = Join-Path $env:QT_RUNTIME $required
             if (-not (Test-Path -LiteralPath $path)) {
               throw "Qt runtime component is missing: $required"
             }
+          }
+
+          $pluginRoot = Join-Path $env:QT_RUNTIME 'mingw64\qt6\plugins'
+          $expectedPlugins = @(
+            'iconengines\qsvgicon.dll',
+            'imageformats\qgif.dll',
+            'imageformats\qico.dll',
+            'imageformats\qjpeg.dll',
+            'imageformats\qsvg.dll',
+            'platforms\qwindows.dll',
+            'styles\qmodernwindowsstyle.dll'
+          )
+          $actualPlugins = @(
+            Get-ChildItem -LiteralPath $pluginRoot -Recurse -File -Filter '*.dll' |
+              ForEach-Object {
+                $_.FullName.Substring($pluginRoot.Length).TrimStart('\')
+              } |
+              Sort-Object
+          )
+          if (Compare-Object -ReferenceObject ($expectedPlugins | Sort-Object) -DifferenceObject $actualPlugins -CaseSensitive) {
+            throw "Qt runtime plugin set differs from the qualified allowlist: $($actualPlugins -join ', ')"
           }
 
           $versionedShare = Join-Path $env:QT_RUNTIME "mingw64\share\octave\$env:OCTAVE_VERSION"
