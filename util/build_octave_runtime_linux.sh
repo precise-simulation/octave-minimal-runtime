@@ -248,7 +248,8 @@ else
       printf 'error: private curl pkg-config metadata is missing below %s\n' "$curl_prefix" >&2
       exit 1
     fi
-    curl_pkgconfig_dir="$build_dir/curl-pkgconfig"
+    curl_pkgconfig_dir="${curl_prefix%/}.pkgconfig"
+    rm -rf "$curl_pkgconfig_dir"
     mkdir -p "$curl_pkgconfig_dir"
     cp "$curl_pc_source" "$curl_pkgconfig_dir/libcurl.pc"
 
@@ -257,7 +258,8 @@ else
     # zlib during the HDF5 probe and can disable otherwise valid system HDF5.
     # Shadow only libcurl.pc while leaving all other dependency metadata on the
     # Ubuntu system search path.
-    export PKG_CONFIG_PATH="$curl_pkgconfig_dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    unset PKG_CONFIG_LIBDIR
+    export PKG_CONFIG_PATH="$curl_pkgconfig_dir"
     export CURL_CPPFLAGS="-I$curl_prefix/include"
     export CURL_LDFLAGS="-L$curl_prefix/lib -L$curl_prefix/lib64 -Wl,-rpath-link,$curl_prefix/lib -Wl,-rpath-link,$curl_prefix/lib64"
     curl_pkg_prefix="$(pkg-config --variable=prefix libcurl)"
