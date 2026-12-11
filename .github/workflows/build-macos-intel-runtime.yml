@@ -37,6 +37,7 @@ on:
       - .github/workflows/build-macos-intel-runtime.yml
       - setup-macos/**
       - util/build_arpack_macos.sh
+      - util/build_openblas_macos.sh
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
@@ -46,6 +47,7 @@ on:
       - .github/workflows/build-macos-intel-runtime.yml
       - setup-macos/**
       - util/build_arpack_macos.sh
+      - util/build_openblas_macos.sh
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
@@ -114,7 +116,6 @@ jobs:
             gnu-tar
             hdf5
             libtool
-            openblas
             pcre2
             qhull
             rapidjson
@@ -128,6 +129,33 @@ jobs:
           brew install "${formulae[@]}"
           brew list --versions "${formulae[@]}" | LC_ALL=C sort \
             > "$RUNNER_TEMP/macos-build-packages.txt"
+
+      - name: Build pinned compact OpenBLAS
+        shell: bash
+        run: |
+          set -euxo pipefail
+          lock_file="$GITHUB_WORKSPACE/util/manylinux-deps.lock"
+          lock_line="$(awk -F '\t' '$1 == "openblas" { print; count += 1 } END { if (count != 1) exit 1 }' "$lock_file")"
+          IFS=$'\t' read -r openblas_name openblas_version openblas_archive openblas_sha256 openblas_url <<<"$lock_line"
+          test "$openblas_name" = openblas
+          test "$openblas_version" = 0.3.34
+          archive="$RUNNER_TEMP/$openblas_archive"
+          curl --fail --location --retry 4 --output "$archive" "$openblas_url"
+          printf '%s  %s\n' "$openblas_sha256" "$archive" | shasum -a 256 --check
+          prefix="/private/tmp/featool-openblas"
+          work_dir="/private/tmp/featool-openblas-build"
+          provenance="$RUNNER_TEMP/macos-openblas-provenance.txt"
+          rm -rf "$prefix" "$work_dir"
+          bash ./util/build_openblas_macos.sh \
+            --source-archive "$archive" \
+            --lock-file "$lock_file" \
+            --prefix "$prefix" \
+            --work-dir "$work_dir" \
+            --provenance-file "$provenance" \
+            --deployment-target "$MACOSX_DEPLOYMENT_TARGET"
+          printf 'OPENBLAS_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
+          printf 'OPENBLAS_VERSION=%s\n' "$openblas_version" >> "$GITHUB_ENV"
+          printf 'OPENBLAS_PROVENANCE=%s\n' "$provenance" >> "$GITHUB_ENV"
 
       - name: Build pinned serial ARPACK
         shell: bash
@@ -151,7 +179,8 @@ jobs:
             --prefix "$prefix" \
             --work-dir "$work_dir" \
             --provenance-file "$provenance" \
-            --openblas-prefix "$(brew --prefix openblas)" \
+            --openblas-prefix "$OPENBLAS_PREFIX" \
+            --openblas-version "$OPENBLAS_VERSION" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET"
           printf 'ARPACK_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
           printf 'ARPACK_PROVENANCE=%s\n' "$provenance" >> "$GITHUB_ENV"
@@ -194,6 +223,7 @@ jobs:
             --source-sha256 "$OCTAVE_SHA256" \
             --arpack-prefix "$ARPACK_PREFIX" \
             --arpack-provenance-file "$ARPACK_PROVENANCE" \
+            --openblas-prefix "$OPENBLAS_PREFIX" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
             --validate ${profile_arg:+"$profile_arg"}
           python3 - "$runtime_dir/runtime-manifest.json" <<'PY'
@@ -209,6 +239,21 @@ jobs:
           ]
           if len(arpack_sources) != 1 or not arpack_sources[0].startswith("<private-dependency-prefix-0>/"):
               raise SystemExit(f"runtime did not stage private ARPACK: {arpack_sources}")
+          openblas = [
+              item
+              for item in manifest["runtime_dependency_provenance"]
+              if os.path.basename(item["path"]).startswith("libopenblas")
+          ]
+          if len(openblas) != 1 or not openblas[0]["source_path"].startswith("<private-dependency-prefix-1>/"):
+              raise SystemExit(f"runtime did not stage private OpenBLAS: {openblas}")
+          openblas_files = [
+              item
+              for item in manifest["files"]
+              if os.path.basename(item["path"]).startswith("libopenblas")
+          ]
+          if len(openblas_files) != 1:
+              raise SystemExit(f"runtime OpenBLAS payload is ambiguous: {openblas_files}")
+          print(f"MACOS_OPENBLAS_BYTES={openblas_files[0]['bytes']}")
           mpi = [
               path
               for path in manifest["runtime_dependencies"]
@@ -277,6 +322,7 @@ jobs:
             "$output/octave-$OCTAVE_VERSION-macos-x86_64-configure.txt"
           cp "$RUNNER_TEMP/macos-build-baseline.txt" "$output/"
           cp "$RUNNER_TEMP/macos-build-packages.txt" "$output/"
+          cp "$OPENBLAS_PROVENANCE" "$output/"
           cp "$ARPACK_PROVENANCE" "$output/"
 
           python3 ./util/macos_runtime_tool.py verify \
