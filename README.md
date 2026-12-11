@@ -12,8 +12,8 @@ The Windows build produces two profiles:
 - `headless-cli-featool`: 1,191 files and 94,421,882 payload bytes
   (about 90.0 MiB), launched with
   `mingw64\bin\octave-cli.exe --no-window-system`;
-- `featool-qt-graphics`: 1,626 files and 180,798,875 payload bytes
-  (about 172.4 MiB), adding the Qt runtime and plugins needed for native
+- `featool-qt-graphics`: 1,616 files and 179,272,845 payload bytes
+  (about 171.0 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
 
 The Windows builder stages both profiles from the official distribution.
@@ -383,6 +383,9 @@ the native Windows platform plugin, modern Windows style, SVG icon engine, and
 GIF/ICO/JPEG/SVG image plugins. Alternate QPA backends and supplemental ICNS,
 JP2, MNG, TGA, TIFF, WBMP, and WebP Qt image plugins are omitted. The codec DLLs
 used by GraphicsMagick remain packaged independently of that Qt plugin pruning.
+Hosted run `48791293907` measured the Qt payload at 179,272,845 bytes and the
+deterministic `.tar.gz` at 66,009,791 bytes, reductions of 1,526,030 raw bytes
+and 607,205 compressed bytes from the qualified `f7d4775` baseline.
 
 ## Release inputs still external to this repository
 
