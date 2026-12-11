@@ -12,7 +12,7 @@ The Windows build produces two profiles:
 - `headless-cli-featool`: 1,191 files and 94,421,882 payload bytes
   (about 90.0 MiB), launched with
   `mingw64\bin\octave-cli.exe --no-window-system`;
-- `featool-qt-graphics`: 1,626 files and 180,798,873 payload bytes
+- `featool-qt-graphics`: 1,626 files and 180,798,875 payload bytes
   (about 172.4 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
 
