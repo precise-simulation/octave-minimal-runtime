@@ -179,9 +179,11 @@ cat > "$probe_source" <<'EOF'
 #include <stdio.h>
 extern char *openblas_get_config(void);
 extern char *openblas_get_corename(void);
+extern int openblas_get_parallel(void);
 int main(void) {
   printf("config=%s\n", openblas_get_config());
   printf("core=%s\n", openblas_get_corename());
+  printf("parallel=%d\n", openblas_get_parallel());
   return 0;
 }
 EOF
@@ -192,6 +194,11 @@ probe_output="$("$probe_binary")"
 printf '%s\n' "$probe_output"
 grep -F 'DYNAMIC_ARCH' <<<"$probe_output" >/dev/null
 grep -F "MAX_THREADS=$OPENBLAS_MAX_THREADS" <<<"$probe_output" >/dev/null
+grep -F 'parallel=1' <<<"$probe_output" >/dev/null
+if grep -F 'USE64BITINT' <<<"$probe_output" >/dev/null; then
+  printf 'error: OpenBLAS unexpectedly uses the ILP64 interface:\n%s\n' "$probe_output" >&2
+  exit 1
+fi
 
 openblas_bytes="$(stat -f '%z' "$openblas_dylib")"
 openblas_sha256="$(shasum -a 256 "$openblas_dylib" | awk '{print $1}')"
@@ -207,6 +214,7 @@ gfortran_version="$("$gfortran" --version | sed -n '1p')"
   printf 'target=GENERIC\n'
   printf 'dynamic_arch=1\n'
   printf 'dynamic_list=%s\n' "${OPENBLAS_DYNAMIC_LIST// /,}"
+  printf 'effective_dynamic_cores=PRESCOTT,%s\n' "${OPENBLAS_DYNAMIC_LIST// /,}"
   printf 'num_threads=%s\n' "$OPENBLAS_MAX_THREADS"
   printf 'use_thread=1\n'
   printf 'use_openmp=0\n'

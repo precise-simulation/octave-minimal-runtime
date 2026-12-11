@@ -319,6 +319,17 @@ apply the same profile selection, Mach-O relocation, ad-hoc signing,
 deployment-floor audit, archive determinism check, and numerical/MEX
 qualification.
 
+The Intel lane builds the pinned OpenBLAS 0.3.34 source from
+`util/manylinux-deps.lock` instead of packaging the full Homebrew x86_64
+OpenBLAS dylib. `util/build_openblas_macos.sh` keeps the complete LP64
+BLAS/LAPACK/CBLAS/LAPACKE interface and pthread runtime, but limits dynamic CPU
+kernels to the OpenBLAS Prescott fallback plus Haswell and Skylake-X. Octave and
+the private serial ARPACK build are both linked against this private prefix.
+The runtime manifest records the source hash, build options, selected runtime
+core, toolchain, and resulting dylib hash/size, while Homebrew OpenBLAS is
+excluded from Intel build provenance. The Apple Silicon lane continues to use
+Homebrew OpenBLAS.
+
 Intel Homebrew lives at `/usr/local`, whose parent entry is on the read-only
 system volume, so the host-isolation probe hides the contents of `/usr/local`
 and restores them afterwards instead of renaming the directory. Hosted run
@@ -327,6 +338,12 @@ and restores them afterwards instead of renaming the directory. Hosted run
 Macs on macOS 15 and later.
 The headless workflow publishes a zstd runner archive and qualifies it through
 `setup-macos` on `macos-15-intel`.
+Manual runs can also set `performance_compare_run_id` to a prior successful
+Intel runtime run. A same-host compatibility job then requires the compact and
+comparison OpenBLAS dylibs to expose the same defined global symbol table and
+runs alternating process-level dense real/complex BLAS and LAPACK samples at
+one and four threads. The job rejects a greater than 25% median slowdown as a
+coarse acceptance budget rather than a statistical confidence threshold.
 
 ## Authenticated FEATool qualification
 
