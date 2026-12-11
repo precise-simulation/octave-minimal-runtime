@@ -145,6 +145,23 @@ jobs:
             throw "Headless runtime manifest verification failed with exit code $LASTEXITCODE"
           }
           $mingw = Join-Path $env:HEADLESS_RUNTIME 'mingw64'
+          $versionedShare = Join-Path $mingw "share\octave\$env:OCTAVE_VERSION"
+          foreach ($relative in @(
+            'etc\tests',
+            'fonts',
+            'locale',
+            'etc\CITATION',
+            'etc\NEWS'
+          )) {
+            if (Test-Path -LiteralPath (Join-Path $versionedShare $relative)) {
+              throw "Headless-pruned Octave content is still present: $relative"
+            }
+          }
+          foreach ($relative in @('etc\doc-cache', 'etc\built-in-docstrings')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $versionedShare $relative) -PathType Leaf)) {
+              throw "Required Octave documentation database is missing: $relative"
+            }
+          }
           $bin = Join-Path $mingw 'bin'
           $oldPath = $env:PATH
           try {
@@ -202,6 +219,21 @@ jobs:
             $path = Join-Path $env:QT_RUNTIME $required
             if (-not (Test-Path -LiteralPath $path)) {
               throw "Qt runtime component is missing: $required"
+            }
+          }
+
+          $versionedShare = Join-Path $env:QT_RUNTIME "mingw64\share\octave\$env:OCTAVE_VERSION"
+          foreach ($relative in @(
+            'etc\tests',
+            'fonts',
+            'locale',
+            'etc\CITATION',
+            'etc\NEWS',
+            'etc\doc-cache',
+            'etc\built-in-docstrings'
+          )) {
+            if (-not (Test-Path -LiteralPath (Join-Path $versionedShare $relative))) {
+              throw "Qt runtime must retain headless-only pruned content: $relative"
             }
           }
 

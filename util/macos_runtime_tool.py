@@ -35,7 +35,6 @@ OCTAVE_EXECUTABLE_RPATH = f"@executable_path/../{OCTAVE_LIBRARY_DIR.as_posix()}"
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
 HOMEBREW_PREFIXES = ("/opt/homebrew/", "/usr/local/")
 HOMEBREW_BUILD_FORMULAE = (
-    "arpack",
     "fast_float",
     "fftw",
     "gcc",
@@ -117,6 +116,18 @@ def path_is_within(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def stable_provenance_path(path: Path, prefixes: list[Path]) -> str:
+    resolved = path.resolve()
+    for index, prefix in enumerate(prefixes):
+        resolved_prefix = prefix.resolve()
+        try:
+            relative = resolved.relative_to(resolved_prefix)
+        except ValueError:
+            continue
+        return f"<private-dependency-prefix-{index}>/{relative.as_posix()}"
+    return str(resolved)
 
 
 def sha256_file(path: Path) -> str:
@@ -241,6 +252,7 @@ def resolve_dependency(
     configured_prefix: Path,
     executable_dir: Path,
     inherited_rpaths: tuple[Path, ...] = (),
+    fallback_rpaths: tuple[Path, ...] = (),
 ) -> Path:
     if value.startswith("/"):
         candidate = map_configured_prefix(Path(value), configured_prefix, root)
@@ -268,6 +280,7 @@ def resolve_dependency(
                 executable_dir=executable_dir,
             ),
             inherited_rpaths,
+            fallback_rpaths,
         )
         for directory in search_dirs:
             candidate = map_configured_prefix(directory / suffix, configured_prefix, root)
@@ -296,8 +309,20 @@ def copy_external_dependency(source: Path, dependency_root: Path) -> Path:
 
 
 def stage_dependency_closure(
-    root: Path, configured_prefix: Path, qt_platform_plugin: Path | None = None
+    root: Path,
+    configured_prefix: Path,
+    qt_platform_plugin: Path | None = None,
+    private_dependency_prefixes: list[Path] | None = None,
 ) -> tuple[list[DependencyEdge], list[dict[str, str]]]:
+    private_dependency_prefixes = [
+        path.resolve() for path in (private_dependency_prefixes or [])
+    ]
+    private_dependency_library_dirs = tuple(
+        directory.resolve()
+        for prefix in private_dependency_prefixes
+        for directory in (prefix / "lib", prefix / "lib64")
+        if directory.is_dir()
+    )
     dependency_root = root / DEPENDENCY_DIR
     dependency_root.mkdir(parents=True, exist_ok=True)
     executable_dir = root / "bin"
@@ -371,6 +396,7 @@ def stage_dependency_closure(
                 configured_prefix=configured_prefix,
                 executable_dir=executable_dir,
                 inherited_rpaths=inherited_rpaths,
+                fallback_rpaths=private_dependency_library_dirs,
             )
             target_key = target_source.resolve()
             if path_is_within(target_key, root):
@@ -382,7 +408,9 @@ def stage_dependency_closure(
                     source_to_staged[target_key] = target_staged
                     provenance[target_staged.name] = {
                         "path": (DEPENDENCY_DIR / target_staged.name).as_posix(),
-                        "source_path": str(target_key),
+                        "source_path": stable_provenance_path(
+                            target_key, private_dependency_prefixes
+                        ),
                         "sha256": sha256_file(target_key),
                     }
             if is_macho(target_key):
@@ -440,6 +468,18 @@ def patch_dependency_closure(root: Path, edges: list[DependencyEdge]) -> None:
         module_rpath = octave_module_rpath(image, root)
         if module_rpath is not None:
             run(["install_name_tool", "-add_rpath", module_rpath, str(image)])
+
+
+def strip_runtime_machos(root: Path) -> tuple[int, int]:
+    stripped_files = 0
+    stripped_bytes = 0
+    for image in macho_files(root):
+        before = image.stat().st_size
+        run(["strip", "-x", str(image)])
+        after = image.stat().st_size
+        stripped_files += 1
+        stripped_bytes += before - after
+    return stripped_files, stripped_bytes
 
 
 def ad_hoc_sign(root: Path) -> None:
@@ -741,7 +781,28 @@ def first_line(argv: list[str]) -> str:
     return text.splitlines()[0] if text else ""
 
 
-def build_provenance(profile: str) -> dict[str, object]:
+def read_key_value_file(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        raise RuntimeErrorWithContext(f"provenance file is missing: {path}")
+    values: dict[str, str] = {}
+    for line_number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, separator, value = line.partition("=")
+        if not separator or not key:
+            raise RuntimeErrorWithContext(
+                f"invalid provenance entry at {path}:{line_number}: {raw!r}"
+            )
+        if key in values:
+            raise RuntimeErrorWithContext(f"duplicate provenance key in {path}: {key}")
+        values[key] = value
+    if not values:
+        raise RuntimeErrorWithContext(f"provenance file is empty: {path}")
+    return values
+
+
+def build_provenance(profile: str, arpack_provenance_file: Path) -> dict[str, object]:
     provenance: dict[str, object] = {
         "machine": first_line(["uname", "-m"]),
         "macos": first_line(["sw_vers", "-productVersion"]),
@@ -753,6 +814,7 @@ def build_provenance(profile: str) -> dict[str, object]:
         "runner_arch": os.environ.get("RUNNER_ARCH", ""),
         "runner_image_os": os.environ.get("ImageOS", ""),
         "runner_image_version": os.environ.get("ImageVersion", ""),
+        "arpack": read_key_value_file(arpack_provenance_file),
     }
     if shutil.which("brew") is not None:
         provenance["homebrew"] = first_line(["brew", "--version"])
@@ -808,7 +870,7 @@ def write_manifest(
             "qualification_dir": "share/featool/qualification",
         },
         "configure_args": read_configure_args(args.configure_args_file),
-        "build_provenance": build_provenance(args.profile),
+        "build_provenance": build_provenance(args.profile, args.arpack_provenance_file),
         **payload_totals(entries),
         "files": entries,
     }
@@ -1159,14 +1221,18 @@ def prepare(args: argparse.Namespace) -> int:
     root = args.runtime_root.resolve()
     if not root.is_dir():
         raise RuntimeErrorWithContext(f"runtime root is missing: {root}")
-    require_commands(["codesign", "file", "install_name_tool", "otool", "sw_vers", "xcodebuild"])
+    require_commands(["codesign", "file", "install_name_tool", "otool", "strip", "sw_vers", "xcodebuild"])
     if (args.profile == QT_PROFILE) != (args.qt_platform_plugin is not None):
         raise RuntimeErrorWithContext("--qt-platform-plugin is required for the Qt profile only")
     edges, dependency_provenance = stage_dependency_closure(
-        root, Path(args.configured_prefix), args.qt_platform_plugin
+        root,
+        Path(args.configured_prefix),
+        args.qt_platform_plugin,
+        args.private_dependency_prefix,
     )
     patch_dependency_closure(root, edges)
     sanitized_prefix_files = sanitize_configured_prefix(root, args.configured_prefix)
+    stripped_files, stripped_bytes = strip_runtime_machos(root)
     ensure_internal_symlinks(root)
     audit_architecture(root)
     audit_loader_metadata(root)
@@ -1181,6 +1247,8 @@ def prepare(args: argparse.Namespace) -> int:
     verify_codesign(root)
     manifest = write_manifest(args, dependency_provenance, minos)
     print("runtime_prepare=pass")
+    print(f"runtime_stripped_files={stripped_files}")
+    print(f"runtime_stripped_bytes={stripped_bytes}")
     print(f"sanitized_configured_prefix_files={sanitized_prefix_files}")
     print(f"runtime_files={manifest['payload_files']}")
     print(f"runtime_bytes={manifest['payload_bytes']}")
@@ -1234,6 +1302,10 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--qt-platform-plugin", type=Path)
     prepare_parser.add_argument("--deployment-target", required=True)
     prepare_parser.add_argument("--configure-args-file", type=Path)
+    prepare_parser.add_argument("--arpack-provenance-file", type=Path, required=True)
+    prepare_parser.add_argument(
+        "--private-dependency-prefix", type=Path, action="append", default=[]
+    )
     prepare_parser.add_argument("--forbidden-prefix", action="append", default=[])
     prepare_parser.add_argument("--octave-source-prefix")
     prepare_parser.set_defaults(func=prepare)

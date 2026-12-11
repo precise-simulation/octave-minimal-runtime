@@ -131,6 +131,14 @@ $PrunedShareExtensions = @(
     '.txi'
 )
 
+$HeadlessPrunedSharePaths = @(
+    'etc\tests',
+    'fonts',
+    'locale',
+    'etc\CITATION',
+    'etc\NEWS'
+)
+
 function Get-FullPath([string]$Path) {
     $FullPath = $null
     if ([IO.Path]::IsPathRooted($Path)) {
@@ -335,6 +343,13 @@ Get-ChildItem -LiteralPath (Join-Path $RuntimeMingw 'lib\octave') -Recurse -File
 Get-ChildItem -LiteralPath (Join-Path $RuntimeMingw 'share\octave') -Recurse -File |
     Where-Object { $_.Extension -in $PrunedShareExtensions } |
     Remove-Item -Force
+
+if (-not $GraphicsSupport) {
+    $VersionedShareRoot = Join-Path $RuntimeMingw "share\octave\$OctaveVersion"
+    foreach ($Relative in $HeadlessPrunedSharePaths) {
+        Remove-Item -LiteralPath (Join-Path $VersionedShareRoot $Relative) -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 
 $PayloadFiles = @(
     Get-ChildItem -LiteralPath $RuntimeMingw -Recurse -File |

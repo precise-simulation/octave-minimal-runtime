@@ -9,14 +9,18 @@ documentation, and GUI content that is not needed by their runtime profile.
 
 The Windows build produces two profiles:
 
-- `headless-cli-featool`: 1,589 files and 100,698,366 payload bytes
-  (about 96.0 MiB), launched with
+- `headless-cli-featool`: 1,201 files and 95,609,209 payload bytes
+  (about 91.2 MiB), launched with
   `mingw64\bin\octave-cli.exe --no-window-system`;
 - `featool-qt-graphics`: 1,636 files and 181,986,202 payload bytes
   (about 173.6 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
 
 The Windows builder stages both profiles from the official distribution.
+The headless profile drops Octave's bundled tests, fonts, translations,
+`CITATION`, and `NEWS`, while retaining the `doc-cache` and
+`built-in-docstrings` databases used by `help` and `lookfor`. The Qt profile
+retains those graphics and localization assets.
 The Linux and macOS workflows build both profiles from source. The Qt profile
 adds native Octave figures and waitbars. On Linux and macOS, use
 `bin/featool-octave-qt` to launch with graphics or `bin/featool-octave` for
@@ -183,7 +187,9 @@ disables Octave startup files without requiring a system Octave installation.
 `util/linux_runtime_tool.py` derives the packaged ELF closure from `DT_NEEDED`
 entries. Non-glibc dependencies are copied into `lib/runtime-deps`; Octave-owned
 libraries are exposed there through relative symlinks. Every packaged ELF object
-receives an `$ORIGIN`-relative search path. Verification rejects unresolved
+receives an `$ORIGIN`-relative search path and is stripped with
+`strip --strip-unneeded` before the post-build audits and manifest are written.
+Verification rejects unresolved
 dependencies, non-relative RPATH/RUNPATH entries, external symlink targets,
 non-x86-64 ELF objects, source/build paths in loader-visible ELF metadata, and
 source/build paths in every other delivered file. The only raw-byte exception is
@@ -241,7 +247,9 @@ The Octave headers plus `mkoctfile` and
 the packaged runtime.
 
 `util/build_octave_runtime_macos.sh` uses Apple Clang for C/C++ and Homebrew
-GFortran for Fortran, with Homebrew numerical/runtime dependencies. It builds a
+GFortran for Fortran, with Homebrew numerical/runtime dependencies except for
+ARPACK-NG 3.9.1, which is built from `util/manylinux-deps.lock` with MPI
+disabled against Homebrew OpenBLAS. It builds a
 qualification MEX before pruning, then calls `util/macos_runtime_tool.py` to
 derive the recursive Mach-O closure. Non-system dylibs are copied into
 `lib/runtime-deps`; non-system load commands and dylib install IDs are rewritten
@@ -259,7 +267,9 @@ the extracted runtime instead of the configured build prefix.
 Verification requires arm64-only Mach-O files, internal symlinks and dependency
 resolution, no external Homebrew loader metadata, and a declared macOS deployment
 floor that is at least as new as every delivered Mach-O `LC_BUILD_VERSION`.
-All Mach-O mutation happens before ad-hoc code signing. The runtime is then
+After loader-path rewriting and configured-prefix sanitization, local Mach-O
+symbols are removed with `strip -x`; all mutation finishes before ad-hoc code
+signing. The runtime is then
 tested from an isolated environment with sparse linear algebra, ARPACK, FFTW,
 HDF5, Qhull geometry, JSON, and both MEX and `.oct` modules compiled by the
 packaged `mkoctfile`.
