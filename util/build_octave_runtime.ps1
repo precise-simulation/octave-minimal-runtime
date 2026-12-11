@@ -139,6 +139,28 @@ $HeadlessPrunedSharePaths = @(
     'etc\NEWS'
 )
 
+$OctModulePruningVersion = '11.3.0'
+
+# These Octave 11.3.0 modules are present in the upstream Windows distribution,
+# but their runtime prerequisites are intentionally not part of either minimal
+# profile.  Keeping the modules therefore only ships files that fail at load
+# time (or, for gnuplot, fail immediately because the executable is absent).
+# The dependency-family guard catches version-renamed DLLs for this qualified
+# layout.  Other Octave versions skip this optimization until requalified so a
+# changed or statically linked module cannot be silently removed.
+$UnsupportedOctModulePrerequisitePatterns = [ordered]@{
+    '__delaunayn__.oct' = @('libqhull*.dll')
+    '__fltk_uigetfile__.oct' = @('*fltk*.dll')
+    '__glpk__.oct' = @('libglpk*.dll')
+    '__init_fltk__.oct' = @('*fltk*.dll')
+    '__init_gnuplot__.oct' = @('gnuplot*.exe')
+    '__ode15__.oct' = @('libsundials*.dll')
+    '__voronoi__.oct' = @('libqhull*.dll')
+    'audiodevinfo.oct' = @('libportaudio*.dll')
+    'audioread.oct' = @('libsndfile*.dll')
+    'convhulln.oct' = @('libqhull*.dll')
+}
+
 function Get-FullPath([string]$Path) {
     $FullPath = $null
     if ([IO.Path]::IsPathRooted($Path)) {
@@ -351,6 +373,61 @@ if (-not $GraphicsSupport) {
     }
 }
 
+$OctModuleRoot = Join-Path $RuntimeMingw "lib\octave\$OctaveVersion\oct\x86_64-w64-mingw32"
+if (-not (Test-Path -LiteralPath $OctModuleRoot -PathType Container)) {
+    throw "Octave module directory is missing: $OctModuleRoot"
+}
+$PrunedOctModules = @()
+$PrunedOctModuleBytes = [long]0
+if ($OctaveVersion -eq $OctModulePruningVersion) {
+    foreach ($ModuleName in $UnsupportedOctModulePrerequisitePatterns.Keys) {
+        $ModulePath = Join-Path $OctModuleRoot $ModuleName
+        if (-not (Test-Path -LiteralPath $ModulePath -PathType Leaf)) {
+            continue
+        }
+        foreach ($PrerequisitePattern in $UnsupportedOctModulePrerequisitePatterns[$ModuleName]) {
+            $PackagedPrerequisite = Get-ChildItem -LiteralPath $RuntimeBin -Filter $PrerequisitePattern -File |
+                Select-Object -First 1
+            if ($PackagedPrerequisite) {
+                throw "Refusing to prune $ModuleName because its runtime prerequisite is now packaged: $($PackagedPrerequisite.Name)"
+            }
+        }
+        $Module = Get-Item -LiteralPath $ModulePath
+        $PrunedOctModuleBytes += [long]$Module.Length
+        $PrunedOctModules += $ModuleName
+        Remove-Item -LiteralPath $ModulePath -Force
+    }
+}
+
+$OctModuleRegistry = Join-Path $OctModuleRoot 'PKG_ADD'
+if ($PrunedOctModules.Count -gt 0 -and (Test-Path -LiteralPath $OctModuleRegistry -PathType Leaf)) {
+    $RegistryLines = @(Get-Content -LiteralPath $OctModuleRegistry)
+    $FilteredRegistryLines = @(
+        foreach ($Line in $RegistryLines) {
+            $ReferencesPrunedModule = $false
+            foreach ($ModuleName in $PrunedOctModules) {
+                if ($Line.Contains($ModuleName)) {
+                    $ReferencesPrunedModule = $true
+                    break
+                }
+            }
+            if ($ReferencesPrunedModule) {
+                continue
+            }
+            if (($PrunedOctModules -contains '__init_fltk__.oct') -and
+                $Line.Contains('register_graphics_toolkit ("fltk")')) {
+                continue
+            }
+            if (($PrunedOctModules -contains '__init_gnuplot__.oct') -and
+                $Line.Contains('__have_gnuplot__')) {
+                continue
+            }
+            $Line
+        }
+    )
+    Write-Utf8NoBom $OctModuleRegistry (($FilteredRegistryLines -join "`n") + "`n")
+}
+
 $PayloadFiles = @(
     Get-ChildItem -LiteralPath $RuntimeMingw -Recurse -File |
         Sort-Object FullName
@@ -373,6 +450,8 @@ $Manifest = [ordered]@{
     octave_version = $OctaveVersion
     source_distribution = "octave-$ExpectedVersion-w64"
     native_bin_files = $RequiredBin.Count
+    pruned_oct_modules = @($PrunedOctModules)
+    pruned_oct_module_bytes = $PrunedOctModuleBytes
     payload_files = $PayloadFiles.Count
     payload_bytes = $PayloadBytes
     files = $ManifestFiles
@@ -382,6 +461,8 @@ Write-Utf8NoBom $ManifestPath (($Manifest | ConvertTo-Json -Depth 5) + "`n")
 
 Write-Output "runtime=$Destination"
 Write-Output "octave=$OctaveVersion"
+Write-Output "pruned_oct_modules=$($PrunedOctModules.Count)"
+Write-Output "pruned_oct_module_bytes=$PrunedOctModuleBytes"
 Write-Output "payload_files=$($PayloadFiles.Count)"
 Write-Output "payload_bytes=$PayloadBytes"
 Write-Output ("payload_mib={0:N1}" -f ($PayloadBytes / 1MB))

@@ -162,6 +162,49 @@ jobs:
               throw "Required Octave documentation database is missing: $relative"
             }
           }
+          $manifest = Get-Content -LiteralPath (Join-Path $env:HEADLESS_RUNTIME 'runtime-manifest.json') -Raw | ConvertFrom-Json
+          if ($env:OCTAVE_VERSION -eq '11.3.0') {
+            $expectedPrunedModules = @(
+              '__delaunayn__.oct',
+              '__fltk_uigetfile__.oct',
+              '__glpk__.oct',
+              '__init_fltk__.oct',
+              '__init_gnuplot__.oct',
+              '__ode15__.oct',
+              '__voronoi__.oct',
+              'audiodevinfo.oct',
+              'audioread.oct',
+              'convhulln.oct'
+            )
+            if (Compare-Object -ReferenceObject $expectedPrunedModules -DifferenceObject @($manifest.pruned_oct_modules) -CaseSensitive) {
+              throw 'Headless runtime pruned .oct module set differs from the expected unsupported module set'
+            }
+            if ([long]$manifest.pruned_oct_module_bytes -le 0) {
+              throw 'Headless runtime did not record any pruned .oct module bytes'
+            }
+            $octModuleRoot = Join-Path $mingw "lib\octave\$env:OCTAVE_VERSION\oct\x86_64-w64-mingw32"
+            foreach ($module in $expectedPrunedModules) {
+              if (Test-Path -LiteralPath (Join-Path $octModuleRoot $module) -PathType Leaf) {
+                throw "Unsupported .oct module is still packaged: $module"
+              }
+            }
+            foreach ($module in @('fftw.oct', 'gzip.oct')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $octModuleRoot $module) -PathType Leaf)) {
+                throw "Required loadable .oct module is missing: $module"
+              }
+            }
+            $octRegistry = Get-Content -LiteralPath (Join-Path $octModuleRoot 'PKG_ADD') -Raw
+            foreach ($marker in @('__init_fltk__.oct', '__init_gnuplot__.oct', 'audiodevinfo.oct', 'audioread.oct', 'register_graphics_toolkit ("fltk")', '__have_gnuplot__')) {
+              if ($octRegistry.Contains($marker)) {
+                throw "Octave PKG_ADD retains a registration for pruned functionality: $marker"
+              }
+            }
+            if (-not $octRegistry.Contains('gzip.oct')) {
+              throw 'Octave PKG_ADD lost the retained gzip.oct registration'
+            }
+          } elseif (@($manifest.pruned_oct_modules).Count -ne 0 -or [long]$manifest.pruned_oct_module_bytes -ne 0) {
+            throw "Unqualified Octave version $env:OCTAVE_VERSION unexpectedly pruned .oct modules"
+          }
           $bin = Join-Path $mingw 'bin'
           $oldPath = $env:PATH
           try {
@@ -176,7 +219,7 @@ jobs:
             $env:OCTAVE_EXEC_HOME = $mingw
             Remove-Item Env:OCTAVE_PATH -ErrorAction SilentlyContinue
             $octave = Join-Path $bin 'octave-cli.exe'
-            & $octave --quiet --no-init-all --no-window-system --eval "assert(strcmp(OCTAVE_VERSION,'$env:OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\b; assert(norm(A*x-b)<1e-12); disp('CI_HEADLESS_RUNTIME=pass')"
+            & $octave --quiet --no-init-all --no-window-system --eval "assert(strcmp(OCTAVE_VERSION,'$env:OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\b; assert(norm(A*x-b)<1e-12); assert(~isempty(fftw('planner'))); fn=[tempname() '.txt']; fid=fopen(fn,'w'); assert(fid>=0); fputs(fid,'ok'); fclose(fid); gz=gzip(fn); assert(numel(gz)==1 && exist(gz{1},'file')==2); unlink(fn); unlink(gz{1}); disp('CI_HEADLESS_RUNTIME=pass')"
             if ($LASTEXITCODE -ne 0) {
               throw "Generated headless runtime probe failed with exit code $LASTEXITCODE"
             }
@@ -235,6 +278,47 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $versionedShare $relative))) {
               throw "Qt runtime must retain headless-only pruned content: $relative"
             }
+          }
+
+          $manifest = Get-Content -LiteralPath (Join-Path $env:QT_RUNTIME 'runtime-manifest.json') -Raw | ConvertFrom-Json
+          if ($env:OCTAVE_VERSION -eq '11.3.0') {
+            $expectedPrunedModules = @(
+              '__delaunayn__.oct',
+              '__fltk_uigetfile__.oct',
+              '__glpk__.oct',
+              '__init_fltk__.oct',
+              '__init_gnuplot__.oct',
+              '__ode15__.oct',
+              '__voronoi__.oct',
+              'audiodevinfo.oct',
+              'audioread.oct',
+              'convhulln.oct'
+            )
+            if (Compare-Object -ReferenceObject $expectedPrunedModules -DifferenceObject @($manifest.pruned_oct_modules) -CaseSensitive) {
+              throw 'Qt runtime pruned .oct module set differs from the expected unsupported module set'
+            }
+            $octModuleRoot = Join-Path $env:QT_RUNTIME "mingw64\lib\octave\$env:OCTAVE_VERSION\oct\x86_64-w64-mingw32"
+            foreach ($module in $expectedPrunedModules) {
+              if (Test-Path -LiteralPath (Join-Path $octModuleRoot $module) -PathType Leaf) {
+                throw "Unsupported Qt-runtime .oct module is still packaged: $module"
+              }
+            }
+            foreach ($module in @('fftw.oct', 'gzip.oct')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $octModuleRoot $module) -PathType Leaf)) {
+                throw "Required Qt-runtime .oct module is missing: $module"
+              }
+            }
+            $octRegistry = Get-Content -LiteralPath (Join-Path $octModuleRoot 'PKG_ADD') -Raw
+            foreach ($marker in @('__init_fltk__.oct', '__init_gnuplot__.oct', 'audiodevinfo.oct', 'audioread.oct', 'register_graphics_toolkit ("fltk")', '__have_gnuplot__')) {
+              if ($octRegistry.Contains($marker)) {
+                throw "Qt Octave PKG_ADD retains a registration for pruned functionality: $marker"
+              }
+            }
+            if (-not $octRegistry.Contains('gzip.oct')) {
+              throw 'Qt Octave PKG_ADD lost the retained gzip.oct registration'
+            }
+          } elseif (@($manifest.pruned_oct_modules).Count -ne 0 -or [long]$manifest.pruned_oct_module_bytes -ne 0) {
+            throw "Unqualified Octave version $env:OCTAVE_VERSION unexpectedly pruned .oct modules"
           }
 
       - name: Verify reproducible runtime builds
