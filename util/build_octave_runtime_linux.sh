@@ -240,6 +240,18 @@ else
     export PKG_CONFIG_PATH="$curl_prefix/lib/pkgconfig:$curl_prefix/lib64/pkgconfig:$curl_prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
     export LD_LIBRARY_PATH="$curl_prefix/lib:$curl_prefix/lib64:${LD_LIBRARY_PATH:-}"
     export CURL_CONFIG="$curl_prefix/bin/curl-config"
+    curl_pkg_prefix="$(pkg-config --variable=prefix libcurl)"
+    curl_pkg_version="$(pkg-config --modversion libcurl)"
+    curl_config_version="$("$CURL_CONFIG" --version)"
+    if [[ "$(realpath "$curl_pkg_prefix")" != "$curl_prefix" ]]; then
+      printf 'error: pkg-config selected libcurl outside the private prefix: %s\n' "$curl_pkg_prefix" >&2
+      exit 1
+    fi
+    if [[ "$curl_config_version" != "libcurl $curl_pkg_version" ]]; then
+      printf 'error: curl-config/pkg-config version mismatch: %s vs %s\n' \
+        "$curl_config_version" "$curl_pkg_version" >&2
+      exit 1
+    fi
   fi
 fi
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1780272000}"
@@ -259,6 +271,10 @@ printf 'python=%s\n' "$(command -v "$python_command")"
 "$python_command" --version
 printf 'dependency_prefix=%s\n' "${dependency_prefix:-none}"
 printf 'curl_prefix=%s\n' "${curl_prefix:-none}"
+if [[ -n "$curl_prefix" ]]; then
+  printf 'curl_pkg_config_prefix=%s\n' "$curl_pkg_prefix"
+  printf 'curl_pkg_config_version=%s\n' "$curl_pkg_version"
+fi
 printf 'source_dir=%s\n' "$source_dir"
 printf 'canonical_source_dir=%s\n' "$canonical_source_dir"
 printf 'build_dir=%s\n' "$build_dir"
