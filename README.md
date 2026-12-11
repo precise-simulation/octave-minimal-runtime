@@ -381,11 +381,16 @@ standard GitHub-hosted build verifies the Qt payload and components without
 opening visible windows. The Windows Qt package uses an explicit plugin allowlist:
 the native Windows platform plugin, modern Windows style, SVG icon engine, and
 GIF/ICO/JPEG/SVG image plugins. Alternate QPA backends and supplemental ICNS,
-JP2, MNG, TGA, TIFF, WBMP, and WebP Qt image plugins are omitted. The codec DLLs
-used by GraphicsMagick remain packaged independently of that Qt plugin pruning.
+JP2, MNG, TGA, TIFF, WBMP, and WebP Qt image plugins are omitted. Jasper, MNG,
+TIFF, and WebP support DLLs are also omitted once the retained PE closure no
+longer imports them; JPEG and zstd remain because retained Qt libraries use them
+directly. The standalone runtime does not package GraphicsMagick
+configuration/delegate files or Ghostscript, so those image/export paths are not
+part of its qualified contract.
 Hosted run `48791293907` measured the Qt payload at 179,272,845 bytes and the
 deterministic `.tar.gz` at 66,009,791 bytes, reductions of 1,526,030 raw bytes
-and 607,205 compressed bytes from the qualified `f7d4775` baseline.
+and 607,205 compressed bytes from the qualified `f7d4775` baseline before the
+additional orphan-codec pruning.
 
 ## Release inputs still external to this repository
 

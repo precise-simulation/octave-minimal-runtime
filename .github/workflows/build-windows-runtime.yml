@@ -285,6 +285,21 @@ jobs:
             throw "Qt runtime plugin set differs from the qualified allowlist: $($actualPlugins -join ', ')"
           }
 
+          foreach ($prunedCodec in @(
+            'libjasper.dll',
+            'liblzma-5.dll',
+            'libmng-2.dll',
+            'libsharpyuv-0.dll',
+            'libtiff-6.dll',
+            'libwebp-7.dll',
+            'libwebpdemux-2.dll',
+            'libwebpmux-3.dll'
+          )) {
+            if (Test-Path -LiteralPath (Join-Path $env:QT_RUNTIME "mingw64\bin\$prunedCodec") -PathType Leaf) {
+              throw "Qt runtime retained a pruned graphics codec DLL: $prunedCodec"
+            }
+          }
+
           $versionedShare = Join-Path $env:QT_RUNTIME "mingw64\share\octave\$env:OCTAVE_VERSION"
           foreach ($relative in @(
             'etc\tests',
