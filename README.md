@@ -9,11 +9,11 @@ documentation, and GUI content that is not needed by their runtime profile.
 
 The Windows build produces two profiles:
 
-- `headless-cli-featool`: 1,201 files and 95,609,209 payload bytes
-  (about 91.2 MiB), launched with
+- `headless-cli-featool`: 1,191 files and 94,421,882 payload bytes
+  (about 90.0 MiB), launched with
   `mingw64\bin\octave-cli.exe --no-window-system`;
-- `featool-qt-graphics`: 1,636 files and 181,986,202 payload bytes
-  (about 173.6 MiB), adding the Qt runtime and plugins needed for native
+- `featool-qt-graphics`: 1,626 files and 180,798,873 payload bytes
+  (about 172.4 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
 
 The Windows builder stages both profiles from the official distribution.
@@ -21,6 +21,14 @@ The headless profile drops Octave's bundled tests, fonts, translations,
 `CITATION`, and `NEWS`, while retaining the `doc-cache` and
 `built-in-docstrings` databases used by `help` and `lookfor`. The Qt profile
 retains those graphics and localization assets.
+Both Windows profiles also remove ten upstream `.oct` modules whose required
+Qhull, FLTK, GLPK, SUNDIALS, PortAudio, libsndfile, or gnuplot runtime
+components are not packaged. The builder refuses that pruning if one of those
+prerequisite families is later added, including version-renamed DLLs, so newly
+supported functionality is not silently discarded. This pruning is qualified
+only for Octave 11.3.0; other versions retain their `.oct` modules until the
+dependency contract is reviewed. `fftw.oct` and `gzip.oct` remain packaged and
+are exercised under the isolated runtime `PATH` in CI.
 The Linux and macOS workflows build both profiles from source. The Qt profile
 adds native Octave figures and waitbars. On Linux and macOS, use
 `bin/featool-octave-qt` to launch with graphics or `bin/featool-octave` for
