@@ -341,10 +341,12 @@ large dependencies such as GCC or Qt from source.
 
 Intel Homebrew lives at `/usr/local`, whose parent entry is on the read-only
 system volume, so the host-isolation probe hides the contents of `/usr/local`
-and restores them afterwards instead of renaming the directory. Hosted run
-`46343822903` passed this lane with 1,956 files, 147,456,811 payload bytes
-(about 140.6 MiB), and a 22.8 MiB `tar.zst` archive. The artifact supports Intel
-Macs on macOS 15 and later.
+and restores them afterwards instead of renaming the directory. Compact
+OpenBLAS hosted run `48754952986` passed the headless lane with 1,947 files,
+88,399,179 payload bytes (about 84.3 MiB), a 27,544,314-byte `.tar.gz`, and a
+20,076,100-byte runner `.tar.zst`. Run `48764006571` passed the Qt lane with
+1,994 files, 174,252,983 payload bytes (about 166.2 MiB), and a 62,264,445-byte
+`.tar.gz`. The artifacts support Intel Macs on macOS 15 and later.
 The headless workflow publishes a zstd runner archive and qualifies it through
 `setup-macos` on `macos-15-intel`.
 Manual runs can also set `performance_compare_run_id` to a prior successful
