@@ -234,15 +234,35 @@ else
   export CPPFLAGS="${CPPFLAGS:-} -I/usr/include/hdf5/serial -I/usr/include/suitesparse"
   export LDFLAGS="${LDFLAGS:-} -L/usr/lib/x86_64-linux-gnu/hdf5/serial"
   if [[ -n "$curl_prefix" ]]; then
-    export PATH="$curl_prefix/bin:$PATH"
-    export CPPFLAGS="-I$curl_prefix/include $CPPFLAGS"
-    export LDFLAGS="-L$curl_prefix/lib -L$curl_prefix/lib64 -Wl,-rpath-link,$curl_prefix/lib -Wl,-rpath-link,$curl_prefix/lib64 $LDFLAGS"
-    export PKG_CONFIG_PATH="$curl_prefix/lib/pkgconfig:$curl_prefix/lib64/pkgconfig:$curl_prefix/share/pkgconfig:${PKG_CONFIG_PATH:-}"
-    export LD_LIBRARY_PATH="$curl_prefix/lib:$curl_prefix/lib64:${LD_LIBRARY_PATH:-}"
-    export CURL_CONFIG="$curl_prefix/bin/curl-config"
+    curl_pc_source=""
+    for candidate in \
+      "$curl_prefix/lib/pkgconfig/libcurl.pc" \
+      "$curl_prefix/lib64/pkgconfig/libcurl.pc" \
+      "$curl_prefix/share/pkgconfig/libcurl.pc"; do
+      if [[ -f "$candidate" ]]; then
+        curl_pc_source="$candidate"
+        break
+      fi
+    done
+    if [[ -z "$curl_pc_source" ]]; then
+      printf 'error: private curl pkg-config metadata is missing below %s\n' "$curl_prefix" >&2
+      exit 1
+    fi
+    curl_pkgconfig_dir="$build_dir/curl-pkgconfig"
+    mkdir -p "$curl_pkgconfig_dir"
+    cp "$curl_pc_source" "$curl_pkgconfig_dir/libcurl.pc"
+
+    # Octave's OCTAVE_CHECK_LIB macro uses pkg-config independently for zlib,
+    # HDF5, and curl.  Exposing the full private prefix here would also replace
+    # zlib during the HDF5 probe and can disable otherwise valid system HDF5.
+    # Shadow only libcurl.pc while leaving all other dependency metadata on the
+    # Ubuntu system search path.
+    export PKG_CONFIG_PATH="$curl_pkgconfig_dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    export CURL_CPPFLAGS="-I$curl_prefix/include"
+    export CURL_LDFLAGS="-L$curl_prefix/lib -L$curl_prefix/lib64 -Wl,-rpath-link,$curl_prefix/lib -Wl,-rpath-link,$curl_prefix/lib64"
     curl_pkg_prefix="$(pkg-config --variable=prefix libcurl)"
     curl_pkg_version="$(pkg-config --modversion libcurl)"
-    curl_config_version="$("$CURL_CONFIG" --version)"
+    curl_config_version="$("$curl_prefix/bin/curl-config" --version)"
     if [[ "$(realpath "$curl_pkg_prefix")" != "$curl_prefix" ]]; then
       printf 'error: pkg-config selected libcurl outside the private prefix: %s\n' "$curl_pkg_prefix" >&2
       exit 1
@@ -282,6 +302,15 @@ printf 'destination=%s\n' "$destination"
 
 pushd "$object_dir" >/dev/null
 "$canonical_source_dir/configure" "${configure_args[@]}" 2>&1 | tee "$build_dir/configure.out"
+if ! grep -Eq '^[[:space:]]*HDF5 libraries:[[:space:]]+[^[:space:]]' "$build_dir/configure.out"; then
+  printf 'error: Octave configure did not enable HDF5\n' >&2
+  exit 1
+fi
+if [[ -n "$curl_prefix" ]] &&
+   ! grep -Eq '^[[:space:]]*CURL libraries:[[:space:]]+[^[:space:]]' "$build_dir/configure.out"; then
+  printf 'error: Octave configure did not enable cURL\n' >&2
+  exit 1
+fi
 if [[ "$graphics_support" -eq 1 ]] &&
    ! grep -Eq '^[[:space:]]*Build Octave Qt GUI:[[:space:]]+yes' "$build_dir/configure.out"; then
   printf 'error: Octave configure did not enable Qt\n' >&2
