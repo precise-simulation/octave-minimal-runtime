@@ -58,7 +58,7 @@ if [[ "$(uname -s)" != Darwin || "$(uname -m)" != x86_64 ]]; then
   exit 1
 fi
 
-for command_name in awk brew clang file find grep make otool sed shasum sort tar; do
+for command_name in awk brew clang file find grep make nm otool sed shasum sort tar; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'error: required command is missing: %s\n' "$command_name" >&2
     exit 1
@@ -172,6 +172,14 @@ if ! file "$openblas_dylib" | grep -F 'x86_64' >/dev/null; then
   printf 'error: OpenBLAS dylib is not x86_64: %s\n' "$(file "$openblas_dylib")" >&2
   exit 1
 fi
+
+defined_symbols="$(nm -jU "$openblas_dylib")"
+for dynamic_core in PRESCOTT HASWELL SKYLAKEX; do
+  if ! grep -Fx "_gotoblas_$dynamic_core" <<<"$defined_symbols" >/dev/null; then
+    printf 'error: OpenBLAS dylib is missing dynamic core table: %s\n' "$dynamic_core" >&2
+    exit 1
+  fi
+done
 
 probe_source="$work_dir/openblas-config-probe.c"
 probe_binary="$work_dir/openblas-config-probe"
