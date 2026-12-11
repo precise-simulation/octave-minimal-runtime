@@ -175,10 +175,12 @@ fi
 
 defined_symbols="$(nm -jU "$openblas_dylib")"
 for dynamic_core in PRESCOTT HASWELL SKYLAKEX; do
-  if ! grep -Fx "_gotoblas_$dynamic_core" <<<"$defined_symbols" >/dev/null; then
-    printf 'error: OpenBLAS dylib is missing dynamic core table: %s\n' "$dynamic_core" >&2
-    exit 1
-  fi
+  for required_symbol in "_gotoblas_$dynamic_core" "_dgemm_kernel_$dynamic_core"; do
+    if ! grep -Fx "$required_symbol" <<<"$defined_symbols" >/dev/null; then
+      printf 'error: OpenBLAS dylib is missing dynamic core symbol: %s\n' "$required_symbol" >&2
+      exit 1
+    fi
+  done
 done
 
 probe_source="$work_dir/openblas-config-probe.c"
