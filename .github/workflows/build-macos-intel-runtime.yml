@@ -36,15 +36,19 @@ on:
     paths:
       - .github/workflows/build-macos-intel-runtime.yml
       - setup-macos/**
+      - util/build_arpack_macos.sh
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
+      - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
   pull_request:
     paths:
       - .github/workflows/build-macos-intel-runtime.yml
       - setup-macos/**
+      - util/build_arpack_macos.sh
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
+      - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
 
 permissions:
@@ -103,7 +107,6 @@ jobs:
         run: |
           set -euxo pipefail
           formulae=(
-            arpack
             fast_float
             fftw
             gcc
@@ -126,12 +129,43 @@ jobs:
           brew list --versions "${formulae[@]}" | LC_ALL=C sort \
             > "$RUNNER_TEMP/macos-build-packages.txt"
 
+      - name: Build pinned serial ARPACK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          lock_file="$GITHUB_WORKSPACE/util/manylinux-deps.lock"
+          lock_line="$(awk -F '\t' '$1 == "arpack-ng" { print; count += 1 } END { if (count != 1) exit 1 }' "$lock_file")"
+          IFS=$'\t' read -r arpack_name arpack_version arpack_archive arpack_sha256 arpack_url <<<"$lock_line"
+          test "$arpack_name" = arpack-ng
+          test "$arpack_version" = 3.9.1
+          archive="$RUNNER_TEMP/$arpack_archive"
+          curl --fail --location --retry 4 --output "$archive" "$arpack_url"
+          printf '%s  %s\n' "$arpack_sha256" "$archive" | shasum -a 256 --check
+          prefix="/private/tmp/featool-arpack"
+          work_dir="/private/tmp/featool-arpack-build"
+          provenance="$RUNNER_TEMP/macos-arpack-provenance.txt"
+          rm -rf "$prefix" "$work_dir"
+          bash ./util/build_arpack_macos.sh \
+            --source-archive "$archive" \
+            --lock-file "$lock_file" \
+            --prefix "$prefix" \
+            --work-dir "$work_dir" \
+            --provenance-file "$provenance" \
+            --openblas-prefix "$(brew --prefix openblas)" \
+            --deployment-target "$MACOSX_DEPLOYMENT_TARGET"
+          printf 'ARPACK_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
+          printf 'ARPACK_PROVENANCE=%s\n' "$provenance" >> "$GITHUB_ENV"
+
       - name: Download and verify GNU Octave source
         shell: bash
         run: |
           set -euxo pipefail
           archive="$RUNNER_TEMP/$OCTAVE_ARCHIVE"
-          curl --fail --location --retry 4 --output "$archive" "$OCTAVE_URL"
+          if ! curl --fail --location --retry 4 --output "$archive" "$OCTAVE_URL"; then
+            fallback_url="https://ftp.gnu.org/gnu/octave/$OCTAVE_ARCHIVE"
+            printf 'primary Octave source download failed; retrying %s\n' "$fallback_url" >&2
+            curl --fail --location --retry 4 --output "$archive" "$fallback_url"
+          fi
           printf '%s  %s\n' "$OCTAVE_SHA256" "$archive" | shasum -a 256 --check
           source_dir="/private/tmp/octave-$OCTAVE_VERSION-source"
           rm -rf "$source_dir"
@@ -158,8 +192,32 @@ jobs:
             --source-url "$OCTAVE_URL" \
             --source-archive "$OCTAVE_ARCHIVE" \
             --source-sha256 "$OCTAVE_SHA256" \
+            --arpack-prefix "$ARPACK_PREFIX" \
+            --arpack-provenance-file "$ARPACK_PROVENANCE" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
             --validate ${profile_arg:+"$profile_arg"}
+          python3 - "$runtime_dir/runtime-manifest.json" <<'PY'
+          import json
+          import os
+          import sys
+
+          manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+          arpack_sources = [
+              item["source_path"]
+              for item in manifest["runtime_dependency_provenance"]
+              if os.path.basename(item["path"]).startswith("libarpack.")
+          ]
+          if len(arpack_sources) != 1 or not arpack_sources[0].startswith("<private-dependency-prefix-0>/"):
+              raise SystemExit(f"runtime did not stage private ARPACK: {arpack_sources}")
+          mpi = [
+              path
+              for path in manifest["runtime_dependencies"]
+              if os.path.basename(path).startswith(("libmpi", "libopen-pal", "libpmix"))
+          ]
+          if mpi:
+              raise SystemExit(f"serial ARPACK runtime still contains MPI closure: {mpi}")
+          print("MACOS_SERIAL_ARPACK=pass")
+          PY
           printf 'MACOS_RUNTIME=%s\n' "$runtime_dir" >> "$GITHUB_ENV"
           printf 'MACOS_BUILD_DIR=%s\n' "$build_dir" >> "$GITHUB_ENV"
 
@@ -219,6 +277,7 @@ jobs:
             "$output/octave-$OCTAVE_VERSION-macos-x86_64-configure.txt"
           cp "$RUNNER_TEMP/macos-build-baseline.txt" "$output/"
           cp "$RUNNER_TEMP/macos-build-packages.txt" "$output/"
+          cp "$ARPACK_PROVENANCE" "$output/"
 
           python3 ./util/macos_runtime_tool.py verify \
             --runtime-root "$MACOS_RUNTIME" \
@@ -363,6 +422,7 @@ jobs:
             artifacts/octave-${{ env.OCTAVE_VERSION }}-macos-x86_64-configure.txt
             artifacts/macos-build-baseline.txt
             artifacts/macos-build-packages.txt
+            artifacts/macos-arpack-provenance.txt
           if-no-files-found: error
           compression-level: 0
           overwrite: true

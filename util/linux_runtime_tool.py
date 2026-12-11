@@ -724,6 +724,18 @@ def patch_relative_runpaths(root: Path) -> None:
         run(["patchelf", "--set-rpath", ":".join(entries), str(elf)])
 
 
+def strip_runtime_elfs(root: Path) -> tuple[int, int]:
+    stripped_files = 0
+    stripped_bytes = 0
+    for elf in elf_files(root):
+        before = elf.stat().st_size
+        run(["strip", "--strip-unneeded", str(elf)])
+        after = elf.stat().st_size
+        stripped_files += 1
+        stripped_bytes += before - after
+    return stripped_files, stripped_bytes
+
+
 def audit_architecture(root: Path) -> None:
     failures: list[str] = []
     for elf in elf_files(root):
@@ -1305,7 +1317,18 @@ def prepare(args: argparse.Namespace) -> int:
     if not root.is_dir():
         raise RuntimeErrorWithContext(f"runtime root is missing: {root}")
     require_commands(
-        ["g++", "gcc", "gfortran", "ld", "ldconfig", "ldd", "objdump", "patchelf", "readelf"]
+        [
+            "g++",
+            "gcc",
+            "gfortran",
+            "ld",
+            "ldconfig",
+            "ldd",
+            "objdump",
+            "patchelf",
+            "readelf",
+            "strip",
+        ]
     )
     system_library_dirs = [
         *(args.system_library_dir or []),
@@ -1321,6 +1344,7 @@ def prepare(args: argparse.Namespace) -> int:
     )
     patch_relative_runpaths(root)
     ensure_internal_symlinks(root)
+    stripped_files, stripped_bytes = strip_runtime_elfs(root)
     audit_architecture(root)
     audit_runpaths(root)
     audit_dependency_resolution(root, host_allowlist)
@@ -1338,6 +1362,8 @@ def prepare(args: argparse.Namespace) -> int:
     )
     manifest = write_manifest(args, bundled, dependency_provenance, qualification_evidence)
     print("runtime_prepare=pass")
+    print(f"runtime_stripped_files={stripped_files}")
+    print(f"runtime_stripped_bytes={stripped_bytes}")
     print(f"runtime_files={manifest['payload_files']}")
     print(f"runtime_bytes={manifest['payload_bytes']}")
     print(f"runtime_glibc_max={manifest['abi_max_required'].get('GLIBC')}")

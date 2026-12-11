@@ -9,6 +9,7 @@ usage() {
 Usage: build_octave_runtime_macos.sh \
   --source-dir DIR --build-dir DIR --destination DIR \
   --source-url URL --source-archive NAME --source-sha256 SHA256 \
+  --arpack-prefix DIR --arpack-provenance-file FILE \
   [--deployment-target VERSION] [--jobs N] [--graphics-support] [--validate]
 EOF
 }
@@ -19,6 +20,8 @@ destination=""
 source_url=""
 source_archive=""
 source_sha256=""
+arpack_prefix=""
+arpack_provenance_file=""
 deployment_target="15.0"
 jobs="$(sysctl -n hw.ncpu 2>/dev/null || printf '3')"
 validate=0
@@ -32,6 +35,8 @@ while [[ $# -gt 0 ]]; do
     --source-url) source_url="$2"; shift 2 ;;
     --source-archive) source_archive="$2"; shift 2 ;;
     --source-sha256) source_sha256="$2"; shift 2 ;;
+    --arpack-prefix) arpack_prefix="$2"; shift 2 ;;
+    --arpack-provenance-file) arpack_provenance_file="$2"; shift 2 ;;
     --deployment-target) deployment_target="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     --graphics-support) graphics_support=1; PROFILE="featool-qt-graphics"; shift ;;
@@ -41,7 +46,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for required_name in source_dir build_dir destination source_url source_archive source_sha256; do
+for required_name in source_dir build_dir destination source_url source_archive source_sha256 arpack_prefix arpack_provenance_file; do
   if [[ -z "${!required_name}" ]]; then
     printf 'error: --%s is required\n' "${required_name//_/-}" >&2
     exit 2
@@ -67,6 +72,11 @@ runtime_tool="$script_dir/macos_runtime_tool.py"
 test -f "$runtime_tool"
 
 source_dir="$(cd "$source_dir" && pwd -P)"
+arpack_prefix="$(cd "$arpack_prefix" && pwd -P)"
+arpack_provenance_file="$(cd "$(dirname "$arpack_provenance_file")" && pwd -P)/$(basename "$arpack_provenance_file")"
+test -f "$arpack_provenance_file"
+test -d "$arpack_prefix/lib/pkgconfig"
+test -n "$(find "$arpack_prefix/lib" -maxdepth 1 -type f -name 'libarpack*.dylib' -print -quit)"
 export MACOS_RUNTIME_ARCHITECTURE="${MACOS_RUNTIME_ARCHITECTURE:-$(uname -m)}"
 case "$MACOS_RUNTIME_ARCHITECTURE" in
   arm64|x86_64) ;;
@@ -106,7 +116,6 @@ gfortran="$(find "$gcc_prefix/bin" -maxdepth 1 -type f -name 'gfortran-*' | sort
 test -x "$gfortran"
 
 gnu_sed_prefix="$(brew --prefix gnu-sed)"
-arpack_prefix="$(brew --prefix arpack)"
 fast_float_prefix="$(brew --prefix fast_float)"
 fftw_prefix="$(brew --prefix fftw)"
 hdf5_prefix="$(brew --prefix hdf5)"
@@ -130,7 +139,7 @@ export CXXFLAGS="$configure_flags"
 export FFLAGS="$configure_flags"
 export FCFLAGS="$configure_flags"
 export CPPFLAGS="-I$fast_float_prefix/include -I$hdf5_prefix/include -I$rapidjson_prefix/include -I$readline_prefix/include -I$suitesparse_prefix/include"
-export LDFLAGS="-mmacosx-version-min=$deployment_target -Wl,-headerpad_max_install_names -Wl,-no_implicit_dylibs -L$hdf5_prefix/lib -L$openblas_prefix/lib -L$readline_prefix/lib"
+export LDFLAGS="-mmacosx-version-min=$deployment_target -Wl,-headerpad_max_install_names -Wl,-no_implicit_dylibs -Wl,-rpath,$arpack_prefix/lib -L$arpack_prefix/lib -L$hdf5_prefix/lib -L$openblas_prefix/lib -L$readline_prefix/lib"
 export BLAS_LIBS="-L$openblas_prefix/lib -lopenblas"
 export LAPACK_LIBS="$BLAS_LIBS"
 export PKG_CONFIG_PATH="$arpack_prefix/lib/pkgconfig:$fftw_prefix/lib/pkgconfig:$hdf5_prefix/lib/pkgconfig:$openblas_prefix/lib/pkgconfig:$pcre2_prefix/lib/pkgconfig:$qhull_prefix/lib/pkgconfig:$readline_prefix/lib/pkgconfig:$suitesparse_prefix/lib/pkgconfig"
@@ -378,7 +387,7 @@ if [[ "$graphics_support" -eq 1 ]]; then
   ln -s featool-octave "$destination/bin/featool-octave-qt"
 fi
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
+python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --arpack-provenance-file "$arpack_provenance_file" --private-dependency-prefix "$arpack_prefix" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --expected-profile "$PROFILE" --smoke
