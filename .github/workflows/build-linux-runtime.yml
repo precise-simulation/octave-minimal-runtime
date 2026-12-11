@@ -187,7 +187,7 @@ jobs:
           test "$("$prefix/bin/curl-config" --ssl-backends)" = 'OpenSSL'
 
           protocols="$("$prefix/bin/curl-config" --protocols | tr '[:upper:]' '[:lower:]' | sed '/^[[:space:]]*$/d' | LC_ALL=C sort)"
-          expected_protocols="$(printf '%s\n' file http https | LC_ALL=C sort)"
+          expected_protocols="$(printf '%s\n' file ftp ftps http https | LC_ALL=C sort)"
           if [[ "$protocols" != "$expected_protocols" ]]; then
             printf 'error: private curl protocol set differs from contract\nexpected:\n%s\nactual:\n%s\n' \
               "$expected_protocols" "$protocols" >&2
