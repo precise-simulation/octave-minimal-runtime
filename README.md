@@ -331,6 +331,14 @@ installed on the Intel build host for dependency stability but is excluded from
 runtime build provenance when the private OpenBLAS prefix is selected. The Apple
 Silicon lane continues to use Homebrew OpenBLAS.
 
+Because Homebrew stopped producing new Intel bottles in September 2026, the
+Intel workflow disables Homebrew API/auto-update behavior and pins
+`homebrew/core` to the qualified August 24, 2026 snapshot
+`a18de1aa60a07cc0b90be90c00ffffa6a7a787bb`. Dependency installation uses
+`--force-bottle`; if that snapshot can no longer provide an x86_64 bottle, CI
+fails immediately instead of spending the two-hour runner budget compiling
+large dependencies such as GCC or Qt from source.
+
 Intel Homebrew lives at `/usr/local`, whose parent entry is on the read-only
 system volume, so the host-isolation probe hides the contents of `/usr/local`
 and restores them afterwards instead of renaming the directory. Hosted run
