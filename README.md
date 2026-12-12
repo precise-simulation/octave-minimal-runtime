@@ -345,7 +345,10 @@ The Intel lane builds the pinned OpenBLAS 0.3.34 source from
 `util/manylinux-deps.lock` instead of packaging the full Homebrew x86_64
 OpenBLAS dylib. `util/build_openblas_macos.sh` keeps the complete LP64
 BLAS/LAPACK/CBLAS/LAPACKE interface and pthread runtime, but limits dynamic CPU
-kernels to the OpenBLAS Prescott fallback plus Haswell and Skylake-X. Octave and
+kernels to the OpenBLAS Prescott fallback plus Haswell and Skylake-X. The build
+uses `TARGET=PRESCOTT` so OpenBLAS retains the x86_64 extended-precision export
+surface present in the Homebrew bottle while still omitting the unused CPU
+kernel families. Octave and
 the private serial ARPACK build are both linked against this private prefix.
 The runtime manifest records the source hash, build options, effective dynamic
 core list, toolchain, and resulting dylib hash/size. Homebrew OpenBLAS remains
@@ -377,6 +380,14 @@ comparison OpenBLAS dylibs to expose the same defined global symbol table and
 runs alternating process-level dense real/complex BLAS and LAPACK samples at
 one and four threads. The job rejects a greater than 25% median slowdown as a
 coarse acceptance budget rather than a statistical confidence threshold.
+Artifact-only validation run `48967507231` compared compact run `48960296349`
+against Homebrew baseline `48721594662` on the same Intel runner. All 5,141
+defined global OpenBLAS symbols matched. Median compact/Homebrew runtime ratios
+were 0.3970 at one thread (0.459321022 s versus 1.157063007 s) and 0.2815 at
+four threads (0.265118003 s versus 0.941941023 s), comfortably inside the
+acceptance budget. Supplying both `compare_run_id` and
+`performance_compare_run_id` selects artifact-only comparison mode and skips
+the expensive build matrix.
 
 ## Authenticated FEATool qualification
 
