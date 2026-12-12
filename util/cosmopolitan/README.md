@@ -111,6 +111,11 @@ configure diagnostic was produced. Reusing the already-qualified dependency
 artifacts removes that duplicate heavy phase while preserving the exact library
 bytes that passed the Linux and Windows numerical gates.
 
+The Octave configure and compile phases stream their output through `tee` while
+also retaining complete evidence files. Hosted runs otherwise terminated the
+silent, redirected configure process with exit 143 after roughly 90 seconds,
+before Autoconf could finish or expose a real portability diagnostic.
+
 After configure, the core probe also compiles Octave's bundled `d1mach.f`
 through the generated `libtool --tag=F77` driver before starting the full core
 build. This makes a libtool/f2c integration failure a distinct CI boundary

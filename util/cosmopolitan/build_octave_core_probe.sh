@@ -29,7 +29,7 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk curl file find grep make python3 sha256sum tail tar tr unzip; do
+for command_name in awk curl file find grep make python3 sha256sum tail tar tee tr unzip; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -428,9 +428,11 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 (
   cd "$octave_build_dir"
   printf 'OCTAVE_CORE_STAGE=octave-configure begin\n'
-  "$octave_source_dir/configure" "${configure_args[@]}" \
-    > "$evidence_dir/octave-configure.txt" 2>&1 \
-    || { tail -n 300 "$evidence_dir/octave-configure.txt" >&2; exit 1; }
+  if ! "$octave_source_dir/configure" "${configure_args[@]}" 2>&1 \
+      | tee "$evidence_dir/octave-configure.txt"; then
+    tail -n 300 "$evidence_dir/octave-configure.txt" >&2
+    exit 1
+  fi
   printf 'OCTAVE_CORE_STAGE=octave-configure pass\n'
 )
 
@@ -473,8 +475,8 @@ fi
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke pass\n'
 
 printf 'OCTAVE_CORE_STAGE=octave-build begin\n'
-if ! make -C "$octave_build_dir" -j"$jobs" src/octave-cli \
-    > "$evidence_dir/octave-build.txt" 2>&1; then
+if ! make -C "$octave_build_dir" -j"$jobs" src/octave-cli 2>&1 \
+    | tee "$evidence_dir/octave-build.txt"; then
   tail -n 400 "$evidence_dir/octave-build.txt" >&2
   exit 1
 fi
