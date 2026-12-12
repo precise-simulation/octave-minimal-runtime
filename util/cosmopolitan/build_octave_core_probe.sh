@@ -26,14 +26,14 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk curl file find getconf grep make python3 sha256sum tail tar tr; do
+for command_name in awk curl file find grep make python3 sha256sum tail tar tr; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
   }
 done
 
-jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
+jobs=2
 
 rm -rf "$deps_dir" "$f2c_dir" "$download_dir" "$pcre_source_dir" \
   "$pcre_build_dir" "$pcre_prefix" "$octave_source_dir" \
@@ -43,7 +43,7 @@ mkdir -p "$download_dir" "$output_dir" "$evidence_dir"
 # Reuse the already qualified OpenBLAS build procedure.  It also bootstraps the
 # pinned Cosmopolitan toolchain under deps/cosmocc.
 printf 'OCTAVE_CORE_STAGE=openblas begin\n'
-if ! bash "$script_dir/build_openblas_probe.sh" "$deps_dir" \
+if ! COSMO_JOBS="$jobs" bash "$script_dir/build_openblas_probe.sh" "$deps_dir" \
     > "$evidence_dir/openblas-build.txt" 2>&1; then
   tail -n 200 "$evidence_dir/openblas-build.txt" >&2
   exit 1
