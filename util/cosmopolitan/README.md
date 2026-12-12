@@ -39,5 +39,6 @@ OpenBLAS's Linux path includes SysV IPC headers even when shared-memory allocati
 is not requested. Cosmopolitan does not provide `sys/shm.h`, so
 `openblas-0.3.34-cosmopolitan.patch` makes the existing `NO_SYSV_IPC` guard cover
 `sys/ipc.h` as well. The probe defines `NO_SYSV_IPC`, disables OpenBLAS warm-up
-and affinity code, and uses the native host C compiler only for OpenBLAS build
+and affinity code, and makes the unused Linux NUMA placement helpers no-ops via
+`NO_NUMA_SYSCALLS`. It uses the native host C compiler only for OpenBLAS build
 helpers; all library and probe objects are still compiled with Cosmopolitan.
