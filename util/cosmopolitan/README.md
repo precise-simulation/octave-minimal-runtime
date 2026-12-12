@@ -50,3 +50,13 @@ OpenMP, CUDA, Python, and SuiteSparse demos are disabled. A 2-by-2 sparse solve
 is then linked entirely from those static libraries and OpenBLAS into
 `umfpack-probe.com`; the probe must recover `[0.4; 0.6]` from the same matrix
 used by the LAPACK check.
+
+`build_f2c_probe.sh` validates the Fortran strategy required by the static
+Octave core. It pins Netlib's host `f2c` translator source and `libf2c` runtime,
+plus the public-domain `fort77` 1.18 compiler driver. The translator itself is a
+native build-host tool; `libf2c` and every translated Fortran object are built
+with Cosmopolitan. Because modern x86-64 C uses 8-byte `long` while Octave and
+the selected BLAS ABI use 4-byte Fortran INTEGER values, the probe applies the
+adaptation recommended by Netlib's `libf2c` README and uses `int` for f2c's
+default INTEGER/logical/length typedefs. A small Fortran power function is then
+translated, linked with `libf2c`, and executed as `f2c-probe.com`.
