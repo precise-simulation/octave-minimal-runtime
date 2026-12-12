@@ -10,14 +10,17 @@ readonly OCTAVE_VERSION="11.3.0"
 readonly OCTAVE_ARCHIVE="octave-${OCTAVE_VERSION}.tar.xz"
 readonly OCTAVE_SHA256="2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1"
 readonly OCTAVE_URL="https://ftpmirror.gnu.org/octave/${OCTAVE_ARCHIVE}"
+readonly COSMOPOLITAN_VERSION="5.0.0"
+readonly COSMOCC_ARCHIVE="cosmocc-${COSMOPOLITAN_VERSION}.zip"
+readonly COSMOCC_SHA256="a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+readonly COSMOCC_URL="https://github.com/jart/cosmopolitan/releases/download/${COSMOPOLITAN_VERSION}/${COSMOCC_ARCHIVE}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 lock_file="$repo_root/util/manylinux-deps.lock"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
-deps_dir="$work_dir/deps"
-f2c_dir="$work_dir/f2c"
 download_dir="$work_dir/download"
+toolchain_dir="${COSMOCC_TOOLCHAIN_DIR:-$work_dir/cosmocc}"
 pcre_source_dir="$work_dir/pcre2-source"
 pcre_build_dir="$work_dir/pcre2-build"
 pcre_prefix="$work_dir/pcre2-prefix"
@@ -26,7 +29,7 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk curl file find grep make python3 sha256sum tail tar tr; do
+for command_name in awk curl file find grep make python3 sha256sum tail tar tr unzip; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -35,54 +38,59 @@ done
 
 jobs=2
 
-rm -rf "$deps_dir" "$f2c_dir" "$download_dir" "$pcre_source_dir" \
+rm -rf "$download_dir" "$pcre_source_dir" \
   "$pcre_build_dir" "$pcre_prefix" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
+if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
+  rm -rf "$toolchain_dir"
+fi
 mkdir -p "$download_dir" "$output_dir" "$evidence_dir"
 
-# Reuse the already qualified OpenBLAS build procedure.  It also bootstraps the
-# pinned Cosmopolitan toolchain under deps/cosmocc.
-printf 'OCTAVE_CORE_STAGE=openblas begin\n'
-if ! COSMO_JOBS="$jobs" bash "$script_dir/build_openblas_probe.sh" "$deps_dir" \
-    > "$evidence_dir/openblas-build.txt" 2>&1; then
-  tail -n 200 "$evidence_dir/openblas-build.txt" >&2
-  exit 1
+if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
+  printf 'OCTAVE_CORE_STAGE=cosmocc-bootstrap begin\n'
+  cosmocc_archive="$download_dir/$COSMOCC_ARCHIVE"
+  curl --fail --location --retry 5 --retry-all-errors \
+    --output "$cosmocc_archive" "$COSMOCC_URL"
+  printf '%s  %s\n' "$COSMOCC_SHA256" "$cosmocc_archive" \
+    | sha256sum --check --strict
+  mkdir -p "$toolchain_dir"
+  unzip -q "$cosmocc_archive" -d "$toolchain_dir"
+  printf 'OCTAVE_CORE_STAGE=cosmocc-bootstrap pass\n'
 fi
-printf 'OCTAVE_CORE_STAGE=openblas pass\n'
 
-toolchain_dir="$deps_dir/cosmocc"
 compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
 cxx_compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-c++"
 objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
-openblas_library="$(find "$deps_dir/openblas-source" -maxdepth 2 -type f -name 'libopenblas*.a' -print -quit)"
-for required_file in "$compiler" "$cxx_compiler" "$objcopy" "$openblas_library"; do
-  if [[ ! -e "$required_file" ]]; then
-    echo "required Cosmopolitan/OpenBLAS artifact is missing: $required_file" >&2
-    exit 1
-  fi
-done
-
-# Build the proven host-f2c/target-libf2c path without downloading a second
-# copy of the 420 MB Cosmopolitan toolchain.
-printf 'OCTAVE_CORE_STAGE=f2c begin\n'
-if ! COSMOCC_TOOLCHAIN_DIR="$toolchain_dir" \
-    bash "$script_dir/build_f2c_probe.sh" "$f2c_dir" \
-    > "$evidence_dir/f2c-build.txt" 2>&1; then
-  tail -n 200 "$evidence_dir/f2c-build.txt" >&2
-  exit 1
+openblas_library="${COSMO_OPENBLAS_LIBRARY:-}"
+f2c_root="${COSMO_F2C_ROOT:-}"
+if [[ -z "$openblas_library" || -z "$f2c_root" ]]; then
+  echo "COSMO_OPENBLAS_LIBRARY and COSMO_F2C_ROOT are required" >&2
+  exit 2
 fi
-printf 'OCTAVE_CORE_STAGE=f2c pass\n'
+fort77="$f2c_root/host-bin/fort77"
+host_f2c="$f2c_root/host-bin/f2c"
+libf2c="$f2c_root/target/lib/libf2c.a"
+libf2c_include="$f2c_root/target/include"
+chmod +x "$fort77" "$host_f2c"
 
-fort77="$f2c_dir/host-bin/fort77"
-host_f2c="$f2c_dir/host-bin/f2c"
-libf2c="$f2c_dir/target/lib/libf2c.a"
-libf2c_include="$f2c_dir/target/include"
-for required_file in "$fort77" "$host_f2c" "$libf2c" "$libf2c_include/f2c.h"; do
+(
+  cd "$(dirname "$openblas_library")"
+  sha256sum --check --strict "$(basename "$openblas_library").sha256"
+)
+(
+  cd "$f2c_root"
+  sha256sum --check --strict SHA256SUMS
+)
+
+for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
+    "$openblas_library" "$fort77" "$host_f2c" "$libf2c" \
+    "$libf2c_include/f2c.h"; do
   if [[ ! -e "$required_file" ]]; then
-    echo "required f2c artifact is missing: $required_file" >&2
+    echo "required Cosmopolitan/numerical artifact is missing: $required_file" >&2
     exit 1
   fi
 done
+printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
 
 lock_line="$(
   awk -F '\t' '
@@ -350,18 +358,18 @@ text = text.replace(old_handler, new_handler)
 path.write_text(text, encoding="utf-8")
 PY
 
-export PATH="$f2c_dir/host-bin:$PATH"
+export PATH="$f2c_root/host-bin:$PATH"
 export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77"
 export FLIBS="$libf2c -lm"
 export CPATH="$libf2c_include:$pcre_prefix/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$f2c_dir/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
 export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include"
-export LDFLAGS="-L$f2c_dir/target/lib -L$pcre_prefix/lib"
+export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
@@ -540,6 +548,8 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 {
   printf 'octave_version=%s\n' "$OCTAVE_VERSION"
   printf 'octave_source_sha256=%s\n' "$OCTAVE_SHA256"
+  printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"
+  printf 'cosmocc_sha256=%s\n' "$COSMOCC_SHA256"
   printf 'pcre2_version=%s\n' "$pcre_version"
   printf 'pcre2_source_sha256=%s\n' "$pcre_sha256"
   printf 'pcre2_library_sha256=%s\n' "$(sha256sum "$pcre_library" | awk '{print $1}')"

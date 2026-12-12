@@ -174,6 +174,19 @@ fi
 
 sha256sum "$ape_executable" > "$output_dir/f2c-probe.com.sha256"
 
+integration_dir="$output_dir/integration"
+mkdir -p "$integration_dir/host-bin" "$integration_dir/target/include" \
+  "$integration_dir/target/lib"
+cp "$host_bin_dir/f2c" "$integration_dir/host-bin/f2c"
+cp "$host_bin_dir/fort77" "$integration_dir/host-bin/fort77"
+cp "$target_prefix/include/f2c.h" "$integration_dir/target/include/f2c.h"
+cp "$target_prefix/lib/libf2c.a" "$integration_dir/target/lib/libf2c.a"
+(
+  cd "$integration_dir"
+  sha256sum host-bin/f2c host-bin/fort77 target/include/f2c.h \
+    target/lib/libf2c.a > SHA256SUMS
+)
+
 {
   printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"
   printf 'f2c_source_sha256=%s\n' "$F2C_SOURCE_SHA256"
