@@ -8,7 +8,7 @@ usage() {
 Usage: build_arpack_macos.sh \
   --source-archive FILE --lock-file FILE --prefix DIR --work-dir DIR \
   --provenance-file FILE --openblas-prefix DIR --deployment-target VERSION \
-  [--jobs N]
+  [--openblas-version VERSION] [--jobs N]
 
 Build the pinned serial ARPACK-NG dependency for the macOS Octave runtime.
 The source archive must already exist and match the arpack-ng entry in the lock.
@@ -21,6 +21,7 @@ prefix=""
 work_dir=""
 provenance_file=""
 openblas_prefix=""
+openblas_version=""
 deployment_target=""
 jobs="$(sysctl -n hw.ncpu 2>/dev/null || printf '3')"
 
@@ -32,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --work-dir) work_dir="$2"; shift 2 ;;
     --provenance-file) provenance_file="$2"; shift 2 ;;
     --openblas-prefix) openblas_prefix="$2"; shift 2 ;;
+    --openblas-version) openblas_version="$2"; shift 2 ;;
     --deployment-target) deployment_target="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -74,7 +76,7 @@ if [[ ! -f "$lock_file" ]]; then
   exit 1
 fi
 if [[ ! -f "$openblas_prefix/lib/libopenblas.dylib" ]]; then
-  printf 'error: Homebrew OpenBLAS dylib is missing under: %s\n' "$openblas_prefix" >&2
+  printf 'error: OpenBLAS dylib is missing under: %s\n' "$openblas_prefix" >&2
   exit 1
 fi
 
@@ -179,14 +181,18 @@ if grep -E 'libmpi|libopen-pal|libpmix' <<<"$arpack_otool" >/dev/null; then
   exit 1
 fi
 if ! grep -F 'libopenblas' <<<"$arpack_otool" >/dev/null; then
-  printf 'error: ARPACK does not link the requested Homebrew OpenBLAS:\n%s\n' "$arpack_otool" >&2
+  printf 'error: ARPACK does not link the requested OpenBLAS:\n%s\n' "$arpack_otool" >&2
   exit 1
 fi
 
 cmake_version="$(cmake --version | sed -n '1p')"
 clang_version="$(clang --version | sed -n '1p')"
 gfortran_version="$("$gfortran" --version | sed -n '1p')"
-openblas_version="$(brew list --versions openblas | sed -n '1p')"
+if [[ -n "$openblas_version" ]]; then
+  openblas_description="openblas $openblas_version"
+else
+  openblas_description="$(brew list --versions openblas | sed -n '1p')"
+fi
 {
   printf 'name=%s\n' "$dependency_name"
   printf 'version=%s\n' "$dependency_version"
@@ -204,7 +210,7 @@ openblas_version="$(brew list --versions openblas | sed -n '1p')"
   printf 'tests=OFF\n'
   printf 'blas_vendor=OpenBLAS\n'
   printf 'source_date_epoch=%s\n' "$SOURCE_DATE_EPOCH"
-  printf 'openblas=%s\n' "$openblas_version"
+  printf 'openblas=%s\n' "$openblas_description"
   printf 'cmake=%s\n' "$cmake_version"
   printf 'clang=%s\n' "$clang_version"
   printf 'gfortran=%s\n' "$gfortran_version"

@@ -10,6 +10,7 @@ Usage: build_octave_runtime_macos.sh \
   --source-dir DIR --build-dir DIR --destination DIR \
   --source-url URL --source-archive NAME --source-sha256 SHA256 \
   --arpack-prefix DIR --arpack-provenance-file FILE \
+  [--openblas-prefix DIR] [--openblas-provenance-file FILE] \
   [--deployment-target VERSION] [--jobs N] [--graphics-support] [--validate]
 EOF
 }
@@ -22,6 +23,9 @@ source_archive=""
 source_sha256=""
 arpack_prefix=""
 arpack_provenance_file=""
+openblas_prefix=""
+openblas_prefix_explicit=0
+openblas_provenance_file=""
 deployment_target="15.0"
 jobs="$(sysctl -n hw.ncpu 2>/dev/null || printf '3')"
 validate=0
@@ -37,6 +41,8 @@ while [[ $# -gt 0 ]]; do
     --source-sha256) source_sha256="$2"; shift 2 ;;
     --arpack-prefix) arpack_prefix="$2"; shift 2 ;;
     --arpack-provenance-file) arpack_provenance_file="$2"; shift 2 ;;
+    --openblas-prefix) openblas_prefix="$2"; openblas_prefix_explicit=1; shift 2 ;;
+    --openblas-provenance-file) openblas_provenance_file="$2"; shift 2 ;;
     --deployment-target) deployment_target="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     --graphics-support) graphics_support=1; PROFILE="featool-qt-graphics"; shift ;;
@@ -45,6 +51,11 @@ while [[ $# -gt 0 ]]; do
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [[ "$openblas_prefix_explicit" -eq 0 && -n "$openblas_provenance_file" ]]; then
+  printf 'error: --openblas-prefix is required with --openblas-provenance-file\n' >&2
+  exit 2
+fi
 
 for required_name in source_dir build_dir destination source_url source_archive source_sha256 arpack_prefix arpack_provenance_file; do
   if [[ -z "${!required_name}" ]]; then
@@ -119,7 +130,18 @@ gnu_sed_prefix="$(brew --prefix gnu-sed)"
 fast_float_prefix="$(brew --prefix fast_float)"
 fftw_prefix="$(brew --prefix fftw)"
 hdf5_prefix="$(brew --prefix hdf5)"
-openblas_prefix="$(brew --prefix openblas)"
+if [[ "$openblas_prefix_explicit" -eq 1 ]]; then
+  openblas_prefix="$(cd "$openblas_prefix" && pwd -P)"
+  test -f "$openblas_prefix/lib/libopenblas.dylib"
+  if [[ -z "$openblas_provenance_file" ]]; then
+    printf 'error: --openblas-provenance-file is required with --openblas-prefix\n' >&2
+    exit 2
+  fi
+  openblas_provenance_file="$(cd "$(dirname "$openblas_provenance_file")" && pwd -P)/$(basename "$openblas_provenance_file")"
+  test -f "$openblas_provenance_file"
+else
+  openblas_prefix="$(brew --prefix openblas)"
+fi
 pcre2_prefix="$(brew --prefix pcre2)"
 qhull_prefix="$(brew --prefix qhull)"
 rapidjson_prefix="$(brew --prefix rapidjson)"
@@ -387,7 +409,17 @@ if [[ "$graphics_support" -eq 1 ]]; then
   ln -s featool-octave "$destination/bin/featool-octave-qt"
 fi
 
-python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --arpack-provenance-file "$arpack_provenance_file" --private-dependency-prefix "$arpack_prefix" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
+private_dependency_args=(
+  --private-dependency-prefix "$arpack_prefix"
+)
+if [[ "$openblas_prefix_explicit" -eq 1 ]]; then
+  private_dependency_args+=(
+    --private-dependency-prefix "$openblas_prefix"
+    --forbidden-prefix "$openblas_prefix"
+    --openblas-provenance-file "$openblas_provenance_file"
+  )
+fi
+python3 "$runtime_tool" prepare --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --source-url "$source_url" --source-archive "$source_archive" --source-sha256 "$source_sha256" --configured-prefix "$CONFIGURED_PREFIX" --deployment-target "$deployment_target" --configure-args-file "$build_dir/configure-args.txt" --arpack-provenance-file "$arpack_provenance_file" "${private_dependency_args[@]}" --octave-source-prefix "$source_dir" --forbidden-prefix "$source_dir" --forbidden-prefix "$build_dir" --forbidden-prefix "$CONFIGURED_PREFIX" --forbidden-prefix "$destination" --forbidden-prefix "${HOME:-}" --profile "$PROFILE" ${platform_plugin_arg:+"$platform_plugin_arg"}
 
 if [[ "$validate" -eq 1 ]]; then
   python3 "$runtime_tool" verify --runtime-root "$destination" --octave-version "$OCTAVE_VERSION" --expected-profile "$PROFILE" --smoke

@@ -23,10 +23,20 @@ on:
         required: false
         type: string
         default: ''
+      performance_compare_run_id:
+        description: Optional prior successful run ID for same-host OpenBLAS ABI/performance comparison
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       compare_run_id:
         description: Optional prior successful run ID for hosted determinism comparison
+        required: false
+        type: string
+        default: ''
+      performance_compare_run_id:
+        description: Optional prior successful run ID for same-host OpenBLAS ABI/performance comparison
         required: false
         type: string
         default: ''
@@ -37,6 +47,7 @@ on:
       - .github/workflows/build-macos-intel-runtime.yml
       - setup-macos/**
       - util/build_arpack_macos.sh
+      - util/build_openblas_macos.sh
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
@@ -47,6 +58,7 @@ on:
       - .github/workflows/build-macos-intel-runtime.yml
       - setup-macos/**
       - util/build_arpack_macos.sh
+      - util/build_openblas_macos.sh
       - util/build_octave_runtime_macos.sh
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
@@ -158,6 +170,33 @@ jobs:
           brew list --versions "${formulae[@]}" | LC_ALL=C sort \
             > "$RUNNER_TEMP/macos-build-packages.txt"
 
+      - name: Build pinned compact OpenBLAS
+        shell: bash
+        run: |
+          set -euxo pipefail
+          lock_file="$GITHUB_WORKSPACE/util/manylinux-deps.lock"
+          lock_line="$(awk -F '\t' '$1 == "openblas" { print; count += 1 } END { if (count != 1) exit 1 }' "$lock_file")"
+          IFS=$'\t' read -r openblas_name openblas_version openblas_archive openblas_sha256 openblas_url <<<"$lock_line"
+          test "$openblas_name" = openblas
+          test "$openblas_version" = 0.3.34
+          archive="$RUNNER_TEMP/$openblas_archive"
+          curl --fail --location --retry 4 --output "$archive" "$openblas_url"
+          printf '%s  %s\n' "$openblas_sha256" "$archive" | shasum -a 256 --check
+          prefix="/private/tmp/featool-openblas"
+          work_dir="/private/tmp/featool-openblas-build"
+          provenance="$RUNNER_TEMP/macos-openblas-provenance.txt"
+          rm -rf "$prefix" "$work_dir"
+          bash ./util/build_openblas_macos.sh \
+            --source-archive "$archive" \
+            --lock-file "$lock_file" \
+            --prefix "$prefix" \
+            --work-dir "$work_dir" \
+            --provenance-file "$provenance" \
+            --deployment-target "$MACOSX_DEPLOYMENT_TARGET"
+          printf 'OPENBLAS_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
+          printf 'OPENBLAS_VERSION=%s\n' "$openblas_version" >> "$GITHUB_ENV"
+          printf 'OPENBLAS_PROVENANCE=%s\n' "$provenance" >> "$GITHUB_ENV"
+
       - name: Build pinned serial ARPACK
         shell: bash
         run: |
@@ -180,7 +219,8 @@ jobs:
             --prefix "$prefix" \
             --work-dir "$work_dir" \
             --provenance-file "$provenance" \
-            --openblas-prefix "$(brew --prefix openblas)" \
+            --openblas-prefix "$OPENBLAS_PREFIX" \
+            --openblas-version "$OPENBLAS_VERSION" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET"
           printf 'ARPACK_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
           printf 'ARPACK_PROVENANCE=%s\n' "$provenance" >> "$GITHUB_ENV"
@@ -223,6 +263,8 @@ jobs:
             --source-sha256 "$OCTAVE_SHA256" \
             --arpack-prefix "$ARPACK_PREFIX" \
             --arpack-provenance-file "$ARPACK_PROVENANCE" \
+            --openblas-prefix "$OPENBLAS_PREFIX" \
+            --openblas-provenance-file "$OPENBLAS_PROVENANCE" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
             --validate ${profile_arg:+"$profile_arg"}
           python3 - "$runtime_dir/runtime-manifest.json" <<'PY'
@@ -238,6 +280,34 @@ jobs:
           ]
           if len(arpack_sources) != 1 or not arpack_sources[0].startswith("<private-dependency-prefix-0>/"):
               raise SystemExit(f"runtime did not stage private ARPACK: {arpack_sources}")
+          openblas = [
+              item
+              for item in manifest["runtime_dependency_provenance"]
+              if os.path.basename(item["path"]).startswith("libopenblas")
+          ]
+          if len(openblas) != 1 or not openblas[0]["source_path"].startswith("<private-dependency-prefix-1>/"):
+              raise SystemExit(f"runtime did not stage private OpenBLAS: {openblas}")
+          openblas_files = [
+              item
+              for item in manifest["files"]
+              if os.path.basename(item["path"]).startswith("libopenblas")
+          ]
+          if len(openblas_files) != 1:
+              raise SystemExit(f"runtime OpenBLAS payload is ambiguous: {openblas_files}")
+          print(f"MACOS_OPENBLAS_BYTES={openblas_files[0]['bytes']}")
+          openblas_build = manifest["build_provenance"].get("openblas", {})
+          if (
+              openblas_build.get("name") != "openblas"
+              or openblas_build.get("version") != "0.3.34"
+              or openblas_build.get("dynamic_arch") != "1"
+              or openblas_build.get("dynamic_list") != "HASWELL,SKYLAKEX"
+              or openblas_build.get("effective_dynamic_cores") != "PRESCOTT,HASWELL,SKYLAKEX"
+              or openblas_build.get("interface64") != "0"
+          ):
+              raise SystemExit(f"runtime private OpenBLAS provenance is invalid: {openblas_build}")
+          homebrew_packages = manifest["build_provenance"].get("homebrew_packages", [])
+          if any(item.startswith("openblas ") for item in homebrew_packages):
+              raise SystemExit(f"private OpenBLAS runtime recorded ambient Homebrew OpenBLAS: {homebrew_packages}")
           mpi = [
               path
               for path in manifest["runtime_dependencies"]
@@ -306,6 +376,7 @@ jobs:
             "$output/octave-$OCTAVE_VERSION-macos-x86_64-configure.txt"
           cp "$RUNNER_TEMP/macos-build-baseline.txt" "$output/"
           cp "$RUNNER_TEMP/macos-build-packages.txt" "$output/"
+          cp "$OPENBLAS_PROVENANCE" "$output/"
           cp "$ARPACK_PROVENANCE" "$output/"
 
           python3 ./util/macos_runtime_tool.py verify \
@@ -366,6 +437,18 @@ jobs:
             "$runtime/bin/featool-octave" \
             --quiet \
             --eval "assert(strcmp(OCTAVE_VERSION,'$OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); assert(~isempty(jsonencode(struct('a',1)))); disp('MACOS_NO_HOMEBREW_RUNTIME=pass')"
+
+          for openblas_threads in 1 4; do
+            env -i \
+              HOME="$home" \
+              PATH="/usr/bin:/bin" \
+              LANG=C \
+              LC_ALL=C \
+              OPENBLAS_NUM_THREADS="$openblas_threads" \
+              "$runtime/bin/featool-octave" \
+              --quiet \
+              --eval "A=reshape(sin(1:1600),40,40); B=A'*A+eye(40); tic; C=A*A'; Z=complex(A,fliplr(A)); CZ=Z*Z'; R=chol(B); [U,S,V]=svd(A); [Q,D]=eig(B); elapsed=toc; assert(norm(C-C','fro')/max(1,norm(C,'fro'))<1e-12); assert(norm(CZ-CZ','fro')/max(1,norm(CZ,'fro'))<1e-12); assert(norm(R'*R-B,'fro')/norm(B,'fro')<1e-10); assert(norm(U*S*V'-A,'fro')/norm(A,'fro')<1e-10); assert(norm(B*Q-Q*D,'fro')/norm(B,'fro')<1e-10); printf('MACOS_DENSE_BLAS_THREADS=$openblas_threads elapsed=%.6f\\n',elapsed);"
+          done
 
           mex="$RUNNER_TEMP/octave_runtime_no_homebrew_probe.mex"
           env -i \
@@ -451,6 +534,7 @@ jobs:
             artifacts/octave-${{ env.OCTAVE_VERSION }}-macos-x86_64-configure.txt
             artifacts/macos-build-baseline.txt
             artifacts/macos-build-packages.txt
+            artifacts/macos-openblas-provenance.txt
             artifacts/macos-arpack-provenance.txt
           if-no-files-found: error
           compression-level: 0
@@ -502,6 +586,195 @@ jobs:
           mkdir -p "$contract_cwd"
           cd "$contract_cwd"
           octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
+
+  openblas-compatibility:
+    if: ${{ inputs.performance_compare_run_id != '' }}
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      RUNTIME_ASSET: featool-octave-runtime-macos-x64-headless
+
+    steps:
+      - name: Download current macOS x86_64 headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.RUNTIME_ASSET }}
+          path: ${{ runner.temp }}/openblas-compat/current
+
+      - name: Download comparison macOS x86_64 headless runtime
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARE_RUN_ID: ${{ inputs.performance_compare_run_id }}
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/openblas-compat/previous"
+          metadata="$(gh run view "$COMPARE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json headSha,status,conclusion,url)"
+          printf '%s\n' "$metadata" > "$RUNNER_TEMP/openblas-compat/comparison-run.json"
+          test "$(jq -r .status <<<"$metadata")" = completed
+          test "$(jq -r .conclusion <<<"$metadata")" = success
+          gh run download "$COMPARE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "$RUNTIME_ASSET" \
+            --dir "$RUNNER_TEMP/openblas-compat/previous"
+
+      - name: Compare OpenBLAS symbol surface and dense performance
+        shell: bash
+        run: |
+          set -euxo pipefail
+          root="$RUNNER_TEMP/openblas-compat"
+          evidence="$root/evidence"
+          mkdir -p "$root/current-runtime" "$root/previous-runtime" "$evidence"
+          tar -xzf "$root/current/$RUNTIME_ASSET.tar.gz" -C "$root/current-runtime"
+          tar -xzf "$root/previous/$RUNTIME_ASSET.tar.gz" -C "$root/previous-runtime"
+
+          python3 - \
+            "$root/current/$RUNTIME_ASSET.manifest.json" \
+            "$root/previous/$RUNTIME_ASSET.manifest.json" \
+            "$OCTAVE_VERSION" \
+            "$MACOSX_DEPLOYMENT_TARGET" \
+            "$OCTAVE_SHA256" <<'PY'
+          import json
+          import os
+          import sys
+
+          current = json.load(open(sys.argv[1], encoding="utf-8"))
+          previous = json.load(open(sys.argv[2], encoding="utf-8"))
+          identity = (
+              "artifact",
+              "platform",
+              "architecture",
+              "profile",
+              "octave_version",
+              "source_sha256",
+              "deployment_target",
+          )
+          expected = {
+              "artifact": "featool-octave-runtime-macos-x86_64",
+              "platform": "macos-x86_64",
+              "architecture": "x86_64",
+              "profile": "headless-cli-featool",
+              "octave_version": sys.argv[3],
+              "source_sha256": sys.argv[5].lower(),
+              "deployment_target": sys.argv[4],
+          }
+          for key in identity:
+              if current.get(key) != expected[key] or previous.get(key) != expected[key]:
+                  raise SystemExit(
+                      f"OpenBLAS comparison identity mismatch for {key}: "
+                      f"current={current.get(key)!r} previous={previous.get(key)!r} expected={expected[key]!r}"
+                  )
+
+          previous_packages = previous.get("build_provenance", {}).get("homebrew_packages", [])
+          if "openblas 0.3.34" not in previous_packages:
+              raise SystemExit(f"comparison runtime is not the qualified Homebrew OpenBLAS 0.3.34 baseline: {previous_packages}")
+          previous_blas = [
+              item
+              for item in previous.get("runtime_dependency_provenance", [])
+              if os.path.basename(item.get("path", "")).startswith("libopenblas")
+          ]
+          if (
+              len(previous_blas) != 1
+              or not previous_blas[0].get("source_path", "").startswith("/usr/local/Cellar/openblas/0.3.34/")
+          ):
+              raise SystemExit(f"comparison runtime did not package Homebrew OpenBLAS 0.3.34: {previous_blas}")
+
+          current_openblas = current.get("build_provenance", {}).get("openblas", {})
+          if (
+              current_openblas.get("name") != "openblas"
+              or current_openblas.get("version") != "0.3.34"
+              or current_openblas.get("source_sha256") != "cd7e129868320cc2d033afa920e31202dfe0b8066a5b66661900ccc0f197dfed"
+              or current_openblas.get("effective_dynamic_cores") != "PRESCOTT,HASWELL,SKYLAKEX"
+          ):
+              raise SystemExit(f"current runtime is not the expected compact OpenBLAS build: {current_openblas}")
+          print("OPENBLAS_COMPARISON_BASELINE=pass")
+          PY
+
+          current_blas="$(find "$root/current-runtime/lib/runtime-deps" -maxdepth 1 -type f -name 'libopenblas*.dylib' -print -quit)"
+          previous_blas="$(find "$root/previous-runtime/lib/runtime-deps" -maxdepth 1 -type f -name 'libopenblas*.dylib' -print -quit)"
+          test -n "$current_blas"
+          test -n "$previous_blas"
+          nm -gjU "$current_blas" | LC_ALL=C sort -u > "$evidence/current-openblas-exports.txt"
+          nm -gjU "$previous_blas" | LC_ALL=C sort -u > "$evidence/previous-openblas-exports.txt"
+          if ! cmp "$evidence/current-openblas-exports.txt" "$evidence/previous-openblas-exports.txt"; then
+            comm -23 "$evidence/previous-openblas-exports.txt" "$evidence/current-openblas-exports.txt" \
+              > "$evidence/missing-openblas-exports.txt"
+            comm -13 "$evidence/previous-openblas-exports.txt" "$evidence/current-openblas-exports.txt" \
+              > "$evidence/added-openblas-exports.txt"
+            printf 'OpenBLAS defined-global symbol surface changed\n' >&2
+            cat "$evidence/missing-openblas-exports.txt" >&2
+            cat "$evidence/added-openblas-exports.txt" >&2
+            exit 1
+          fi
+          printf 'OPENBLAS_GLOBAL_SYMBOLS=%s\n' "$(wc -l < "$evidence/current-openblas-exports.txt" | tr -d ' ')" \
+            | tee "$evidence/summary.txt"
+
+          benchmark() {
+            local runtime="$1"
+            local threads="$2"
+            env -i \
+              HOME="$RUNNER_TEMP/openblas-compat-home" \
+              PATH="/usr/bin:/bin" \
+              LANG=C \
+              LC_ALL=C \
+              OPENBLAS_NUM_THREADS="$threads" \
+              "$runtime/bin/featool-octave" --quiet --eval \
+              "A=reshape(sin(1:1048576),1024,1024); B=A'*A+eye(1024); W=A(1:128,1:128)*A(1:128,1:128)'; assert(rows(W)==128); tic; C=A*A'; R=chol(B); S=svd(A(1:384,1:384)); Z=complex(A(1:512,1:512),fliplr(A(1:512,1:512))); CZ=Z*Z'; elapsed=toc; assert(norm(C-C','fro')/norm(C,'fro')<1e-12); assert(norm(R'*R-B,'fro')/norm(B,'fro')<1e-10); assert(all(S>=0)); assert(norm(CZ-CZ','fro')/norm(CZ,'fro')<1e-12); printf('BENCH_SECONDS=%.9f\\n',elapsed);" \
+              | awk -F= '/^BENCH_SECONDS=/{print $2}'
+          }
+
+          mkdir -p "$RUNNER_TEMP/openblas-compat-home"
+          for threads in 1 4; do
+            previous_samples="$evidence/previous-threads-$threads.txt"
+            current_samples="$evidence/current-threads-$threads.txt"
+            : > "$previous_samples"
+            : > "$current_samples"
+            for sample in 1 2 3 4; do
+              if (( sample % 2 == 1 )); then
+                benchmark "$root/previous-runtime" "$threads" >> "$previous_samples"
+                benchmark "$root/current-runtime" "$threads" >> "$current_samples"
+              else
+                benchmark "$root/current-runtime" "$threads" >> "$current_samples"
+                benchmark "$root/previous-runtime" "$threads" >> "$previous_samples"
+              fi
+            done
+            python3 - "$threads" "$previous_samples" "$current_samples" <<'PY' | tee -a "$evidence/summary.txt"
+          import statistics
+          import sys
+
+          threads = int(sys.argv[1])
+          previous = [float(line) for line in open(sys.argv[2], encoding="utf-8") if line.strip()]
+          current = [float(line) for line in open(sys.argv[3], encoding="utf-8") if line.strip()]
+          if len(previous) != 4 or len(current) != 4:
+              raise SystemExit(f"expected four process samples per runtime: previous={previous} current={current}")
+          previous_median = statistics.median(previous)
+          current_median = statistics.median(current)
+          ratio = current_median / previous_median
+          print(
+              f"OPENBLAS_BENCH_THREADS={threads} "
+              f"previous_median={previous_median:.9f} current_median={current_median:.9f} ratio={ratio:.4f} "
+              f"previous_range={min(previous):.9f}-{max(previous):.9f} "
+              f"current_range={min(current):.9f}-{max(current):.9f}"
+          )
+          if ratio > 1.25:
+              raise SystemExit(f"compact OpenBLAS regression exceeds 25% acceptance budget at {threads} threads: {ratio:.4f}")
+          PY
+          done
+          printf 'OPENBLAS_SYMBOL_PERFORMANCE=pass\n' | tee -a "$evidence/summary.txt"
+
+      - name: Upload OpenBLAS compatibility evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-x64-openblas-compatibility
+          path: |
+            ${{ runner.temp }}/openblas-compat/comparison-run.json
+            ${{ runner.temp }}/openblas-compat/evidence/
+          if-no-files-found: warn
+          retention-days: 7
 
   determinism:
     if: ${{ inputs.compare_run_id != '' }}
