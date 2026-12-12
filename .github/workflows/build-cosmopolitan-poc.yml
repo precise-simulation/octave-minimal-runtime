@@ -2,6 +2,12 @@ name: Build Cosmopolitan PoC
 
 on:
   workflow_dispatch:
+    inputs:
+      qualified_artifacts_run_id:
+        description: Optional prior run ID whose OpenBLAS/f2c artifacts already passed qualification
+        required: false
+        default: ''
+        type: string
   push:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
@@ -105,6 +111,7 @@ jobs:
           retention-days: 7
 
   openblas-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -183,6 +190,7 @@ jobs:
           }
 
   f2c-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -243,24 +251,48 @@ jobs:
     needs:
       - openblas-probe
       - f2c-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '') || (needs.openblas-probe.result == 'success' && needs.f2c-probe.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
 
     steps:
       - name: Check out runtime builder
         uses: actions/checkout@v7
 
       - name: Download qualified OpenBLAS build product
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-x86_64-openblas
           path: ${{ runner.temp }}/cosmopolitan-octave-inputs/openblas
 
+      - name: Download qualified OpenBLAS build product from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/openblas
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
+
       - name: Download qualified f2c build products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-x86_64-f2c
           path: ${{ runner.temp }}/cosmopolitan-octave-inputs/f2c
+
+      - name: Download qualified f2c build products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/f2c
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
 
       - name: Configure and build static Octave core
         shell: bash

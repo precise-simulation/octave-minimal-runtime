@@ -138,7 +138,10 @@ inputs remain the qualified Cosmopolitan `libf2c.a` and OpenBLAS archives.
 After configure, the core probe also compiles Octave's bundled `d1mach.f`
 through the generated `libtool --tag=F77` driver before starting the full core
 build. This makes a libtool/f2c integration failure a distinct CI boundary
-instead of burying it among hundreds of later compilation units.
+instead of burying it among hundreds of later compilation units. The smoke
+command streams its libtool output, emits a heartbeat every 20 seconds, and has
+an explicit three-minute timeout. Hosted runners previously terminated this
+otherwise silent step with exit 143 before it could produce a diagnostic.
 
 The core probe intentionally invokes only `make src/octave-cli`. It does not run
 Octave's top-level `all` or install targets because those still build the normal
