@@ -12,8 +12,8 @@ The Windows build produces two profiles:
 - `headless-cli-featool`: 1,192 files and 94,434,682 payload bytes
   (about 90.0 MiB), launched with
   `mingw64\bin\octave-cli.exe --no-window-system`;
-- `featool-qt-graphics`: 1,627 files and 180,811,675 payload bytes
-  (about 172.4 MiB), adding the Qt runtime and plugins needed for native
+- `featool-qt-graphics`: 1,609 files and 177,278,605 payload bytes
+  (about 169.1 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
 
 Current Windows builds carry one small deterministic qualification MEX used only
@@ -428,7 +428,19 @@ set, sizes, and SHA-256 hashes match the manifest.
 
 Visible Qt graphics qualification requires an interactive Windows runner. The
 standard GitHub-hosted build verifies the Qt payload and components without
-opening visible windows.
+opening visible windows. The Windows Qt package uses an explicit plugin allowlist:
+the native Windows platform plugin, modern Windows style, SVG icon engine, and
+GIF/ICO/JPEG/SVG image plugins. Alternate QPA backends and supplemental ICNS,
+JP2, MNG, TGA, TIFF, WBMP, and WebP Qt image plugins are omitted. Jasper, MNG,
+TIFF, and WebP support DLLs are also omitted once the retained PE closure no
+longer imports them; JPEG and zstd remain because retained Qt libraries use them
+directly. The standalone runtime does not package GraphicsMagick
+configuration/delegate files or Ghostscript, so those image/export paths are not
+part of its qualified contract.
+Hosted run `48793306628` measured the final Qt payload at 177,265,805 bytes
+and the deterministic `.tar.gz` at 65,130,749 bytes, reductions of 3,533,070
+raw bytes and 1,486,247 compressed bytes from the qualified `f7d4775`
+baseline.
 
 ## Release inputs still external to this repository
 

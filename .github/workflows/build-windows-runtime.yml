@@ -258,12 +258,47 @@ jobs:
 
           foreach ($required in @(
             'mingw64\bin\octave.exe',
-            'mingw64\bin\qt.conf',
-            'mingw64\qt6\plugins\platforms'
+            'mingw64\bin\qt.conf'
           )) {
             $path = Join-Path $env:QT_RUNTIME $required
             if (-not (Test-Path -LiteralPath $path)) {
               throw "Qt runtime component is missing: $required"
+            }
+          }
+
+          $pluginRoot = Join-Path $env:QT_RUNTIME 'mingw64\qt6\plugins'
+          $expectedPlugins = @(
+            'iconengines\qsvgicon.dll',
+            'imageformats\qgif.dll',
+            'imageformats\qico.dll',
+            'imageformats\qjpeg.dll',
+            'imageformats\qsvg.dll',
+            'platforms\qwindows.dll',
+            'styles\qmodernwindowsstyle.dll'
+          )
+          $actualPlugins = @(
+            Get-ChildItem -LiteralPath $pluginRoot -Recurse -File -Filter '*.dll' |
+              ForEach-Object {
+                $_.FullName.Substring($pluginRoot.Length).TrimStart('\')
+              } |
+              Sort-Object
+          )
+          if (Compare-Object -ReferenceObject ($expectedPlugins | Sort-Object) -DifferenceObject $actualPlugins -CaseSensitive) {
+            throw "Qt runtime plugin set differs from the qualified allowlist: $($actualPlugins -join ', ')"
+          }
+
+          foreach ($prunedCodec in @(
+            'libjasper.dll',
+            'liblzma-5.dll',
+            'libmng-2.dll',
+            'libsharpyuv-0.dll',
+            'libtiff-6.dll',
+            'libwebp-7.dll',
+            'libwebpdemux-2.dll',
+            'libwebpmux-3.dll'
+          )) {
+            if (Test-Path -LiteralPath (Join-Path $env:QT_RUNTIME "mingw64\bin\$prunedCodec") -PathType Leaf) {
+              throw "Qt runtime retained a pruned graphics codec DLL: $prunedCodec"
             }
           }
 

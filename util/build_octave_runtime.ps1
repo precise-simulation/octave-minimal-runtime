@@ -77,17 +77,9 @@ $GraphicsBin = @(
     'icuin78.dll',
     'icuuc78.dll',
     'libdouble-conversion.dll',
-    'libjasper.dll',
     'libjpeg-9.dll',
-    'liblzma-5.dll',
-    'libmng-2.dll',
     'liboctgui-14.dll',
     'libpcre2-16-0.dll',
-    'libsharpyuv-0.dll',
-    'libtiff-6.dll',
-    'libwebp-7.dll',
-    'libwebpdemux-2.dll',
-    'libwebpmux-3.dll',
     'libzstd.dll',
     'octave.exe',
     'octave-gui.exe',
@@ -104,11 +96,14 @@ $GraphicsBin = @(
     'Qt6Widgets.dll'
 )
 
-$GraphicsPluginDirectories = @(
-    'iconengines',
-    'imageformats',
-    'platforms',
-    'styles'
+$GraphicsPluginFiles = @(
+    'iconengines\qsvgicon.dll',
+    'imageformats\qgif.dll',
+    'imageformats\qico.dll',
+    'imageformats\qjpeg.dll',
+    'imageformats\qsvg.dll',
+    'platforms\qwindows.dll',
+    'styles\qmodernwindowsstyle.dll'
 )
 
 if ($GraphicsSupport) {
@@ -325,10 +320,16 @@ foreach ($Name in $RequiredBin) {
 }
 
 if ($GraphicsSupport) {
-    foreach ($Directory in $GraphicsPluginDirectories) {
-        Copy-Tree `
-            (Join-Path $SourceMingw "qt6\plugins\$Directory") `
-            (Join-Path $RuntimeMingw "qt6\plugins\$Directory")
+    $SourcePluginRoot = Join-Path $SourceMingw 'qt6\plugins'
+    $RuntimePluginRoot = Join-Path $RuntimeMingw 'qt6\plugins'
+    foreach ($Relative in $GraphicsPluginFiles) {
+        $SourcePlugin = Join-Path $SourcePluginRoot $Relative
+        if (-not (Test-Path -LiteralPath $SourcePlugin -PathType Leaf)) {
+            throw "Required Qt plugin is missing: $SourcePlugin"
+        }
+        $RuntimePlugin = Join-Path $RuntimePluginRoot $Relative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $RuntimePlugin) -Force | Out-Null
+        Copy-Item -LiteralPath $SourcePlugin -Destination $RuntimePlugin -Force
     }
 
     # The stock qt.conf contains an absolute installation prefix.  Generate a
