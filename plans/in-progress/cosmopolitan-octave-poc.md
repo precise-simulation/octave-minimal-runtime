@@ -1,0 +1,460 @@
+# Cosmopolitan headless Octave proof of concept
+
+## Objective
+
+Determine whether GNU Octave 11.3 can be adapted into a useful headless
+Cosmopolitan executable for the FEATool runtime contract.
+
+The proof of concept is successful if one x86-64 Cosmopolitan-built Octave
+executable can run on both Linux and Windows and execute a reduced FEATool
+contract covering core interpreter behavior, sparse linear solves, MAT-v7
+persistence, JSON/file I/O, and external processes without depending on a host
+Octave installation.
+
+This first portability target does not require a single physical file. The same
+`octave.com` may initially use an adjacent, architecture-neutral Octave `.m` and
+data tree so interpreter and operating-system behavior can be debugged
+independently of APE ZIP packaging. A later packaging milestone will embed those
+read-only resources in APE `/zip` when practical and qualify the resulting
+one-file artifact separately.
+
+This work is an experimental port. It does not replace the existing native
+Windows, Linux, or macOS runtime builders until the acceptance criteria below
+have been demonstrated and the remaining numerical/runtime gaps are understood.
+
+## Why a source port is required
+
+The existing headless Linux runtime is dynamically linked. It contains Octave
+shared libraries, core `.oct` modules, a qualification MEX, and a substantial
+native dependency closure. GNU Octave 11.3 also requires shared libraries and a
+dynamic-linking API in its normal configure path.
+
+Cosmopolitan APE programs are statically linked and do not provide a portable
+DSO mechanism suitable for Octave `.oct` or MEX modules. The POC therefore needs
+an explicit static-Octave mode rather than a compiler substitution alone.
+
+The intended model is:
+
+```text
+Cosmopolitan APE executable
+  + Octave interpreter and liboctave code linked statically
+  + required numerical libraries linked statically
+  + selected former .oct functions registered as built-ins
+  + Octave .m/data files packaged beside the executable or in APE /zip
+```
+
+General runtime loading of third-party `.oct`, `.mex`, `.so`, `.dylib`, or
+`.dll` modules is outside the initial POC.
+
+## Initial scope
+
+Target GNU Octave 11.3.0, matching the currently qualified runtime. Start with
+x86-64 and use Cosmopolitan's architecture-specific compiler directly. Build and
+test on Linux first, then execute the same artifact on Windows.
+
+The initial POC includes:
+
+- the headless Octave CLI and interpreter;
+- core `.m` execution and filesystem primitives;
+- runtime operating-system detection where Octave currently chooses Windows or
+  POSIX behavior at compile time;
+- BLAS/LAPACK sufficient for dense and sparse FEATool solves;
+- the SuiteSparse subset needed by Octave's sparse solver path;
+- MAT-v7 persistence, JSON encoding/decoding, temporary files, paths,
+  environment variables, and diary behavior;
+- `system`/process execution on Linux and Windows;
+- a reduced FEATool contract that excludes external MEX loading until static
+  extension registration has been implemented.
+
+The initial POC excludes:
+
+- Qt, FLTK, OpenGL, plotting, waitbars, and other GUI support;
+- arbitrary `.oct` or MEX loading;
+- the current embedded-Python bridge MEX and Tk/PyRuntime integration;
+- HDF5, FFTW, Qhull, and libcurl until the core interpreter and sparse solver
+  path work;
+- Intel macOS qualification until the Linux+Windows x86-64 path is stable;
+- AArch64 and a combined x86-64+AArch64 APE until x86-64 is proven;
+- performance tuning beyond what is needed to establish functional viability.
+
+## Repository layout for the experiment
+
+Keep the existing platform builders intact. Add the Cosmopolitan experiment as
+an independent build path so failures or experimental patches do not disturb
+the qualified native releases.
+
+Expected additions are:
+
+```text
+util/build_cosmopolitan_deps.sh
+util/build_octave_runtime_cosmopolitan.sh
+util/cosmopolitan/
+  octave-11.3.0.patch          # or a small ordered patch series
+  README.md                    # patch rationale and upstream references
+test/featool_runtime_contract_cosmopolitan.m
+.github/workflows/build-cosmopolitan-poc.yml
+```
+
+Use the same pinned Octave source archive and checksum as the native source
+builders. Pin Cosmopolitan to an exact upstream revision for repeatability.
+
+## Milestone 1: toolchain and hello-world APE
+
+Add a reproducible Cosmopolitan bootstrap that records the exact toolchain
+revision and compiler identity. Build a trivial x86-64 APE and run the same file
+on the Linux build host and a Windows runner.
+
+Acceptance criteria:
+
+- the Cosmopolitan toolchain is downloaded or built from a pinned revision;
+- checksums or an equivalent immutable source revision are recorded;
+- one produced APE runs successfully on Linux x86-64 and Windows x86-64;
+- the workflow preserves evidence needed to reproduce the build.
+
+This milestone isolates toolchain/bootstrap failures before Octave is involved.
+
+### Early dependency feasibility spike
+
+After the toolchain bootstrap works, independently test the intended numerical
+ABI before debugging it through Octave. These are small throwaway/linkage probes,
+not a replacement for the later numerical milestone.
+
+Build static Cosmopolitan test programs that exercise, in order:
+
+1. BLAS through a candidate C-compatible implementation;
+2. LAPACK through the same implementation without `libgfortran` or
+   `libquadmath`;
+3. the minimum SuiteSparse/UMFPACK path expected by Octave sparse solves.
+
+Evaluate OpenBLAS first with a static, conservative configuration such as
+`NOFORTRAN=1`, `NO_SHARED=1`, a fixed architecture target, and no dynamic CPU
+dispatch. If that path cannot provide the LAPACK ABI Octave requires, record the
+gap before considering f2c-translated reference BLAS/LAPACK or another smaller
+implementation.
+
+This spike is successful when tiny C/C++ programs can link only against
+Cosmopolitan-built static numerical libraries and run on Linux and Windows.
+Failure here should be diagnosed independently of the Octave build system.
+
+## Milestone 2: static Octave core
+
+Patch Octave 11.3.0 with a narrowly scoped Cosmopolitan/static mode.
+
+The first source changes should:
+
+1. permit `--disable-shared --enable-static` for the Cosmopolitan build;
+2. bypass the configure-time requirement for `dlopen`/`LoadLibrary` in that
+   mode;
+3. compile the interpreter and liboctave code into static archives and link a
+   single `octave-cli` executable;
+4. make file-based dynamic module loading fail clearly instead of attempting to
+   use unsupported host DSO behavior;
+5. avoid unrelated upstream refactoring so the patch remains reviewable.
+
+Do not port the full DLD module set at this stage. Configure Octave with optional
+features disabled aggressively enough to produce the smallest interpreter that
+can execute core `.m` code.
+
+Acceptance criteria:
+
+- Octave configures and links as a Cosmopolitan x86-64 executable;
+- `octave-cli --quiet --eval "disp(1+1)"` succeeds on Linux;
+- the same executable succeeds on Windows;
+- startup does not depend on host Octave shared libraries.
+
+If the interpreter cannot be linked after a bounded set of source/configure
+patches, stop here and document the linker/source blockers before porting any
+numerical dependencies.
+
+## Milestone 3: runtime OS abstraction
+
+Cosmopolitan selects the host operating system at runtime, while Octave has many
+compile-time Windows/POSIX branches. Add the minimum runtime dispatch needed for
+headless FEATool behavior.
+
+Prioritize:
+
+- `ispc`, `ismac`, and related platform reporting;
+- path separators, drive letters, absolute-path handling, and temp paths;
+- generated/configured constants that currently bake host behavior at build
+  time, including file/path separators, shell paths, executable suffixes, null
+  devices, and temporary-directory conventions;
+- environment variables and current-directory operations;
+- `system`, process creation, pipes, exit status, and quoting;
+- shell selection and command quoting without assuming `/bin/sh` or `cmd` was
+  fixed at configure time;
+- memory-mapping and file-offset assumptions where Windows host behavior differs
+  from Unix, including allocation-granularity constraints when relevant;
+- filesystem rename/remove/stat behavior used by the contract.
+
+Prefer a small Octave portability shim around Cosmopolitan APIs over scattered
+host checks throughout unrelated code.
+
+Acceptance criteria:
+
+- the same APE reports Linux behavior when run on Linux and Windows behavior
+  when run on Windows;
+- file/path primitives pass on both hosts;
+- the external-process contract succeeds with `/bin/sh` on Linux and `cmd` on
+  Windows using the same executable.
+
+## Milestone 4: minimum numerical stack
+
+Port only the libraries needed to establish FEATool's core sparse solve path.
+Build static libraries with the Cosmopolitan toolchain and keep architecture
+specific build products separate.
+
+Recommended order:
+
+1. a BLAS implementation and LAPACK path without a GNU Fortran runtime;
+2. the required SuiteSparse components;
+3. Octave sparse matrix integration and linear solve support.
+
+OpenBLAS should first be evaluated with its no-Fortran/f2c-compatible path. If
+that is unsuitable, evaluate a smaller BLAS/LAPACK implementation before
+attempting to port `libgfortran` or `libquadmath` to Cosmopolitan.
+
+Acceptance criteria:
+
+- dense matrix arithmetic works;
+- the `test_sparse_fem_stationary`, `test_backward_euler_transient`, and
+  `test_sparse_newton` portions of `test/featool_runtime_contract.m` pass on
+  Linux and Windows;
+- no host BLAS/LAPACK/SuiteSparse library is opened at runtime.
+
+This is the first useful FEATool viability checkpoint.
+
+## Milestone 5: persistence and runner primitives
+
+Enable the non-HDF5 storage and runtime features needed by the core runner.
+
+Acceptance criteria:
+
+- MAT-v7 save/load roundtrip passes;
+- JSON encode/decode and ordinary file publication pass;
+- temporary directories, `pwd`, Octave path manipulation, environment changes,
+  cleanup-on-error, and diary behavior pass;
+- the reduced Cosmopolitan contract passes completely on Linux and Windows.
+
+At this checkpoint the project should have a useful headless numerical APE even
+though `eigs`, FFT, HDF5, geometry modules, URL I/O, and MEX remain incomplete.
+
+## Milestone 6: ARPACK and generalized eigen solves
+
+ARPACK-NG is a high-risk dependency because the current build uses GNU Fortran.
+Treat it as an independent experiment rather than coupling it to the initial
+interpreter port.
+
+Evaluate, in order:
+
+1. a reproducible f2c translation of the required ARPACK sources;
+2. a maintained C/C++ implementation that can preserve Octave `eigs`
+   semantics closely enough for FEATool;
+3. only if necessary, a Cosmopolitan-compatible Fortran runtime strategy.
+
+Acceptance criteria:
+
+- the generalized eigen test in the FEATool contract passes on Linux and
+  Windows;
+- numerical residuals meet the existing contract tolerance;
+- the implementation does not introduce a host Fortran runtime dependency.
+
+If no maintainable ARPACK path is found, record this as a principal blocker to
+full FEATool parity even if the rest of the POC succeeds.
+
+## Milestone 7: statically registered Octave DLD functions
+
+Replace the subset of `.oct` modules needed by the target contract with static
+built-ins.
+
+The preferred source approach is:
+
+1. compile selected `libinterp/dldfcn` sources into the interpreter rather than
+   as libtool modules;
+2. make `DEFUN_DLD`/`DEFMETHOD_DLD` participate in built-in registration for
+   the Cosmopolitan static mode;
+3. extend Octave's built-in generator so the selected DLD functions are
+   installed into the symbol table during startup;
+4. keep arbitrary file-based module loading disabled.
+
+Make this milestone demand-driven. Only convert a DLD function when an already
+enabled FEATool contract path requires functionality that currently lives in
+`libinterp/dldfcn`. Do not port DLD registration machinery merely to reproduce
+the current `.oct` inventory. FFTW- and Qhull-backed functions should normally
+wait for the optional-dependency milestone unless a concrete FEATool requirement
+moves them earlier.
+
+Acceptance criteria:
+
+- selected former `.oct` functions are callable without external module files;
+- Octave produces a clear unsupported error for attempts to load arbitrary
+  external `.oct` or MEX files;
+- no dynamic loader path is required for the registered functions.
+
+## Milestone 8: optional dependency parity
+
+Add the remaining headless dependencies one at a time, with a functional test
+after each addition:
+
+- FFTW for `fft`;
+- HDF5 C library for `save -hdf5`/`load` if required by FEATool workflows;
+- Qhull for `convhull`, `delaunay`, and related geometry functions;
+- zlib and minimal curl/TLS for `file://` and HTTPS URL I/O;
+- readline/ncurses only if interactive CLI behavior is worth the additional
+  porting surface.
+
+Prefer static, reduced-feature configurations. Do not reproduce the current
+Linux dependency closure wholesale when a smaller implementation satisfies the
+FEATool runtime contract.
+
+Acceptance criteria:
+
+- the existing Linux numerical qualification expression has an equivalent
+  Cosmopolitan form and passes;
+- the full non-MEX FEATool runtime contract passes on Linux and Windows;
+- runtime tracing shows no unexpected native dependency outside the APE and
+  intended host configuration/data files.
+
+## Milestone 9: FEATool bridge strategy
+
+Do not attempt to recreate general portable MEX loading. Instead, evaluate the
+specific bridge used by FEATool.
+
+Preferred options are:
+
+1. convert the bridge to an Octave built-in compiled into the APE;
+2. statically link its implementation and register a uniquely named entry point
+   with an Octave-side adapter;
+3. if embedded CPython/Tk proves unsuitable under Cosmopolitan, keep that UI
+   integration outside the APE and define a process/RPC boundary.
+
+Acceptance criteria for this milestone should be defined only after the basic
+numerical APE is working. General MEX compatibility is not required for POC
+success.
+
+## Milestone 10: AArch64 and one-file packaging
+
+Only after x86-64 Linux+Windows functionality is stable, run the same x86-64
+artifact on Intel macOS. This separates XNU portability issues from AArch64
+issues and helps detect Linux/Windows-specific assumptions in the runtime shim.
+
+Then:
+
+1. qualify the existing x86-64 APE on Intel macOS when a suitable runner is
+   available;
+2. build every static dependency for AArch64 using Cosmopolitan's AArch64
+   compiler;
+3. remove x86-specific assumptions such as SSE2-only FFTW configuration and
+   x86-only OpenSSL/OpenBLAS settings;
+4. build an AArch64 Octave image;
+5. qualify it on Linux AArch64 and macOS Apple Silicon;
+6. combine x86-64 and AArch64 executables with `apelink`;
+7. embed the architecture-independent `.m` and data files in APE `/zip` when
+   practical; retain a small adjacent runtime tree only if ZIP-backed lookup
+   exposes a concrete Octave compatibility problem.
+
+Acceptance criteria:
+
+- one artifact selects the correct machine image on supported hosts;
+- the same FEATool contract passes on every claimed architecture/OS pair;
+- packaging is reproducible and does not duplicate architecture-independent
+  assets unnecessarily.
+
+## Test matrix
+
+The POC should grow through the following gates instead of enabling every host
+immediately:
+
+| Gate | Linux x86-64 | Windows x86-64 | macOS x86-64 | Linux AArch64 | macOS AArch64 |
+| --- | --- | --- | --- | --- | --- |
+| Hello-world APE | required | required | later | later | later |
+| Static Octave core | required | required | later | later | later |
+| Reduced FEATool contract | required | required | later | later | later |
+| Full non-MEX headless contract | required | required | required before AArch64 | later | later |
+| Fat APE qualification | required | required | optional | required | required |
+
+Use GitHub-hosted runners where available. Keep a native build comparison job so
+the experimental contract can be checked against the already qualified Octave
+behavior.
+
+## Reduced POC contract
+
+Create a Cosmopolitan-specific wrapper around the existing contract rather than
+forking its numerical logic unnecessarily. The first useful gate should run:
+
+- sparse FEM stationary solve;
+- backward-Euler transient solve;
+- sparse Newton solve;
+- MAT-v7 persistence;
+- runner path/environment/temp/diary primitives;
+- cleanup-on-error behavior;
+- external-process behavior.
+
+Initially skip:
+
+- generalized eigen / `eigs` until ARPACK is available;
+- packaged MEX;
+- FFTW/HDF5/Qhull/curl probes until those dependencies are ported.
+
+As each dependency milestone completes, remove the corresponding skip and use
+the original contract tolerances wherever possible.
+
+## Reproducibility and evidence
+
+Every POC build should record:
+
+- GNU Octave source URL and SHA-256;
+- exact Cosmopolitan git revision;
+- patch-series SHA-256 or committed patch identity;
+- compiler/linker version output;
+- static dependency versions and configure/build flags;
+- produced executable SHA-256 and size;
+- host OS/architecture for every qualification run;
+- reduced/full contract results.
+
+Do not make reproducible archive byte identity a POC prerequisite. First prove
+that the same source/toolchain inputs produce working binaries; tighten binary
+reproducibility after the architecture is viable.
+
+## Decision gates
+
+Continue beyond the core interpreter only if all of these are true:
+
+- Octave can be kept on a small, reviewable static-mode patch series;
+- the same x86-64 APE runs correctly on Linux and Windows;
+- core path/process differences can be handled with a maintainable runtime
+  portability layer;
+- BLAS/LAPACK and SuiteSparse can be built without an unportable host runtime.
+
+Continue toward full FEATool parity only if:
+
+- sparse solve performance is acceptable for representative FEATool models;
+- an ARPACK/eigensolver solution passes the existing numerical tolerance;
+- required former `.oct` functions can be statically registered cleanly;
+- the FEATool bridge has a maintainable static or out-of-process replacement.
+
+Stop the experiment and retain the current native per-platform runtime strategy
+if the port requires large invasive Octave changes, introduces significant
+numerical regressions, or depends on a custom runtime whose maintenance cost is
+greater than the distribution simplification gained from APE.
+
+## First implementation slice
+
+The first code change after this plan should be intentionally small:
+
+1. pin Cosmopolitan and add a hello-world APE CI job for Linux and Windows;
+2. independently prove static BLAS/LAPACK and minimum SuiteSparse linkage with
+   tiny Cosmopolitan C/C++ programs, using a no-Fortran-runtime path where
+   possible;
+3. add an Octave patch series containing only the static-configure and
+   no-dynamic-loader changes;
+4. configure Octave with nearly all optional numerical/DLD dependencies disabled;
+5. produce `octave-cli` and run `disp(1+1)` plus a small `.m` script on Linux;
+6. run the exact same executable on Windows;
+7. document every compile/link failure before broadening the dependency set.
+
+That slice answers the most important unknown first: whether the Octave
+interpreter itself can live comfortably inside Cosmopolitan's static execution
+model. The early numerical spike only proves candidate library ABIs in isolation;
+integration of those libraries into Octave should begin only after that result is
+positive.
