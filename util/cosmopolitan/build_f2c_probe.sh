@@ -24,7 +24,7 @@ readonly FORT77_URL="https://www.ibiblio.org/pub/Linux/devel/lang/fortran/${FORT
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
 download_dir="$work_dir/download"
-toolchain_dir="$work_dir/cosmocc"
+toolchain_dir="${COSMOCC_TOOLCHAIN_DIR:-$work_dir/cosmocc}"
 f2c_source_dir="$work_dir/f2c-source"
 libf2c_source_dir="$work_dir/libf2c-source"
 fort77_source_dir="$work_dir/fort77-source"
@@ -40,9 +40,12 @@ for command_name in ar cc curl file make perl python3 ranlib sha256sum tar unzip
   }
 done
 
-rm -rf "$download_dir" "$toolchain_dir" "$f2c_source_dir" \
+rm -rf "$download_dir" "$f2c_source_dir" \
   "$libf2c_source_dir" "$fort77_source_dir" "$host_bin_dir" \
   "$target_prefix" "$output_dir" "$evidence_dir"
+if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
+  rm -rf "$toolchain_dir"
+fi
 mkdir -p "$download_dir" "$toolchain_dir" "$f2c_source_dir" \
   "$libf2c_source_dir" "$fort77_source_dir" "$host_bin_dir" \
   "$target_prefix/include" "$target_prefix/lib" "$output_dir" "$evidence_dir"
@@ -58,9 +61,11 @@ download_and_verify ()
   printf '%s  %s\n' "$sha256" "$destination" | sha256sum --check --strict
 }
 
-cosmocc_archive="$download_dir/$COSMOCC_ARCHIVE"
-download_and_verify "$COSMOCC_URL" "$COSMOCC_SHA256" "$cosmocc_archive"
-unzip -q "$cosmocc_archive" -d "$toolchain_dir"
+if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
+  cosmocc_archive="$download_dir/$COSMOCC_ARCHIVE"
+  download_and_verify "$COSMOCC_URL" "$COSMOCC_SHA256" "$cosmocc_archive"
+  unzip -q "$cosmocc_archive" -d "$toolchain_dir"
+fi
 
 compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
 objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"

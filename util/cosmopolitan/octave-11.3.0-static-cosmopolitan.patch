@@ -1,0 +1,79 @@
+--- a/configure.ac
++++ b/configure.ac
+@@ -633,12 +633,6 @@ if test $enable_shared = yes; then
+   SHARED_LIBS=yes
+ else
+   SHARED_LIBS=no
+-  # Note: Octave doesn't build currently without shared libraries.  And it
+-  #       might not work or make sense at all to build static Octave libraries.
+-  #       All existing logic for this use-case is still in place in case
+-  #       someone would like to base on that to build static versions of the
+-  #       libraries.
+-  AC_MSG_ERROR([Building shared libraries is required!])
+ fi
+ AC_SUBST(SHARED_LIBS)
+ 
+@@ -880,6 +874,11 @@ DL_API_MSG=""
+ dlopen_api=no
+ loadlibrary_api=no
+ 
++if test $SHARED_LIBS = no; then
++  lt_cv_dlopen=no
++  lt_cv_dlopen_libs=
++fi
++
+ case $lt_cv_dlopen in
+   dlopen)
+     dlopen_api=yes
+@@ -895,7 +894,11 @@ case $lt_cv_dlopen in
+       [Define to 1 if system has LoadLibrary for dynamic linking.])
+   ;;
+   *)
+-    AC_MSG_ERROR([Octave requires some way to perform dynamic linking.])
++    if test $SHARED_LIBS = yes; then
++      AC_MSG_ERROR([Octave requires some way to perform dynamic linking.])
++    else
++      DL_API_MSG="disabled (static build)"
++    fi
+   ;;
+ esac
+ 
+--- a/configure
++++ b/configure
+@@ -36781,12 +36781,6 @@ if test $enable_shared = yes; then
+   SHARED_LIBS=yes
+ else
+   SHARED_LIBS=no
+-  # Note: Octave doesn't build currently without shared libraries.  And it
+-  #       might not work or make sense at all to build static Octave libraries.
+-  #       All existing logic for this use-case is still in place in case
+-  #       someone would like to base on that to build static versions of the
+-  #       libraries.
+-  as_fn_error $? "Building shared libraries is required!" "$LINENO" 5
+ fi
+ 
+ 
+@@ -42452,6 +42446,11 @@ DL_API_MSG=""
+ dlopen_api=no
+ loadlibrary_api=no
+ 
++if test $SHARED_LIBS = no; then
++  lt_cv_dlopen=no
++  lt_cv_dlopen_libs=
++fi
++
+ case $lt_cv_dlopen in
+   dlopen)
+     dlopen_api=yes
+@@ -42491,7 +42490,11 @@ printf "%s\n" "#define HAVE_LOADLIBRARY_API 1" >>confdefs.h
+ 
+   ;;
+   *)
+-    as_fn_error $? "Octave requires some way to perform dynamic linking." "$LINENO" 5
++    if test $SHARED_LIBS = yes; then
++      as_fn_error $? "Octave requires some way to perform dynamic linking." "$LINENO" 5
++    else
++      DL_API_MSG="disabled (static build)"
++    fi
+   ;;
+ esac
