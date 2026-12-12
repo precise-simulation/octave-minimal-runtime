@@ -503,7 +503,7 @@ smoke_log="$evidence_dir/octave-libtool-f77-smoke.txt"
 (
   cd "$octave_build_dir"
   timeout --signal=TERM --kill-after=10s 180s \
-    ./libtool --tag=F77 --mode=compile "$fort77" -O2 -c \
+    ./libtool --tag=F77 --mode=compile "$fort77" -v -O2 -c \
       -o cosmo-f77-smoke.lo "$octave_source_dir/liboctave/util/d1mach.f" \
     2>&1 | tee "$smoke_log"
 ) &
