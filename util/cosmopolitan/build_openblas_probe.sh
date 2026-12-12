@@ -23,7 +23,7 @@ output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 archive="$download_dir/$COSMOCC_ARCHIVE"
 
-for command_name in awk curl file find grep make nm sha256sum tar unzip; do
+for command_name in awk cc curl file find grep make nm patch sha256sum tar unzip; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -62,6 +62,7 @@ openblas_archive="$download_dir/$dependency_archive"
 curl --fail --location --retry 5 --retry-all-errors --output "$openblas_archive" "$dependency_url"
 printf '%s  %s\n' "$dependency_sha256" "$openblas_archive" | sha256sum --check --strict
 tar -xzf "$openblas_archive" -C "$source_dir" --strip-components=1
+patch -d "$source_dir" -p1 < "$script_dir/openblas-0.3.34-cosmopolitan.patch"
 
 export LC_ALL=C
 export SOURCE_DATE_EPOCH=0
@@ -69,12 +70,14 @@ export SOURCE_DATE_EPOCH=0
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
 build_options=(
   "CC=$compiler"
-  "HOSTCC=$compiler"
+  HOSTCC=cc
+  "COMMON_OPT=-O2 -DNO_SYSV_IPC"
   BINARY=64
   TARGET=GENERIC
   DYNAMIC_ARCH=0
   NOFORTRAN=1
   NO_SHARED=1
+  NO_WARMUP=1
   USE_THREAD=0
   USE_OPENMP=0
   NUM_THREADS=1
