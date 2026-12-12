@@ -1,6 +1,16 @@
 name: Compare macOS x86_64 OpenBLAS artifacts
 
 on:
+  workflow_call:
+    inputs:
+      current_run_id:
+        description: Run containing the compact OpenBLAS headless artifact
+        required: true
+        type: string
+      baseline_run_id:
+        description: Run containing the Homebrew OpenBLAS headless artifact
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       current_run_id:

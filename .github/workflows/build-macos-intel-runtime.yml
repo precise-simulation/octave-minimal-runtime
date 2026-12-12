@@ -121,6 +121,7 @@ jobs:
 
   build:
     needs: openblas-baseline-preflight
+    if: ${{ inputs.compare_run_id == '' || inputs.performance_compare_run_id == '' }}
     runs-on: macos-15-intel
     timeout-minutes: 120
 
@@ -576,6 +577,17 @@ jobs:
           compression-level: 0
           overwrite: true
           retention-days: 7
+
+  openblas-artifact-compatibility:
+    if: ${{ inputs.compare_run_id != '' && inputs.performance_compare_run_id != '' }}
+    needs: openblas-baseline-preflight
+    uses: ./.github/workflows/compare-macos-openblas-artifacts.yml
+    with:
+      current_run_id: ${{ inputs.compare_run_id }}
+      baseline_run_id: ${{ inputs.performance_compare_run_id }}
+    permissions:
+      contents: read
+      actions: read
 
   runner-setup:
     needs: build
