@@ -60,3 +60,19 @@ the selected BLAS ABI use 4-byte Fortran INTEGER values, the probe applies the
 adaptation recommended by Netlib's `libf2c` README and uses `int` for f2c's
 default INTEGER/logical/length typedefs. A small Fortran power function is then
 translated, linked with `libf2c`, and executed as `f2c-probe.com`.
+
+`build_octave_core_probe.sh` is the first Milestone 2 build. It reuses the
+qualified Cosmopolitan OpenBLAS procedure and f2c path, builds the repository-
+pinned PCRE2 10.49 as a static Unicode library, and configures the pinned Octave
+11.3.0 source with shared libraries, dynamic module loading, GUI support, and
+nearly all optional external libraries disabled. The accompanying
+`octave-11.3.0-static-cosmopolitan.patch` documents the only intended upstream
+source changes at this stage: permit static-only libraries and make the
+configure-time dynamic-loader requirement conditional on a shared build. The
+build script applies those edits as exact source rewrites so an upstream source
+drift fails loudly instead of fuzz-applying a patch.
+
+The core probe intentionally invokes only `make src/octave-cli`. It does not run
+Octave's top-level `all` or install targets because those still build the normal
+`.oct` DLD module set. File-based `.oct`/MEX loading remains unsupported; Octave
+already has a runtime error path for builds without a loader API.

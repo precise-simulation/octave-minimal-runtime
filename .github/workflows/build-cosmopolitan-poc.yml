@@ -238,3 +238,61 @@ jobs:
             throw "Unexpected f2c probe output: $($output -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
+
+  octave-core-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Configure and build static Octave core
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_octave_core_probe.sh "$RUNNER_TEMP/cosmopolitan-octave-core"
+
+      - name: Upload Octave core probe and evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: |
+            ${{ runner.temp }}/cosmopolitan-octave-core/out/**
+            ${{ runner.temp }}/cosmopolitan-octave-core/evidence/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  run-octave-core-windows:
+    needs: octave-core-probe
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built Octave core APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+
+      - name: Verify and run Octave core on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-core'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'octave-cli.com'
+          $checksumFile = $ape + '.sha256'
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Octave core SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape --quiet --no-history --eval 'disp(1+1)' 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output | Select-Object -Last 1).Trim() -ne '2') {
+            throw "Unexpected Octave core output: $($output -join ' | ')"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"
