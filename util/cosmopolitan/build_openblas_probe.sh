@@ -80,7 +80,7 @@ from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
-text = path.read_text(encoding="utf-8")
+lines = path.read_text(encoding="utf-8").splitlines()
 replacements = {
     "#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(__PIZLONATOR_WAS_HERE__)":
         "#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(__PIZLONATOR_WAS_HERE__) || defined(NO_NUMA_SYSCALLS)",
@@ -88,11 +88,11 @@ replacements = {
         "#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(NO_NUMA_SYSCALLS)",
 }
 for old, new in replacements.items():
-    count = text.count(old)
+    count = lines.count(old)
     if count != 1:
         raise SystemExit(f"expected one OpenBLAS NUMA guard '{old}', found {count}")
-    text = text.replace(old, new)
-path.write_text(text, encoding="utf-8")
+    lines[lines.index(old)] = new
+path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 
 export LC_ALL=C
