@@ -51,3 +51,25 @@
 @@ -276 +276 @@
 -#define F77_CHAR_ARG_LEN_TYPE long
 +#define F77_CHAR_ARG_LEN_TYPE int
+--- a/libinterp/corefcn/interpreter.cc
++++ b/libinterp/corefcn/interpreter.cc
+@@ -94,2 +94,7 @@
+ std::atomic<bool> octave_initialized{false};
++
++#if ! defined (HAVE_DLOPEN_API) && ! defined (HAVE_LOADLIBRARY_API)
++extern "C" void octave_set_xerbla_handler (void (*) (void));
++#endif
++
+ OCTAVE_BEGIN_NAMESPACE(octave)
+@@ -375,2 +379,3 @@ initialize_xerbla_error_handler ()
+   if (numeric_limits<double>::NaN () == -1)
+     F77_FUNC (xerbla, XERBLA) ("octave", 13 F77_CHAR_ARG_LEN (6));
++#if defined (HAVE_DLOPEN_API) || defined (HAVE_LOADLIBRARY_API)
+@@ -390,4 +395,7 @@ initialize_xerbla_error_handler ()
+       if (octave_set_xerbla_handler)
+         octave_set_xerbla_handler (xerbla_abort);
+     }
++#else
++  octave_set_xerbla_handler (xerbla_abort);
++#endif
+ }

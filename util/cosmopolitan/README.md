@@ -78,6 +78,13 @@ f2c convention still declares that hidden length as `long`, matching historical
 32-bit-long f2c platforms; on the 64-bit Cosmopolitan target the explicit `int`
 declaration avoids relying on ABI register-width tolerance.
 
+Octave normally installs its BLAS/LAPACK `xerbla` error callback at interpreter
+startup by looking up `octave_set_xerbla_handler` through `dynamic_library("")`.
+That lookup is impossible in the intentional no-loader build and would abort
+startup before even a builtin expression could run. In the no-loader case the
+patch calls the already statically linked setter directly; shared builds retain
+the upstream dynamic lookup path.
+
 For configure and the final link, `FLIBS` is preseeded to the exact target
 `libf2c.a -lm` pair. This prevents Autoconf's generic Fortran-runtime discovery
 from injecting a host compiler runtime or host library search path into the
@@ -106,10 +113,16 @@ Octave's top-level `all` or install targets because those still build the normal
 `.oct` DLD module set. File-based `.oct`/MEX loading remains unsupported; Octave
 already has a runtime error path for builds without a loader API.
 
-The first runtime check uses `--no-init-file --no-site-file` and only evaluates
-the builtin expression `disp(1+1)`. That keeps this milestone independent of an
-installed Octave script tree; packaging `.m` files is a later acceptance gate.
-Two additional builtin-only checks then multiply small dense matrices, exercising
-the BLAS Fortran-character ABI, and evaluate `besselj(1,1)`, exercising Octave's
-f2c-translated bundled AMOS routines. The same three checks run against the exact
-Linux-built APE on `windows-2025`.
+The runtime checks use `--no-init-file --no-site-file --no-init-path` with
+`OCTAVE_HOME`, `OCTAVE_EXEC_HOME`, and `OCTAVE_PATH` cleared so they do not rely
+on an installed Octave tree or ambient host configuration. The first check
+evaluates builtin `disp(1+1)`. Two additional builtin-only checks multiply small
+dense matrices, exercising the BLAS Fortran-character ABI, and evaluate
+`besselj(1,1)`, exercising Octave's f2c-translated bundled AMOS routines.
+
+The build also writes `octave-m-script-probe.m` beside the APE and executes that
+file by basename from the artifact directory. Command-line script execution is
+direct and does not require the standard-library load path, so this proves the
+interpreter can execute a real `.m` file without expanding the packaging scope.
+The exact Linux-built APE and the same checksummed `.m` file are then run on
+`windows-2025`.

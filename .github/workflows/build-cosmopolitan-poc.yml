@@ -284,27 +284,46 @@ jobs:
           $out = Join-Path $root 'out'
           $ape = Join-Path $out 'octave-cli.com'
           $checksumFile = $ape + '.sha256'
+          $script = Join-Path $out 'octave-m-script-probe.m'
+          $scriptChecksumFile = $script + '.sha256'
           $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
           $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) {
             throw "Octave core SHA-256 mismatch: expected $expected, got $actual"
           }
 
-          $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --eval 'disp(1+1)' 2>&1)
+          $expectedScript = ((Get-Content -LiteralPath $scriptChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualScript = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualScript -ne $expectedScript) {
+            throw "Octave .m probe SHA-256 mismatch: expected $expectedScript, got $actualScript"
+          }
+
+          $env:OCTAVE_HOME = ''
+          $env:OCTAVE_EXEC_HOME = ''
+          $env:OCTAVE_PATH = ''
+
+          $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(1+1)' 2>&1)
           $output | ForEach-Object { Write-Host $_ }
           if (-not ($output | Where-Object { $_.Trim() -eq '2' })) {
             throw "Unexpected Octave core output: $($output -join ' | ')"
           }
 
-          $blasOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)
+          $blasOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)
           $blasOutput | ForEach-Object { Write-Host $_ }
           if (-not ($blasOutput | Where-Object { $_.Trim() -eq '19' })) {
             throw "Unexpected Octave BLAS output: $($blasOutput -join ' | ')"
           }
 
-          $f2cOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)
+          $f2cOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)
           $f2cOutput | ForEach-Object { Write-Host $_ }
           if (-not ($f2cOutput | Where-Object { $_.Trim() -eq '1' })) {
             throw "Unexpected Octave bundled-Fortran output: $($f2cOutput -join ' | ')"
+          }
+
+          Set-Location -LiteralPath $out
+          $scriptOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path 'octave-m-script-probe.m' 2>&1)
+          $scriptOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($scriptOutput | Where-Object { $_.Trim() -eq 'OCTAVE_M_SCRIPT=pass' })) {
+            throw "Unexpected Octave .m script output: $($scriptOutput -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"

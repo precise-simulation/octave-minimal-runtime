@@ -288,6 +288,68 @@ if count != 1:
 path.write_text(text.replace(old, new), encoding="utf-8")
 PY
 
+python3 - "$octave_source_dir/libinterp/corefcn/interpreter.cc" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+
+old_decl = '''std::atomic<bool> octave_initialized{false};
+
+OCTAVE_BEGIN_NAMESPACE(octave)'''
+new_decl = '''std::atomic<bool> octave_initialized{false};
+
+#if ! defined (HAVE_DLOPEN_API) && ! defined (HAVE_LOADLIBRARY_API)
+extern "C" void octave_set_xerbla_handler (void (*) (void));
+#endif
+
+OCTAVE_BEGIN_NAMESPACE(octave)'''
+if text.count(old_decl) != 1:
+    raise SystemExit("expected one Octave interpreter namespace prologue")
+text = text.replace(old_decl, new_decl)
+
+old_handler = '''  typedef void (*xerbla_handler_ptr) ();
+
+  typedef void (*octave_set_xerbla_handler_ptr) (xerbla_handler_ptr);
+
+  dynamic_library libs ("");
+
+  if (libs)
+    {
+      octave_set_xerbla_handler_ptr octave_set_xerbla_handler
+        = reinterpret_cast<octave_set_xerbla_handler_ptr>
+          (libs.search ("octave_set_xerbla_handler"));
+
+      if (octave_set_xerbla_handler)
+        octave_set_xerbla_handler (xerbla_abort);
+    }'''
+new_handler = '''#if defined (HAVE_DLOPEN_API) || defined (HAVE_LOADLIBRARY_API)
+  typedef void (*xerbla_handler_ptr) ();
+
+  typedef void (*octave_set_xerbla_handler_ptr) (xerbla_handler_ptr);
+
+  dynamic_library libs ("");
+
+  if (libs)
+    {
+      octave_set_xerbla_handler_ptr octave_set_xerbla_handler
+        = reinterpret_cast<octave_set_xerbla_handler_ptr>
+          (libs.search ("octave_set_xerbla_handler"));
+
+      if (octave_set_xerbla_handler)
+        octave_set_xerbla_handler (xerbla_abort);
+    }
+#else
+  octave_set_xerbla_handler (xerbla_abort);
+#endif'''
+if text.count(old_handler) != 1:
+    raise SystemExit("expected one Octave xerbla dynamic lookup block")
+text = text.replace(old_handler, new_handler)
+
+path.write_text(text, encoding="utf-8")
+PY
+
 export PATH="$f2c_dir/host-bin:$PATH"
 export CC="$compiler"
 export CXX="$cxx_compiler"
@@ -420,7 +482,11 @@ ape_executable="$output_dir/octave-cli.com"
 "$objcopy" -S -O binary "$linked_executable" "$ape_executable"
 chmod +x "$ape_executable"
 
-linux_output="$($ape_executable --quiet --no-history --no-init-file --no-site-file \
+script_probe="$output_dir/octave-m-script-probe.m"
+printf '%s\n' 'disp ("OCTAVE_M_SCRIPT=pass");' > "$script_probe"
+
+linux_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'disp(1+1)' 2>&1)"
 printf '%s\n' "$linux_output"
 if ! printf '%s\n' "$linux_output" | tr -d '\r' | grep -qx '2'; then
@@ -428,7 +494,8 @@ if ! printf '%s\n' "$linux_output" | tr -d '\r' | grep -qx '2'; then
   exit 1
 fi
 
-blas_output="$($ape_executable --quiet --no-history --no-init-file --no-site-file \
+blas_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)"
 printf '%s\n' "$blas_output"
 if ! printf '%s\n' "$blas_output" | tr -d '\r' | grep -qx '19'; then
@@ -436,7 +503,8 @@ if ! printf '%s\n' "$blas_output" | tr -d '\r' | grep -qx '19'; then
   exit 1
 fi
 
-f2c_builtin_output="$($ape_executable --quiet --no-history --no-init-file --no-site-file \
+f2c_builtin_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)"
 printf '%s\n' "$f2c_builtin_output"
 if ! printf '%s\n' "$f2c_builtin_output" | tr -d '\r' | grep -qx '1'; then
@@ -444,7 +512,20 @@ if ! printf '%s\n' "$f2c_builtin_output" | tr -d '\r' | grep -qx '1'; then
   exit 1
 fi
 
+script_output="$(
+  cd "$output_dir"
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    --no-init-path octave-m-script-probe.m 2>&1
+)"
+printf '%s\n' "$script_output"
+if ! printf '%s\n' "$script_output" | tr -d '\r' | grep -qx 'OCTAVE_M_SCRIPT=pass'; then
+  echo "unexpected octave-cli .m script probe output" >&2
+  exit 1
+fi
+
 sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
+sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 
 {
   printf 'octave_version=%s\n' "$OCTAVE_VERSION"
@@ -455,6 +536,7 @@ sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
   printf 'openblas_library_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
   printf 'libf2c_sha256=%s\n' "$(sha256sum "$libf2c" | awk '{print $1}')"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
+  printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'f77=%s\n' "$fort77"
@@ -467,6 +549,7 @@ file "$linked_executable" "$ape_executable" > "$evidence_dir/octave-file.txt"
 printf '%s\n' "$linux_output" > "$evidence_dir/octave-linux-run.txt"
 printf '%s\n' "$blas_output" > "$evidence_dir/octave-linux-blas-run.txt"
 printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-run.txt"
+printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
 
 cat "$evidence_dir/octave-core-probe.txt"
 cat "$evidence_dir/octave-file.txt"
