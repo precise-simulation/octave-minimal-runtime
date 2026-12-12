@@ -1,0 +1,105 @@
+name: Build Cosmopolitan PoC
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/build-cosmopolitan-poc.yml
+      - util/cosmopolitan/**
+  pull_request:
+    paths:
+      - .github/workflows/build-cosmopolitan-poc.yml
+      - util/cosmopolitan/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-hello:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run x86-64 hello APE
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_hello.sh "$RUNNER_TEMP/cosmopolitan-poc"
+
+      - name: Upload x86-64 hello APE and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-hello
+          path: |
+            ${{ runner.temp }}/cosmopolitan-poc/out/hello-x86_64.com
+            ${{ runner.temp }}/cosmopolitan-poc/out/hello-x86_64.com.sha256
+            ${{ runner.temp }}/cosmopolitan-poc/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-windows:
+    needs: build-hello
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built x86-64 hello APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-hello
+          path: ${{ runner.temp }}/cosmopolitan-poc
+
+      - name: Verify and run the same APE on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-poc'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'hello-x86_64.com'
+          $checksumFile = Join-Path $out 'hello-x86_64.com.sha256'
+          $evidence = Join-Path $root 'windows-evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+
+          if (-not (Test-Path -LiteralPath $ape -PathType Leaf)) {
+            throw "Downloaded APE is missing: $ape"
+          }
+          if (-not (Test-Path -LiteralPath $checksumFile -PathType Leaf)) {
+            throw "Downloaded SHA-256 file is missing: $checksumFile"
+          }
+
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "APE SHA-256 mismatch after artifact transfer: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_HELLO=pass') {
+            throw "Unexpected Cosmopolitan hello output: $($output -join ' | ')"
+          }
+
+          @(
+            "runner_os=$env:RUNNER_OS"
+            "runner_arch=$env:RUNNER_ARCH"
+            "ape_sha256=$actual"
+            "output=$(($output -join ' | ').Trim())"
+            "windows_version=$([System.Environment]::OSVersion.VersionString)"
+          ) | Set-Content -LiteralPath (Join-Path $evidence 'windows-run.txt') -Encoding ascii
+
+          Write-Host "WINDOWS_COSMOPOLITAN_HELLO=pass sha256=$actual"
+
+      - name: Upload Windows run evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-windows-evidence
+          path: ${{ runner.temp }}/cosmopolitan-poc/windows-evidence/**
+          if-no-files-found: error
+          retention-days: 7
