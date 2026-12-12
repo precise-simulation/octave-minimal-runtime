@@ -46,3 +46,8 @@
 +    else
 +      DL_API_MSG="disabled (static build)"
 +    fi
+--- a/liboctave/util/f77-fcn.h
++++ b/liboctave/util/f77-fcn.h
+@@ -276 +276 @@
+-#define F77_CHAR_ARG_LEN_TYPE long
++#define F77_CHAR_ARG_LEN_TYPE int
