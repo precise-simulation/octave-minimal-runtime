@@ -130,6 +130,7 @@ nm -u "$openblas_library" > "$evidence_dir/openblas-undefined-symbols.txt"
 blas_linked="$work_dir/openblas-blas-probe.dbg"
 blas_ape="$output_dir/openblas-blas-probe.com"
 "$compiler" -Os -mtiny -I"$source_dir" \
+  -DNO_SYSV_IPC -DNO_NUMA_SYSCALLS -DNO_AFFINITY -DNO_WARMUP \
   "$script_dir/openblas_blas_probe.c" "$openblas_library" -lm \
   -o "$blas_linked"
 "$objcopy" -S -O binary "$blas_linked" "$blas_ape"
