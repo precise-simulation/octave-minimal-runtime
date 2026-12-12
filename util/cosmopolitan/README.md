@@ -120,10 +120,13 @@ Libtool's F77-tag setup also performs a static-link-flag capability probe even
 when shared libraries are disabled. With `fort77` targeting Cosmopolitan, that
 host-oriented probe does not terminate on the hosted runner. The core build
 therefore pre-seeds the F77 PIC/static libtool cache entries: PIC is empty for
-this target and the static-flag check is marked successful. This does not skip
-Octave's actual Fortran integration check; the generated libtool driver still
-compiles `d1mach.f` through `fort77` immediately after configure, and all final
-link inputs remain the qualified Cosmopolitan `libf2c.a` and OpenBLAS archives.
+this target and the static-flag check is marked successful. Libtool's following
+`-c -o` capability probe has the same host-oriented problem, so that cache entry
+is also seeded as supported; `fort77` already demonstrated `-c -o` behavior in
+the standalone f2c qualification job. This does not skip Octave's actual
+Fortran integration check; the generated libtool driver still compiles
+`d1mach.f` through `fort77` immediately after configure, and all final link
+inputs remain the qualified Cosmopolitan `libf2c.a` and OpenBLAS archives.
 
 After configure, the core probe also compiles Octave's bundled `d1mach.f`
 through the generated `libtool --tag=F77` driver before starting the full core
