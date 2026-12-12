@@ -14,6 +14,10 @@ readonly COSMOPOLITAN_VERSION="5.0.0"
 readonly COSMOCC_ARCHIVE="cosmocc-${COSMOPOLITAN_VERSION}.zip"
 readonly COSMOCC_SHA256="a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
 readonly COSMOCC_URL="https://github.com/jart/cosmopolitan/releases/download/${COSMOPOLITAN_VERSION}/${COSMOCC_ARCHIVE}"
+readonly FAST_FLOAT_VERSION="9.0.0"
+readonly FAST_FLOAT_ARCHIVE="fast_float-${FAST_FLOAT_VERSION}.tar.gz"
+readonly FAST_FLOAT_SHA256="cfba46a91942ccf9261a442f3e07b7b3e08f59cf50cbcaeff2c442732f2441d7"
+readonly FAST_FLOAT_URL="https://github.com/fastfloat/fast_float/archive/refs/tags/v${FAST_FLOAT_VERSION}.tar.gz"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
@@ -24,6 +28,7 @@ toolchain_dir="${COSMOCC_TOOLCHAIN_DIR:-$work_dir/cosmocc}"
 pcre_source_dir="$work_dir/pcre2-source"
 pcre_build_dir="$work_dir/pcre2-build"
 pcre_prefix="$work_dir/pcre2-prefix"
+fast_float_source_dir="$work_dir/fast-float-source"
 octave_source_dir="$work_dir/octave-source"
 octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
@@ -39,7 +44,7 @@ done
 jobs=2
 
 rm -rf "$download_dir" "$pcre_source_dir" \
-  "$pcre_build_dir" "$pcre_prefix" "$octave_source_dir" \
+  "$pcre_build_dir" "$pcre_prefix" "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   rm -rf "$toolchain_dir"
@@ -142,6 +147,20 @@ if [[ ! -f "$pcre_library" ]]; then
   echo "PCRE2 static library was not produced: $pcre_library" >&2
   exit 1
 fi
+
+printf 'OCTAVE_CORE_STAGE=fast-float-bootstrap begin\n'
+fast_float_download="$download_dir/$FAST_FLOAT_ARCHIVE"
+curl --fail --location --retry 5 --retry-all-errors \
+  --output "$fast_float_download" "$FAST_FLOAT_URL"
+printf '%s  %s\n' "$FAST_FLOAT_SHA256" "$fast_float_download" \
+  | sha256sum --check --strict
+mkdir -p "$fast_float_source_dir"
+tar -xzf "$fast_float_download" -C "$fast_float_source_dir" --strip-components=1
+if [[ ! -f "$fast_float_source_dir/include/fast_float/fast_float.h" ]]; then
+  echo "fast_float header was not produced by the pinned source archive" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=fast-float-bootstrap pass\n'
 
 octave_download="$download_dir/$OCTAVE_ARCHIVE"
 curl --fail --location --retry 5 --retry-all-errors --output "$octave_download" "$OCTAVE_URL"
@@ -363,12 +382,12 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$pcre_prefix/include${CPATH:+:$CPATH}"
+export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
 export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include"
+export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include -I$fast_float_source_dir/include"
 export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
@@ -453,6 +472,8 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
+  grep -E '^#define OCTAVE_HAVE_FAST_FLOAT' \
+    "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
 grep -Eq '^SHARED_LIBS[[:space:]]*=[[:space:]]*no$' "$octave_build_dir/Makefile" \
@@ -474,6 +495,8 @@ if grep -Eq '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' "$octave_build_dir/config.h
   echo "Octave static configure unexpectedly enabled a dynamic-loader API" >&2
   exit 1
 fi
+grep -Eq '^#define OCTAVE_HAVE_FAST_FLOAT[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable the pinned fast_float fallback" >&2; exit 1; }
 
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke begin\n'
 if ! (
@@ -567,6 +590,8 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'pcre2_version=%s\n' "$pcre_version"
   printf 'pcre2_source_sha256=%s\n' "$pcre_sha256"
   printf 'pcre2_library_sha256=%s\n' "$(sha256sum "$pcre_library" | awk '{print $1}')"
+  printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
+  printf 'fast_float_source_sha256=%s\n' "$FAST_FLOAT_SHA256"
   printf 'openblas_library_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
   printf 'libf2c_sha256=%s\n' "$(sha256sum "$libf2c" | awk '{print $1}')"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"

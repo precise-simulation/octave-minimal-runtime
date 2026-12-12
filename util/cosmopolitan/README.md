@@ -104,6 +104,13 @@ X11 is explicitly disabled and `X11_LIBS` must remain empty. The major aggregate
 link-dependency variables are also retained as evidence and rejected if they
 contain host `/usr` library paths, shared-library suffixes, or X11 libraries.
 
+Cosmopolitan's C++ standard library currently does not provide floating-point
+`std::from_chars`, which Octave uses when it is available. The core probe pins
+and verifies `fast_float` 9.0.0, adds only its header directory to the target
+include search path, and requires configure to define `OCTAVE_HAVE_FAST_FLOAT`.
+This follows Octave's built-in header-only fallback instead of changing its
+numeric parsing implementation.
+
 The Octave probe caps PCRE2 and Octave builds at two parallel jobs. Earlier
 composite runs spent roughly eight minutes rebuilding OpenBLAS before Octave's
 configure phase and were terminated by the hosted runner before a useful
