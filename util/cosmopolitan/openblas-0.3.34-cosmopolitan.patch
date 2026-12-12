@@ -9,6 +9,14 @@
  #include <sys/ipc.h>
 +#endif
  #endif
+--- a/common_linux.h
++++ b/common_linux.h
+@@ -73 +73 @@
+-#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(__PIZLONATOR_WAS_HERE__)
++#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(__PIZLONATOR_WAS_HERE__) || defined(NO_NUMA_SYSCALLS)
+@@ -85 +85 @@
+-#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH)
++#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(NO_NUMA_SYSCALLS)
 @@ -1724,7 +1724,7 @@
  #if (!defined(OS_WINDOWS) || defined(OS_CYGWIN_NT)) && !defined(OS_EMBEDDED)
  #include <sys/mman.h>

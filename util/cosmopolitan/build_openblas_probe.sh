@@ -75,6 +75,25 @@ if count != 2:
     raise SystemExit(f"expected two SysV IPC include blocks, found {count}")
 path.write_text(text.replace(old, new), encoding="utf-8")
 PY
+python3 - "$source_dir/common_linux.h" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+replacements = {
+    "#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(__PIZLONATOR_WAS_HERE__)":
+        "#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(__PIZLONATOR_WAS_HERE__) || defined(NO_NUMA_SYSCALLS)",
+    "#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH)":
+        "#if defined (__LSB_VERSION__) || defined(ARCH_ZARCH) || defined(NO_NUMA_SYSCALLS)",
+}
+for old, new in replacements.items():
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"expected one OpenBLAS NUMA guard '{old}', found {count}")
+    text = text.replace(old, new)
+path.write_text(text, encoding="utf-8")
+PY
 
 export LC_ALL=C
 export SOURCE_DATE_EPOCH=0
@@ -83,7 +102,7 @@ jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
 build_options=(
   "CC=$compiler"
   HOSTCC=cc
-  "COMMON_OPT=-O2 -DNO_SYSV_IPC"
+  "COMMON_OPT=-O2 -DNO_SYSV_IPC -DNO_NUMA_SYSCALLS"
   BINARY=64
   TARGET=GENERIC
   DYNAMIC_ARCH=0
