@@ -1,0 +1,27 @@
+# Cosmopolitan proof-of-concept support
+
+This directory contains the first implementation slice from
+`plans/in-progress/cosmopolitan-octave-poc.md`: a reproducible x86-64
+Cosmopolitan toolchain bootstrap and hello-world APE gate.
+
+The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
+`a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream
+`cosmocc-5.0.0.zip` release asset is verified against SHA-256
+`a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0`
+before extraction.
+
+`build_hello.sh` deliberately uses the architecture-specific
+`x86_64-unknown-cosmo-cc` compiler. It converts the linked image to a raw APE
+with `x86_64-linux-cosmo-objcopy`, runs that APE on the Linux build host, and
+records the toolchain identity, source digest, output digest, output size, and
+host identity. The GitHub Actions workflow uploads that exact `hello-x86_64.com`
+and runs it again on a Windows x86-64 hosted runner.
+
+To reproduce the Linux half locally:
+
+```sh
+bash util/cosmopolitan/build_hello.sh /tmp/featool-cosmopolitan-poc
+```
+
+The output APE and its SHA-256 file are written under `out/`; build evidence is
+written under `evidence/`.
