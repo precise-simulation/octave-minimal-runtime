@@ -89,9 +89,12 @@ The configured Makefile and config header are audited before compilation:
 target `libf2c.a -lm` pair, and neither dynamic-loader API macro may be defined.
 Those values are retained as build evidence.
 
-The PCRE2 and Octave builds use the same online-CPU count detected with
-`getconf _NPROCESSORS_ONLN` as the repository's established Linux runtime
-builder, rather than imposing a separate two-job limit on this probe.
+The composite Octave probe caps its OpenBLAS, PCRE2, and Octave build phases at
+two parallel jobs. A prior hosted run lost runner communication while the heavy
+dependency build was active, so this probe deliberately leaves CPU and memory
+headroom for the GitHub Actions runner agent. `build_openblas_probe.sh` still
+uses the online CPU count by default for its independent qualification job, but
+accepts `COSMO_JOBS` so the composite build can apply the conservative cap.
 
 After configure, the core probe also compiles Octave's bundled `d1mach.f`
 through the generated `libtool --tag=F77` driver before starting the full core

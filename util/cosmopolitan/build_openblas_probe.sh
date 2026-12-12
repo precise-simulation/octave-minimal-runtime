@@ -98,7 +98,7 @@ PY
 export LC_ALL=C
 export SOURCE_DATE_EPOCH=0
 
-jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
+jobs="${COSMO_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')}"
 build_options=(
   "CC=$compiler"
   HOSTCC=cc
