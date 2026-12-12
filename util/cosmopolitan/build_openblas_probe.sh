@@ -23,7 +23,7 @@ output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 archive="$download_dir/$COSMOCC_ARCHIVE"
 
-for command_name in awk cc curl file find grep make nm patch sha256sum tar unzip; do
+for command_name in awk cc curl file find grep make nm python3 sha256sum tar unzip; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -62,7 +62,19 @@ openblas_archive="$download_dir/$dependency_archive"
 curl --fail --location --retry 5 --retry-all-errors --output "$openblas_archive" "$dependency_url"
 printf '%s  %s\n' "$dependency_sha256" "$openblas_archive" | sha256sum --check --strict
 tar -xzf "$openblas_archive" -C "$source_dir" --strip-components=1
-patch -d "$source_dir" -p1 < "$script_dir/openblas-0.3.34-cosmopolitan.patch"
+python3 - "$source_dir/driver/others/memory.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = "#ifndef NO_SYSV_IPC\n#include <sys/shm.h>\n#endif\n#include <sys/ipc.h>"
+new = "#ifndef NO_SYSV_IPC\n#include <sys/shm.h>\n#include <sys/ipc.h>\n#endif"
+count = text.count(old)
+if count != 2:
+    raise SystemExit(f"expected two SysV IPC include blocks, found {count}")
+path.write_text(text.replace(old, new), encoding="utf-8")
+PY
 
 export LC_ALL=C
 export SOURCE_DATE_EPOCH=0
