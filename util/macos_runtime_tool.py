@@ -710,13 +710,13 @@ def scan_forbidden_prefixes(
         )
 
 
-def sanitize_configured_prefix(root: Path, configured_prefix: str) -> int:
-    source = configured_prefix.encode()
-    replacement = b"/opt/featool/octave-runtime"
+def sanitize_fixed_length_prefix(root: Path, source_text: str, replacement_text: str) -> int:
+    source = source_text.encode()
+    replacement = replacement_text.encode()
     if len(source) != len(replacement):
         raise RuntimeErrorWithContext(
-            "configured-prefix replacement length mismatch: "
-            f"{configured_prefix!r} is {len(source)} bytes, stable placeholder is "
+            "prefix replacement length mismatch: "
+            f"{source_text!r} is {len(source)} bytes, stable placeholder is "
             f"{len(replacement)} bytes"
         )
 
@@ -732,6 +732,35 @@ def sanitize_configured_prefix(root: Path, configured_prefix: str) -> int:
             continue
         path.write_bytes(data.replace(source, replacement))
         rewritten += 1
+    return rewritten
+
+
+def sanitize_configured_prefix(root: Path, configured_prefix: str) -> int:
+    return sanitize_fixed_length_prefix(
+        root,
+        configured_prefix,
+        "/opt/featool/octave-runtime",
+    )
+
+
+def private_dependency_placeholder(index: int, prefix: Path) -> str:
+    source = str(prefix.resolve())
+    base = f"/opt/featool/dep-{index}"
+    source_bytes = source.encode()
+    base_bytes = base.encode()
+    if len(base_bytes) > len(source_bytes):
+        raise RuntimeErrorWithContext(
+            f"private dependency prefix is too short for stable placeholder: {source!r}"
+        )
+    return base + "_" * (len(source_bytes) - len(base_bytes))
+
+
+def sanitize_private_dependency_prefixes(root: Path, prefixes: list[Path]) -> int:
+    rewritten = 0
+    for index, prefix in enumerate(prefixes):
+        source = str(prefix.resolve())
+        replacement = private_dependency_placeholder(index, prefix)
+        rewritten += sanitize_fixed_length_prefix(root, source, replacement)
     return rewritten
 
 
@@ -802,7 +831,11 @@ def read_key_value_file(path: Path) -> dict[str, str]:
     return values
 
 
-def build_provenance(profile: str, arpack_provenance_file: Path) -> dict[str, object]:
+def build_provenance(
+    profile: str,
+    arpack_provenance_file: Path,
+    openblas_provenance_file: Path | None = None,
+) -> dict[str, object]:
     provenance: dict[str, object] = {
         "machine": first_line(["uname", "-m"]),
         "macos": first_line(["sw_vers", "-productVersion"]),
@@ -816,16 +849,21 @@ def build_provenance(profile: str, arpack_provenance_file: Path) -> dict[str, ob
         "runner_image_version": os.environ.get("ImageVersion", ""),
         "arpack": read_key_value_file(arpack_provenance_file),
     }
+    if openblas_provenance_file is not None:
+        provenance["openblas"] = read_key_value_file(openblas_provenance_file)
     if shutil.which("brew") is not None:
         provenance["homebrew"] = first_line(["brew", "--version"])
         formulae = list(HOMEBREW_BUILD_FORMULAE)
+        if openblas_provenance_file is not None:
+            formulae.remove("openblas")
         if profile == QT_PROFILE:
             formulae.extend(("qtbase", "qttools", "qt5compat", "qscintilla2"))
-        result = run(["brew", "list", "--versions", *formulae], check=False)
-        if result.returncode == 0:
-            provenance["homebrew_packages"] = sorted(
-                line for line in result.stdout.splitlines() if line.strip()
-            )
+        packages: list[str] = []
+        for formula in formulae:
+            result = run(["brew", "list", "--versions", formula], check=False)
+            if result.returncode == 0:
+                packages.extend(line for line in result.stdout.splitlines() if line.strip())
+        provenance["homebrew_packages"] = sorted(packages)
     return provenance
 
 
@@ -870,7 +908,11 @@ def write_manifest(
             "qualification_dir": "share/featool/qualification",
         },
         "configure_args": read_configure_args(args.configure_args_file),
-        "build_provenance": build_provenance(args.profile, args.arpack_provenance_file),
+        "build_provenance": build_provenance(
+            args.profile,
+            args.arpack_provenance_file,
+            args.openblas_provenance_file,
+        ),
         **payload_totals(entries),
         "files": entries,
     }
@@ -1232,6 +1274,9 @@ def prepare(args: argparse.Namespace) -> int:
     )
     patch_dependency_closure(root, edges)
     sanitized_prefix_files = sanitize_configured_prefix(root, args.configured_prefix)
+    sanitized_private_prefix_files = sanitize_private_dependency_prefixes(
+        root, args.private_dependency_prefix
+    )
     stripped_files, stripped_bytes = strip_runtime_machos(root)
     ensure_internal_symlinks(root)
     audit_architecture(root)
@@ -1240,7 +1285,10 @@ def prepare(args: argparse.Namespace) -> int:
     minos = audit_deployment_target(root, args.deployment_target)
     scan_forbidden_prefixes(
         root,
-        args.forbidden_prefix,
+        [
+            *args.forbidden_prefix,
+            *(str(prefix.resolve()) for prefix in args.private_dependency_prefix),
+        ],
         octave_source_prefix=args.octave_source_prefix,
     )
     ad_hoc_sign(root)
@@ -1250,6 +1298,7 @@ def prepare(args: argparse.Namespace) -> int:
     print(f"runtime_stripped_files={stripped_files}")
     print(f"runtime_stripped_bytes={stripped_bytes}")
     print(f"sanitized_configured_prefix_files={sanitized_prefix_files}")
+    print(f"sanitized_private_prefix_files={sanitized_private_prefix_files}")
     print(f"runtime_files={manifest['payload_files']}")
     print(f"runtime_bytes={manifest['payload_bytes']}")
     print(f"runtime_dependencies={len(dependency_provenance)}")
@@ -1303,6 +1352,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--deployment-target", required=True)
     prepare_parser.add_argument("--configure-args-file", type=Path)
     prepare_parser.add_argument("--arpack-provenance-file", type=Path, required=True)
+    prepare_parser.add_argument("--openblas-provenance-file", type=Path)
     prepare_parser.add_argument(
         "--private-dependency-prefix", type=Path, action="append", default=[]
     )
