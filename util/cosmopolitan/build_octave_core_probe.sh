@@ -374,6 +374,17 @@ export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
 
+# Libtool probes the Fortran compiler's static-link flag even for a build where
+# shared libraries are disabled.  fort77 translates the probe and then tries to
+# link it as a host-style Fortran program; under the Cosmopolitan cross target
+# that probe does not terminate on GitHub's hosted runner.  The final Octave
+# link is driven by the Cosmopolitan C++ compiler and FLIBS is already pinned to
+# the target libf2c archive, so this libtool capability probe is irrelevant to
+# the static-only build.  Seed only the F77-tag cache entries needed to skip it.
+export lt_cv_prog_compiler_pic_F77=
+export lt_cv_prog_compiler_pic_works_F77=yes
+export lt_cv_prog_compiler_static_works_F77=yes
+
 configure_args=(
   --prefix=/opt/octave-cosmopolitan
   --disable-shared
@@ -563,6 +574,8 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'f77=%s\n' "$fort77"
   printf 'flibs=%s\n' "$FLIBS"
+  printf 'libtool_f77_pic_cache=%s\n' "$lt_cv_prog_compiler_pic_F77"
+  printf 'libtool_f77_static_works_cache=%s\n' "$lt_cv_prog_compiler_static_works_F77"
   printf 'f2c_char_arg_len_type=int\n'
   printf 'jobs=%s\n' "$jobs"
 } > "$evidence_dir/octave-core-probe.txt"
