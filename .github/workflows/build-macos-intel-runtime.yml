@@ -52,6 +52,7 @@ on:
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
+      - test/**
   pull_request:
     paths:
       - .github/workflows/build-macos-intel-runtime.yml
@@ -62,6 +63,7 @@ on:
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
+      - test/**
 
 permissions:
   contents: read
@@ -160,8 +162,10 @@ jobs:
             formulae+=(qtbase qttools qt5compat qscintilla2)
           fi
           # Homebrew stopped publishing new Intel bottles in September 2026.
-          # Pin the last qualified bottle snapshot and fail instead of falling
-          # back to multi-hour source builds for GCC/Qt.
+          # The pinned core snapshot predates that cutoff and has qualified
+          # Sequoia x86_64 bottles.  Refuse to fall back to source builds so a
+          # future metadata regression fails quickly instead of exhausting the
+          # hosted-runner timeout compiling GCC/Qt.
           brew install --force-bottle "${formulae[@]}"
           brew list --versions "${formulae[@]}" | LC_ALL=C sort \
             > "$RUNNER_TEMP/macos-build-packages.txt"
@@ -570,6 +574,18 @@ jobs:
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
           octave-cli --quiet --eval \
             "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_CLI_SETUP=pass')"
+          site_init="$RUNNER_TEMP/hostile-site-init.m"
+          version_init="$RUNNER_TEMP/hostile-version-init.m"
+          printf '%s\n' "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
+          printf '%s\n' "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
+          export OCTAVE_SITE_INITFILE="$site_init"
+          export OCTAVE_VERSION_INITFILE="$version_init"
+          export FEATOOL_EXPECT_PACKAGED_MEX=1
+          export FEATOOL_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
+          contract_cwd="$RUNNER_TEMP/featool-contract-cwd"
+          mkdir -p "$contract_cwd"
+          cd "$contract_cwd"
+          octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
 
   openblas-compatibility:
     if: ${{ inputs.performance_compare_run_id != '' }}

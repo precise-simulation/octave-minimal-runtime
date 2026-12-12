@@ -8,10 +8,12 @@ on:
     paths:
       - .github/workflows/test-windows-runner.yml
       - setup-windows/**
+      - test/**
   pull_request:
     paths:
       - .github/workflows/test-windows-runner.yml
       - setup-windows/**
+      - test/**
 
 permissions:
   contents: read
@@ -38,3 +40,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "octave shim failed with exit code $LASTEXITCODE" }
           octave-cli --quiet --eval "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_SETUP=pass')"
           if ($LASTEXITCODE -ne 0) { throw "octave-cli shim failed with exit code $LASTEXITCODE" }
+      - name: Run FEATool runtime contract through runner shim
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $siteInit = Join-Path $env:RUNNER_TEMP 'hostile-site-init.m'
+          $versionInit = Join-Path $env:RUNNER_TEMP 'hostile-version-init.m'
+          "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" | Set-Content -LiteralPath $siteInit -Encoding ascii
+          "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" | Set-Content -LiteralPath $versionInit -Encoding ascii
+          $env:OCTAVE_SITE_INITFILE = $siteInit
+          $env:OCTAVE_VERSION_INITFILE = $versionInit
+          $env:FEATOOL_CONTRACT_TEST_DIR = Join-Path $env:GITHUB_WORKSPACE 'test'
+          $contractCwd = Join-Path $env:RUNNER_TEMP 'featool-contract-cwd'
+          New-Item -ItemType Directory -Path $contractCwd -Force | Out-Null
+          Push-Location $contractCwd
+          try {
+            octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
+            if ($LASTEXITCODE -ne 0) { throw "FEATool runtime contract failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
