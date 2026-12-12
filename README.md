@@ -198,9 +198,14 @@ X11-compatible display, the host OpenGL implementation, and the host
 
 `util/build_octave_runtime_linux.sh` configures a shared-library Octave build
 with BLAS/LAPACK, SuiteSparse, ARPACK, FFTW, HDF5, Qhull, libcurl, and MEX
-support from the declared hosted build dependencies while disabling Java,
-documentation, FLTK, and ImageMagick integration. The headless profile also
-disables Qt and OpenGL. The builder installs into
+support while disabling Java, documentation, FLTK, and ImageMagick integration.
+The numerical stack continues to use the declared Ubuntu build dependencies.
+libcurl instead comes from a pinned auxiliary prefix built by
+`util/build_manylinux_deps.sh --profile curl`: zlib 1.3.2, OpenSSL 3.0.22,
+and curl 8.23.0 from `util/manylinux-deps.lock`. That curl build retains
+HTTPS, zlib, and `file://` support while disabling PSL, SSH, HTTP/2, IDN,
+Brotli, zstd, LDAP, mail protocols, and other unused protocol backends. The
+headless profile also disables Qt and OpenGL. The builder installs into
 the configured private prefix inside the disposable build container, copies out
 the runtime tree, removes development-only payload, and creates a
 relative launcher that
@@ -225,7 +230,9 @@ symlink targets, build/compiler provenance, exact resolved `dpkg` package
 versions, the host-library allowlist, and the maximum required `GLIBC`,
 `GLIBCXX`, `CXXABI`, and `GCC` symbol versions. The release workflow checks
 that both Linux profiles use the same build baseline and that neither exceeds
-the glibc 2.35 symbol ceiling.
+the glibc 2.35 symbol ceiling. It also requires libcurl, OpenSSL, and zlib to
+resolve from the pinned auxiliary prefix and rejects optional libcurl dependency
+families that the minimal build is configured to exclude.
 
 The workflow validates sparse linear algebra, ARPACK, FFTW, HDF5, Qhull
 geometry, libcurl URL I/O, JSON support, and an externally compiled MEX probe

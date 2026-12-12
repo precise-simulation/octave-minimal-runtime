@@ -35,8 +35,10 @@ on:
       - main
     paths:
       - .github/workflows/build-linux-runtime.yml
+      - util/build_manylinux_deps.sh
       - util/build_octave_runtime_linux.sh
       - util/linux_runtime_tool.py
+      - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
       - setup-linux/**
@@ -44,8 +46,10 @@ on:
   pull_request:
     paths:
       - .github/workflows/build-linux-runtime.yml
+      - util/build_manylinux_deps.sh
       - util/build_octave_runtime_linux.sh
       - util/linux_runtime_tool.py
+      - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
       - setup-linux/**
@@ -66,6 +70,7 @@ env:
   OCTAVE_SHA256: ${{ inputs.octave_sha256 || '2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1' }}
   BUILD_IMAGE: ubuntu:22.04@sha256:b682e31336cc8e0a73ed91ab32b7a95e32591c5ff09994490a20accf9b3600f9
   GLIBC_BASELINE: '2.35'
+  BUILD_GCC_MAJOR: '11'
   SOURCE_DATE_EPOCH: '1780272000'
 
 jobs:
@@ -95,6 +100,7 @@ jobs:
             bison \
             build-essential \
             ca-certificates \
+            cmake \
             curl \
             file \
             flex \
@@ -102,7 +108,6 @@ jobs:
             git \
             libarpack2-dev \
             libblas-dev \
-            libcurl4-openssl-dev \
             libfftw3-dev \
             libhdf5-dev \
             liblapack-dev \
@@ -145,6 +150,75 @@ jobs:
           gfortran --version | sed -n '1p'
           ld --version | sed -n '1p'
 
+      - name: Build pinned minimal curl dependency prefix
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sources="$RUNNER_TEMP/linux-curl-sources"
+          prefix="/opt/featool-curl"
+          work_dir="$RUNNER_TEMP/linux-curl-build"
+          evidence="$RUNNER_TEMP/linux-curl-evidence"
+          rm -rf "$prefix"
+          mkdir -p "$sources" "$prefix" "$work_dir" "$evidence"
+
+          while IFS=$'\t' read -r name version filename digest url; do
+            [[ -z "$name" || "$name" == \#* ]] && continue
+            case "$name" in
+              zlib|openssl|curl) ;;
+              *) continue ;;
+            esac
+            archive="$sources/$filename"
+            /usr/bin/curl --fail --location --retry 4 --output "$archive" "$url"
+            printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
+          done < ./util/manylinux-deps.lock
+
+          bash ./util/build_manylinux_deps.sh \
+            --source-dir "$sources" \
+            --lock-file ./util/manylinux-deps.lock \
+            --prefix "$prefix" \
+            --work-dir "$work_dir" \
+            --evidence-dir "$evidence" \
+            --profile curl \
+            --expected-glibc "$GLIBC_BASELINE" \
+            --expected-gcc-major "$BUILD_GCC_MAJOR"
+
+          test -f "$prefix/include/curl/curl.h"
+          test -x "$prefix/bin/curl-config"
+          test -x "$prefix/bin/openssl"
+          test "$("$prefix/bin/curl-config" --version)" = 'libcurl 8.23.0'
+          test "$("$prefix/bin/curl-config" --ssl-backends)" = 'OpenSSL'
+
+          protocols="$("$prefix/bin/curl-config" --protocols | tr '[:upper:]' '[:lower:]' | sed '/^[[:space:]]*$/d' | LC_ALL=C sort)"
+          expected_protocols="$(printf '%s\n' file ftp ftps http https | LC_ALL=C sort)"
+          if [[ "$protocols" != "$expected_protocols" ]]; then
+            printf 'error: private curl protocol set differs from contract\nexpected:\n%s\nactual:\n%s\n' \
+              "$expected_protocols" "$protocols" >&2
+            exit 1
+          fi
+
+          features="$("$prefix/bin/curl-config" --features | tr '[:upper:]' '[:lower:]' | sed '/^[[:space:]]*$/d' | LC_ALL=C sort)"
+          for required_feature in libz ssl; do
+            if ! grep -Fx "$required_feature" <<<"$features" >/dev/null; then
+              printf 'error: private curl is missing required feature %s\n%s\n' \
+                "$required_feature" "$features" >&2
+              exit 1
+            fi
+          done
+          for forbidden_feature in brotli http2 idn psl zstd; do
+            if grep -Fx "$forbidden_feature" <<<"$features" >/dev/null; then
+              printf 'error: private curl unexpectedly enabled feature %s\n%s\n' \
+                "$forbidden_feature" "$features" >&2
+              exit 1
+            fi
+          done
+          {
+            printf 'protocols:\n%s\n' "$protocols"
+            printf 'features:\n%s\n' "$features"
+            printf 'ssl_backends:\n%s\n' "$("$prefix/bin/curl-config" --ssl-backends)"
+          } > "$evidence/curl-capabilities.txt"
+          printf 'LINUX_CURL_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
+          printf 'LINUX_CURL_EVIDENCE=%s\n' "$evidence" >> "$GITHUB_ENV"
+
       - name: Download and verify GNU Octave source
         shell: bash
         run: |
@@ -181,6 +255,8 @@ jobs:
             --build-image "$BUILD_IMAGE" \
             --glibc-baseline "$GLIBC_BASELINE" \
             --expected-build-glibc "$GLIBC_BASELINE" \
+            --expected-gcc-major "$BUILD_GCC_MAJOR" \
+            --curl-prefix "$LINUX_CURL_PREFIX" \
             --validate "${profile_args[@]}"
           printf 'LINUX_RUNTIME=%s\n' "$runtime_dir" >> "$GITHUB_ENV"
           printf 'LINUX_BUILD_DIR=%s\n' "$build_dir" >> "$GITHUB_ENV"
@@ -194,6 +270,36 @@ jobs:
             --octave-version "$OCTAVE_VERSION" \
             --expected-profile "$RUNTIME_PROFILE" \
             --smoke
+          python3 - "$LINUX_RUNTIME/runtime-manifest.json" "$LINUX_CURL_PREFIX" <<'PY'
+          import json
+          import os
+          import sys
+
+          manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+          prefix = os.path.realpath(sys.argv[2])
+          provenance = {
+              item["soname"]: item
+              for item in manifest["runtime_dependency_provenance"]
+          }
+          for soname in ("libcurl.so.4", "libssl.so.3", "libcrypto.so.3", "libz.so.1"):
+              item = provenance.get(soname)
+              if item is None:
+                  raise SystemExit(f"private curl dependency is missing: {soname}")
+              source = os.path.realpath(item["source_path"])
+              if item.get("search_tier") != "dependency-prefix" or not source.startswith(prefix + os.sep):
+                  raise SystemExit(f"{soname} did not come from the private curl prefix: {item}")
+          print("LINUX_PRIVATE_CURL_PROVENANCE=pass")
+          PY
+          curl_library="$(find "$LINUX_RUNTIME/lib/runtime-deps" -maxdepth 1 -type f -name 'libcurl.so*' -print -quit)"
+          test -n "$curl_library"
+          curl_needed="$(readelf -d --wide "$curl_library" | sed -n 's/.*Shared library: \[\([^]]*\)\].*/\1/p')"
+          for forbidden in libpsl libssh2 libnghttp2 libidn2 libbrotlidec libbrotlicommon libzstd; do
+            if grep -F "$forbidden" <<<"$curl_needed" >/dev/null; then
+              printf 'error: private libcurl unexpectedly depends on %s\n%s\n' "$forbidden" "$curl_needed" >&2
+              exit 1
+            fi
+          done
+          printf 'LINUX_PRIVATE_CURL_NEEDED=pass\n'
 
       - name: Create metadata-preserving runtime archive
         shell: bash
@@ -241,6 +347,8 @@ jobs:
             "$output/octave-$OCTAVE_VERSION-linux-configure.txt"
           cp "$RUNNER_TEMP/linux-build-packages.txt" \
             "$output/linux-build-packages.txt"
+          mkdir -p "$output/linux-curl-evidence"
+          cp -a "$LINUX_CURL_EVIDENCE/." "$output/linux-curl-evidence/"
 
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
@@ -268,6 +376,7 @@ jobs:
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
             artifacts/octave-${{ env.OCTAVE_VERSION }}-linux-configure.txt
             artifacts/linux-build-packages.txt
+            artifacts/linux-curl-evidence/
           if-no-files-found: error
           compression-level: 0
           overwrite: true
