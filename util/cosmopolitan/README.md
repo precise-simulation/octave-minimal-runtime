@@ -42,3 +42,11 @@ is not requested. Cosmopolitan does not provide `sys/shm.h`, so
 and affinity code, and makes the unused Linux NUMA placement helpers no-ops via
 `NO_NUMA_SYSCALLS`. It uses the native host C compiler only for OpenBLAS build
 helpers; all library and probe objects are still compiled with Cosmopolitan.
+
+`build_suitesparse_probe.sh` reuses that exact Cosmopolitan OpenBLAS archive and
+builds SuiteSparse 7.14.1 with only the dependency chain needed by UMFPACK:
+`SuiteSparse_config`, AMD, and UMFPACK. Shared libraries, CHOLMOD, Fortran,
+OpenMP, CUDA, Python, and SuiteSparse demos are disabled. A 2-by-2 sparse solve
+is then linked entirely from those static libraries and OpenBLAS into
+`umfpack-probe.com`; the probe must recover `[0.4; 0.6]` from the same matrix
+used by the LAPACK check.

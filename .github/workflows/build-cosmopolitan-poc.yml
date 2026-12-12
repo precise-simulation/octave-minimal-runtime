@@ -118,6 +118,12 @@ jobs:
           set -euo pipefail
           bash util/cosmopolitan/build_openblas_probe.sh "$RUNNER_TEMP/cosmopolitan-openblas"
 
+      - name: Build and run minimum SuiteSparse UMFPACK probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_suitesparse_probe.sh "$RUNNER_TEMP/cosmopolitan-openblas"
+
       - name: Upload OpenBLAS probe and evidence
         uses: actions/upload-artifact@v7
         with:
@@ -140,23 +146,38 @@ jobs:
           name: cosmopolitan-poc-x86_64-openblas
           path: ${{ runner.temp }}/cosmopolitan-openblas
 
-      - name: Verify and run OpenBLAS BLAS probe on Windows
+      - name: Verify and run numerical probes on Windows
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-openblas'
           $out = Join-Path $root 'out'
-          $ape = Join-Path $out 'openblas-blas-probe.com'
-          $checksumFile = Join-Path $out 'openblas-blas-probe.com.sha256'
-          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
-          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "OpenBLAS probe SHA-256 mismatch: expected $expected, got $actual"
-          }
+          $probes = @(
+            @{ File = 'openblas-blas-probe.com'; ExpectedOutput = 'COSMOPOLITAN_OPENBLAS_BLAS=pass'; Label = 'OPENBLAS_BLAS' },
+            @{ File = 'openblas-lapack-probe.com'; ExpectedOutput = 'COSMOPOLITAN_OPENBLAS_LAPACK=pass'; Label = 'OPENBLAS_LAPACK' },
+            @{ File = 'umfpack-probe.com'; ExpectedOutput = 'COSMOPOLITAN_UMFPACK=pass'; Label = 'UMFPACK' }
+          )
 
-          $output = @(& $ape 2>&1)
-          $output | ForEach-Object { Write-Host $_ }
-          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_OPENBLAS_BLAS=pass') {
-            throw "Unexpected OpenBLAS BLAS probe output: $($output -join ' | ')"
+          foreach ($probe in $probes) {
+            $ape = Join-Path $out $probe.File
+            $checksumFile = $ape + '.sha256'
+            if (-not (Test-Path -LiteralPath $ape -PathType Leaf)) {
+              throw "Numerical probe is missing: $ape"
+            }
+            if (-not (Test-Path -LiteralPath $checksumFile -PathType Leaf)) {
+              throw "Numerical probe checksum is missing: $checksumFile"
+            }
+
+            $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "$($probe.Label) SHA-256 mismatch: expected $expected, got $actual"
+            }
+
+            $output = @(& $ape 2>&1)
+            $output | ForEach-Object { Write-Host $_ }
+            if (($output -join "`n").Trim() -ne $probe.ExpectedOutput) {
+              throw "Unexpected $($probe.Label) output: $($output -join ' | ')"
+            }
+            Write-Host "WINDOWS_COSMOPOLITAN_$($probe.Label)=pass sha256=$actual"
           }
-          Write-Host "WINDOWS_COSMOPOLITAN_OPENBLAS_BLAS=pass sha256=$actual"
