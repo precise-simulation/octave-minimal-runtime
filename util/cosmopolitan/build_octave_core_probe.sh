@@ -384,6 +384,7 @@ export OCTAVE_CLI_LTLDFLAGS="-all-static"
 export lt_cv_prog_compiler_pic_F77=
 export lt_cv_prog_compiler_pic_works_F77=yes
 export lt_cv_prog_compiler_static_works_F77=yes
+export lt_cv_prog_compiler_c_o_F77=yes
 
 configure_args=(
   --prefix=/opt/octave-cosmopolitan
@@ -576,6 +577,7 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'flibs=%s\n' "$FLIBS"
   printf 'libtool_f77_pic_cache=%s\n' "$lt_cv_prog_compiler_pic_F77"
   printf 'libtool_f77_static_works_cache=%s\n' "$lt_cv_prog_compiler_static_works_F77"
+  printf 'libtool_f77_c_o_cache=%s\n' "$lt_cv_prog_compiler_c_o_F77"
   printf 'f2c_char_arg_len_type=int\n'
   printf 'jobs=%s\n' "$jobs"
 } > "$evidence_dir/octave-core-probe.txt"
