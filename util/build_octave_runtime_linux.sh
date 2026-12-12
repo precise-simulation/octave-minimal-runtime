@@ -10,7 +10,7 @@ Usage: build_octave_runtime_linux.sh \
   --source-dir DIR --build-dir DIR --destination DIR \
   --source-archive NAME --source-sha256 SHA256 \
   --build-image IMAGE --glibc-baseline VERSION \
-  [--dependency-prefix DIR] [--python COMMAND] \
+  [--dependency-prefix DIR] [--curl-prefix DIR] [--python COMMAND] \
   [--expected-build-glibc VERSION] [--expected-gcc-major N] \
   [--jobs N] [--graphics-support] [--validate]
 
@@ -28,6 +28,7 @@ source_sha256=""
 build_image=""
 glibc_baseline=""
 dependency_prefix=""
+curl_prefix=""
 python_command="python3"
 expected_build_glibc=""
 expected_gcc_major=""
@@ -45,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --build-image) build_image="$2"; shift 2 ;;
     --glibc-baseline) glibc_baseline="$2"; shift 2 ;;
     --dependency-prefix) dependency_prefix="$2"; shift 2 ;;
+    --curl-prefix) curl_prefix="$2"; shift 2 ;;
     --python) python_command="$2"; shift 2 ;;
     --expected-build-glibc) expected_build_glibc="$2"; shift 2 ;;
     --expected-gcc-major) expected_gcc_major="$2"; shift 2 ;;
@@ -100,6 +102,25 @@ if [[ -n "$dependency_prefix" ]]; then
   fi
   if [[ ! -d "$dependency_prefix/lib" ]] && [[ ! -d "$dependency_prefix/lib64" ]]; then
     printf 'error: dependency prefix library directories are missing: %s\n' "$dependency_prefix" >&2
+    exit 1
+  fi
+fi
+if [[ -n "$curl_prefix" ]]; then
+  curl_prefix="$(realpath "$curl_prefix")"
+  if [[ -n "$dependency_prefix" ]]; then
+    printf 'error: --curl-prefix cannot be combined with --dependency-prefix\n' >&2
+    exit 2
+  fi
+  if [[ ! -f "$curl_prefix/include/curl/curl.h" ]]; then
+    printf 'error: curl prefix header is missing: %s/include/curl/curl.h\n' "$curl_prefix" >&2
+    exit 1
+  fi
+  if [[ ! -x "$curl_prefix/bin/curl-config" || ! -x "$curl_prefix/bin/openssl" ]]; then
+    printf 'error: curl prefix tools are incomplete: %s\n' "$curl_prefix/bin" >&2
+    exit 1
+  fi
+  if [[ ! -d "$curl_prefix/lib" ]] && [[ ! -d "$curl_prefix/lib64" ]]; then
+    printf 'error: curl prefix library directories are missing: %s\n' "$curl_prefix" >&2
     exit 1
   fi
 fi
@@ -212,6 +233,48 @@ if [[ -n "$dependency_prefix" ]]; then
 else
   export CPPFLAGS="${CPPFLAGS:-} -I/usr/include/hdf5/serial -I/usr/include/suitesparse"
   export LDFLAGS="${LDFLAGS:-} -L/usr/lib/x86_64-linux-gnu/hdf5/serial"
+  if [[ -n "$curl_prefix" ]]; then
+    curl_pc_source=""
+    for candidate in \
+      "$curl_prefix/lib/pkgconfig/libcurl.pc" \
+      "$curl_prefix/lib64/pkgconfig/libcurl.pc" \
+      "$curl_prefix/share/pkgconfig/libcurl.pc"; do
+      if [[ -f "$candidate" ]]; then
+        curl_pc_source="$candidate"
+        break
+      fi
+    done
+    if [[ -z "$curl_pc_source" ]]; then
+      printf 'error: private curl pkg-config metadata is missing below %s\n' "$curl_prefix" >&2
+      exit 1
+    fi
+    curl_pkgconfig_dir="${curl_prefix%/}.pkgconfig"
+    rm -rf "$curl_pkgconfig_dir"
+    mkdir -p "$curl_pkgconfig_dir"
+    cp "$curl_pc_source" "$curl_pkgconfig_dir/libcurl.pc"
+
+    # Octave's OCTAVE_CHECK_LIB macro uses pkg-config independently for zlib,
+    # HDF5, and curl.  Exposing the full private prefix here would also replace
+    # zlib during the HDF5 probe and can disable otherwise valid system HDF5.
+    # Shadow only libcurl.pc while leaving all other dependency metadata on the
+    # Ubuntu system search path.
+    unset PKG_CONFIG_LIBDIR
+    export PKG_CONFIG_PATH="$curl_pkgconfig_dir"
+    export CURL_CPPFLAGS="-I$curl_prefix/include"
+    export CURL_LDFLAGS="-L$curl_prefix/lib -L$curl_prefix/lib64 -Wl,-rpath-link,$curl_prefix/lib -Wl,-rpath-link,$curl_prefix/lib64"
+    curl_pkg_prefix="$(pkg-config --variable=prefix libcurl)"
+    curl_pkg_version="$(pkg-config --modversion libcurl)"
+    curl_config_version="$("$curl_prefix/bin/curl-config" --version)"
+    if [[ "$(realpath "$curl_pkg_prefix")" != "$curl_prefix" ]]; then
+      printf 'error: pkg-config selected libcurl outside the private prefix: %s\n' "$curl_pkg_prefix" >&2
+      exit 1
+    fi
+    if [[ "$curl_config_version" != "libcurl $curl_pkg_version" ]]; then
+      printf 'error: curl-config/pkg-config version mismatch: %s vs %s\n' \
+        "$curl_config_version" "$curl_pkg_version" >&2
+      exit 1
+    fi
+  fi
 fi
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1780272000}"
 export TZ="UTC"
@@ -229,6 +292,11 @@ printf 'gfortran_version=%s\n' "$gfortran_version"
 printf 'python=%s\n' "$(command -v "$python_command")"
 "$python_command" --version
 printf 'dependency_prefix=%s\n' "${dependency_prefix:-none}"
+printf 'curl_prefix=%s\n' "${curl_prefix:-none}"
+if [[ -n "$curl_prefix" ]]; then
+  printf 'curl_pkg_config_prefix=%s\n' "$curl_pkg_prefix"
+  printf 'curl_pkg_config_version=%s\n' "$curl_pkg_version"
+fi
 printf 'source_dir=%s\n' "$source_dir"
 printf 'canonical_source_dir=%s\n' "$canonical_source_dir"
 printf 'build_dir=%s\n' "$build_dir"
@@ -236,6 +304,15 @@ printf 'destination=%s\n' "$destination"
 
 pushd "$object_dir" >/dev/null
 "$canonical_source_dir/configure" "${configure_args[@]}" 2>&1 | tee "$build_dir/configure.out"
+if ! grep -Eq '^[[:space:]]*HDF5 libraries:[[:space:]]+[^[:space:]]' "$build_dir/configure.out"; then
+  printf 'error: Octave configure did not enable HDF5\n' >&2
+  exit 1
+fi
+if [[ -n "$curl_prefix" ]] &&
+   ! grep -Eq '^[[:space:]]*CURL libraries:[[:space:]]+[^[:space:]]' "$build_dir/configure.out"; then
+  printf 'error: Octave configure did not enable cURL\n' >&2
+  exit 1
+fi
 if [[ "$graphics_support" -eq 1 ]] &&
    ! grep -Eq '^[[:space:]]*Build Octave Qt GUI:[[:space:]]+yes' "$build_dir/configure.out"; then
   printf 'error: Octave configure did not enable Qt\n' >&2
@@ -277,6 +354,9 @@ EOF
 install_ld_path="$(find "$install_root/lib" -type d -print | paste -sd: -)"
 if [[ -n "$dependency_prefix" ]]; then
   install_ld_path="$install_ld_path:$dependency_prefix/lib:$dependency_prefix/lib64"
+fi
+if [[ -n "$curl_prefix" ]]; then
+  install_ld_path="$install_ld_path:$curl_prefix/lib:$curl_prefix/lib64"
 fi
 if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
   install_ld_path="$install_ld_path:$LD_LIBRARY_PATH"
@@ -408,6 +488,9 @@ runtime_prepare_args=(
 if [[ -n "$dependency_prefix" ]]; then
   runtime_prepare_args+=(--dependency-prefix "$dependency_prefix")
 fi
+if [[ -n "$curl_prefix" ]]; then
+  runtime_prepare_args+=(--dependency-prefix "$curl_prefix")
+fi
 "$python_command" "${runtime_prepare_args[@]}"
 
 if [[ "$validate" -eq 1 ]]; then
@@ -434,9 +517,13 @@ if [[ "$validate" -eq 1 ]]; then
 
   tls_probe_dir="$build_dir/tls-probe"
   mkdir -p "$tls_probe_dir"
-  if [[ -n "$dependency_prefix" ]]; then
-    openssl_command="$dependency_prefix/bin/openssl"
-    openssl_env="$dependency_prefix/lib:$dependency_prefix/lib64:${LD_LIBRARY_PATH:-}"
+  tls_dependency_prefix="$dependency_prefix"
+  if [[ -n "$curl_prefix" ]]; then
+    tls_dependency_prefix="$curl_prefix"
+  fi
+  if [[ -n "$tls_dependency_prefix" ]]; then
+    openssl_command="$tls_dependency_prefix/bin/openssl"
+    openssl_env="$tls_dependency_prefix/lib:$tls_dependency_prefix/lib64:${LD_LIBRARY_PATH:-}"
     if [[ ! -x "$openssl_command" ]]; then
       printf 'error: HTTPS validation requires the private OpenSSL command: %s\n' "$openssl_command" >&2
       exit 1

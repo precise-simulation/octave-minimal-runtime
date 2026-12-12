@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-EXPECTED_GLIBC="2.17"
-EXPECTED_GCC_MAJOR="10"
+DEFAULT_EXPECTED_GLIBC="2.17"
+DEFAULT_EXPECTED_GCC_MAJOR="10"
 
 usage() {
   cat <<'EOF'
 Usage: build_manylinux_deps.sh \
   --source-dir DIR --lock-file FILE --prefix DIR --work-dir DIR \
-  --evidence-dir DIR [--jobs N]
+  --evidence-dir DIR [--profile full|curl] \
+  [--expected-glibc VERSION] [--expected-gcc-major N] [--jobs N]
 
 Build the pinned native dependency stack for the FEATool GNU Octave runtime.
 Source archives must already exist in --source-dir and match the SHA-256 values
-in --lock-file.  This script does not download source code.
+in --lock-file.  This script does not download source code.  The curl profile
+builds only zlib, OpenSSL, and libcurl for use as an auxiliary runtime prefix.
 EOF
 }
 
@@ -21,6 +23,9 @@ lock_file=""
 prefix=""
 work_dir=""
 evidence_dir=""
+dependency_profile="full"
+expected_glibc="$DEFAULT_EXPECTED_GLIBC"
+expected_gcc_major="$DEFAULT_EXPECTED_GCC_MAJOR"
 jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
 
 while [[ $# -gt 0 ]]; do
@@ -30,6 +35,9 @@ while [[ $# -gt 0 ]]; do
     --prefix) prefix="$2"; shift 2 ;;
     --work-dir) work_dir="$2"; shift 2 ;;
     --evidence-dir) evidence_dir="$2"; shift 2 ;;
+    --profile) dependency_profile="$2"; shift 2 ;;
+    --expected-glibc) expected_glibc="$2"; shift 2 ;;
+    --expected-gcc-major) expected_gcc_major="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -43,6 +51,19 @@ for required_name in source_dir lock_file prefix work_dir evidence_dir; do
     exit 2
   fi
 done
+
+case "$dependency_profile" in
+  full|curl) ;;
+  *) printf 'error: --profile must be full or curl: %s\n' "$dependency_profile" >&2; exit 2 ;;
+esac
+if [[ ! "$expected_glibc" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  printf 'error: invalid --expected-glibc: %s\n' "$expected_glibc" >&2
+  exit 2
+fi
+if [[ ! "$expected_gcc_major" =~ ^[0-9]+$ ]]; then
+  printf 'error: invalid --expected-gcc-major: %s\n' "$expected_gcc_major" >&2
+  exit 2
+fi
 
 for command_name in bash cmake gcc g++ gfortran getconf ld make objdump patchelf perl pkg-config readelf realpath sha256sum tar xz; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
@@ -79,12 +100,12 @@ mkdir -p "$prefix" "$work_dir" "$evidence_dir"
 glibc_version="$(getconf GNU_LIBC_VERSION)"
 glibc_version="${glibc_version#glibc }"
 gcc_version="$(gcc -dumpfullversion -dumpversion)"
-if [[ "$glibc_version" != "$EXPECTED_GLIBC" ]]; then
-  printf 'error: expected glibc %s, found %s\n' "$EXPECTED_GLIBC" "$glibc_version" >&2
+if [[ "$glibc_version" != "$expected_glibc" ]]; then
+  printf 'error: expected glibc %s, found %s\n' "$expected_glibc" "$glibc_version" >&2
   exit 1
 fi
-if [[ "${gcc_version%%.*}" != "$EXPECTED_GCC_MAJOR" ]]; then
-  printf 'error: expected GCC major %s, found %s\n' "$EXPECTED_GCC_MAJOR" "$gcc_version" >&2
+if [[ "${gcc_version%%.*}" != "$expected_gcc_major" ]]; then
+  printf 'error: expected GCC major %s, found %s\n' "$expected_gcc_major" "$gcc_version" >&2
   exit 1
 fi
 
@@ -117,10 +138,14 @@ while IFS=$'\t' read -r name version filename digest url; do
   dep_url["$name"]="$url"
 done < "$lock_file"
 
-dependencies=(
-  zlib openssl ncurses readline pcre2 hdf5 qhull libtool rapidjson fast-float
-  openblas fftw suitesparse arpack-ng curl
-)
+if [[ "$dependency_profile" == curl ]]; then
+  dependencies=(zlib openssl curl)
+else
+  dependencies=(
+    zlib openssl ncurses readline pcre2 hdf5 qhull libtool rapidjson fast-float
+    openblas fftw suitesparse arpack-ng curl
+  )
+fi
 
 for name in "${dependencies[@]}"; do
   if [[ -z "${dep_filename[$name]:-}" ]]; then
@@ -136,6 +161,9 @@ for name in "${dependencies[@]}"; do
 done
 
 {
+  printf 'profile=%s\n' "$dependency_profile"
+  printf 'expected_glibc=%s\n' "$expected_glibc"
+  printf 'expected_gcc_major=%s\n' "$expected_gcc_major"
   printf 'glibc=%s\n' "$glibc_version"
   gcc --version | sed -n '1p'
   g++ --version | sed -n '1p'
@@ -527,6 +555,8 @@ build_curl() {
     -DUSE_NGHTTP2=OFF \
     -DUSE_NGTCP2=OFF \
     -DUSE_QUICHE=OFF \
+    -DCURL_DISABLE_IPFS=ON \
+    -DCURL_DISABLE_WEBSOCKETS=ON \
     -DCURL_DISABLE_LDAP=ON \
     -DCURL_DISABLE_LDAPS=ON \
     -DCURL_DISABLE_RTSP=ON \
@@ -656,8 +686,8 @@ while IFS= read -r -d '' candidate; do
   done
 done < <(find "$prefix" -type f -print0)
 
-if [[ -n "$max_glibc" ]] && [[ "$(printf '%s\n%s\n' "$EXPECTED_GLIBC" "$max_glibc" | sort -V | tail -n 1)" != "$EXPECTED_GLIBC" ]]; then
-  printf 'error: dependency prefix requires GLIBC_%s, exceeding GLIBC_%s\n' "$max_glibc" "$EXPECTED_GLIBC" >&2
+if [[ -n "$max_glibc" ]] && [[ "$(printf '%s\n%s\n' "$expected_glibc" "$max_glibc" | sort -V | tail -n 1)" != "$expected_glibc" ]]; then
+  printf 'error: dependency prefix requires GLIBC_%s, exceeding GLIBC_%s\n' "$max_glibc" "$expected_glibc" >&2
   exit 1
 fi
 
