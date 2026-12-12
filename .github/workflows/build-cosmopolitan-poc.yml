@@ -181,3 +181,60 @@ jobs:
             }
             Write-Host "WINDOWS_COSMOPOLITAN_$($probe.Label)=pass sha256=$actual"
           }
+
+  f2c-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run f2c Fortran probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_f2c_probe.sh "$RUNNER_TEMP/cosmopolitan-f2c"
+
+      - name: Upload f2c probe and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: |
+            ${{ runner.temp }}/cosmopolitan-f2c/out/**
+            ${{ runner.temp }}/cosmopolitan-f2c/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-f2c-windows:
+    needs: f2c-probe
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built f2c probe
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-f2c
+
+      - name: Verify and run f2c probe on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-f2c'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'f2c-probe.com'
+          $checksumFile = $ape + '.sha256'
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "f2c probe SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_F2C=pass') {
+            throw "Unexpected f2c probe output: $($output -join ' | ')"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
