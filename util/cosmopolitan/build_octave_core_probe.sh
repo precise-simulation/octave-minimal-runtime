@@ -378,6 +378,7 @@ configure_args=(
   --disable-readline
   --disable-rapidjson
   --without-qt
+  --without-x
   --without-opengl
   --without-fltk
   --without-qhull_r
@@ -426,7 +427,7 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 )
 
 {
-  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|DL_LIBS)[[:space:]]*=' \
+  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
@@ -438,6 +439,15 @@ grep -Eq '^STATIC_LIBS[[:space:]]*=[[:space:]]*yes$' "$octave_build_dir/Makefile
   || { echo "Octave configure did not preserve STATIC_LIBS=yes" >&2; exit 1; }
 grep -Fq "FLIBS = $libf2c -lm" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the target-only FLIBS value" >&2; exit 1; }
+grep -Eq '^X11_LIBS[[:space:]]*=[[:space:]]*$' "$octave_build_dir/Makefile" \
+  || { echo "Octave configure unexpectedly retained X11 link dependencies" >&2; exit 1; }
+if grep -E '^(GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
+    "$octave_build_dir/Makefile" | grep -Eq '(^|[[:space:]])-L/usr|/usr/(lib|local)|\.so([[:space:]]|$)|-lX(11|ext)'; then
+  echo "Octave configure leaked host library paths into the static target link" >&2
+  grep -E '^(GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
+    "$octave_build_dir/Makefile" >&2
+  exit 1
+fi
 if grep -Eq '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' "$octave_build_dir/config.h"; then
   echo "Octave static configure unexpectedly enabled a dynamic-loader API" >&2
   exit 1
