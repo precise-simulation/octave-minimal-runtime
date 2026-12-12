@@ -240,6 +240,9 @@ jobs:
           Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
 
   octave-core-probe:
+    needs:
+      - openblas-probe
+      - f2c-probe
     runs-on: ubuntu-24.04
     timeout-minutes: 120
 
@@ -247,10 +250,24 @@ jobs:
       - name: Check out runtime builder
         uses: actions/checkout@v7
 
+      - name: Download qualified OpenBLAS build product
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/openblas
+
+      - name: Download qualified f2c build products
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/f2c
+
       - name: Configure and build static Octave core
         shell: bash
         run: |
           set -euo pipefail
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-octave-inputs/f2c/out/integration"
           bash util/cosmopolitan/build_octave_core_probe.sh "$RUNNER_TEMP/cosmopolitan-octave-core"
 
       - name: Upload Octave core probe and evidence

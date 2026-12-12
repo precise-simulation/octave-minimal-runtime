@@ -64,11 +64,14 @@ adaptation recommended by Netlib's `libf2c` README and uses `int` for f2c's
 default INTEGER/logical/length typedefs. A small Fortran power function is then
 translated, linked with `libf2c`, and executed as `f2c-probe.com`.
 
-`build_octave_core_probe.sh` is the first Milestone 2 build. It reuses the
-qualified Cosmopolitan OpenBLAS procedure and f2c path, builds the repository-
-pinned PCRE2 10.49 as a static Unicode library, and configures the pinned Octave
-11.3.0 source with shared libraries, dynamic module loading, GUI support, and
-nearly all optional external libraries disabled. The accompanying
+`build_octave_core_probe.sh` is the first Milestone 2 build. The hosted workflow
+first qualifies OpenBLAS/C-LAPACK and f2c independently, then publishes the
+exact static library, host translator/driver, target `libf2c.a`, and `f2c.h` as
+artifacts. The Octave job consumes those build products instead of rebuilding
+them, bootstraps only the pinned Cosmopolitan compiler, builds repository-pinned
+PCRE2 10.49 as a static Unicode library, and configures the pinned Octave 11.3.0
+source with shared libraries, dynamic module loading, GUI support, and nearly
+all optional external libraries disabled. The accompanying
 `octave-11.3.0-static-cosmopolitan.patch` documents the only intended upstream
 source changes at this stage: permit static-only libraries and make the
 configure-time dynamic-loader requirement conditional on a shared build. The
@@ -101,12 +104,12 @@ X11 is explicitly disabled and `X11_LIBS` must remain empty. The major aggregate
 link-dependency variables are also retained as evidence and rejected if they
 contain host `/usr` library paths, shared-library suffixes, or X11 libraries.
 
-The composite Octave probe caps its OpenBLAS, PCRE2, and Octave build phases at
-two parallel jobs. A prior hosted run lost runner communication while the heavy
-dependency build was active, so this probe deliberately leaves CPU and memory
-headroom for the GitHub Actions runner agent. `build_openblas_probe.sh` still
-uses the online CPU count by default for its independent qualification job, but
-accepts `COSMO_JOBS` so the composite build can apply the conservative cap.
+The Octave probe caps PCRE2 and Octave builds at two parallel jobs. Earlier
+composite runs spent roughly eight minutes rebuilding OpenBLAS before Octave's
+configure phase and were terminated by the hosted runner before a useful
+configure diagnostic was produced. Reusing the already-qualified dependency
+artifacts removes that duplicate heavy phase while preserving the exact library
+bytes that passed the Linux and Windows numerical gates.
 
 After configure, the core probe also compiles Octave's bundled `d1mach.f`
 through the generated `libtool --tag=F77` driver before starting the full core

@@ -170,6 +170,12 @@ fi
 
 sha256sum "$blas_ape" > "$output_dir/openblas-blas-probe.com.sha256"
 sha256sum "$output_dir/openblas-lapack-probe.com" > "$output_dir/openblas-lapack-probe.com.sha256"
+mkdir -p "$output_dir/integration"
+cp "$openblas_library" "$output_dir/integration/libopenblas.a"
+(
+  cd "$output_dir/integration"
+  sha256sum libopenblas.a > libopenblas.a.sha256
+)
 
 {
   printf 'name=%s\n' "$dependency_name"
