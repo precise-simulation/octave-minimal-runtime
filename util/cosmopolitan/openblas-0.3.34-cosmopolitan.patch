@@ -1,0 +1,24 @@
+--- a/driver/others/memory.c
++++ b/driver/others/memory.c
+@@ -143,9 +143,9 @@
+ #if !defined(OS_WINDOWS) || defined(OS_CYGWIN_NT)
+ #include <sys/mman.h>
+ #ifndef NO_SYSV_IPC
+ #include <sys/shm.h>
+-#endif
+ #include <sys/ipc.h>
++#endif
+ #endif
+ 
+ #include <sys/types.h>
+@@ -1724,9 +1724,9 @@
+ #if (!defined(OS_WINDOWS) || defined(OS_CYGWIN_NT)) && !defined(OS_EMBEDDED)
+ #include <sys/mman.h>
+ #ifndef NO_SYSV_IPC
+ #include <sys/shm.h>
+-#endif
+ #include <sys/ipc.h>
++#endif
+ #endif
+ 
+ #include <sys/types.h>

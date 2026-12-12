@@ -34,3 +34,10 @@ probe, records the defined and undefined symbol surfaces, and checks whether the
 same no-Fortran library exposes the `dgesv_` LAPACK ABI. If `dgesv_` is present,
 the script links and runs a small solve as a second APE; if it is absent, that
 absence is recorded as the result of the OpenBLAS LAPACK feasibility check.
+
+OpenBLAS's Linux path includes SysV IPC headers even when shared-memory allocation
+is not requested. Cosmopolitan does not provide `sys/shm.h`, so
+`openblas-0.3.34-cosmopolitan.patch` makes the existing `NO_SYSV_IPC` guard cover
+`sys/ipc.h` as well. The probe defines `NO_SYSV_IPC`, disables OpenBLAS warm-up
+and affinity code, and uses the native host C compiler only for OpenBLAS build
+helpers; all library and probe objects are still compiled with Cosmopolitan.
