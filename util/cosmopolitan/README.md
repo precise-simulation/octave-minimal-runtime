@@ -25,3 +25,12 @@ bash util/cosmopolitan/build_hello.sh /tmp/featool-cosmopolitan-poc
 
 The output APE and its SHA-256 file are written under `out/`; build evidence is
 written under `evidence/`.
+
+`build_openblas_probe.sh` implements the first numerical dependency spike. It
+uses the repository-pinned OpenBLAS 0.3.34 source with `NOFORTRAN=1`,
+`NO_SHARED=1`, `TARGET=GENERIC`, and threading disabled. The script builds a
+static library with the Cosmopolitan C compiler, links and runs a CBLAS `dgemm`
+probe, records the defined and undefined symbol surfaces, and checks whether the
+same no-Fortran library exposes the `dgesv_` LAPACK ABI. If `dgesv_` is present,
+the script links and runs a small solve as a second APE; if it is absent, that
+absence is recorded as the result of the OpenBLAS LAPACK feasibility check.

@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: $0 WORK_DIR" >&2
+  exit 2
+fi
+
+readonly COSMOPOLITAN_VERSION="5.0.0"
+readonly COSMOCC_ARCHIVE="cosmocc-${COSMOPOLITAN_VERSION}.zip"
+readonly COSMOCC_SHA256="a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+readonly COSMOCC_URL="https://github.com/jart/cosmopolitan/releases/download/${COSMOPOLITAN_VERSION}/${COSMOCC_ARCHIVE}"
+readonly EXPECTED_OPENBLAS_VERSION="0.3.34"
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "$script_dir/../.." && pwd)"
+lock_file="$repo_root/util/manylinux-deps.lock"
+work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
+download_dir="$work_dir/download"
+toolchain_dir="$work_dir/cosmocc"
+source_dir="$work_dir/openblas-source"
+output_dir="$work_dir/out"
+evidence_dir="$work_dir/evidence"
+archive="$download_dir/$COSMOCC_ARCHIVE"
+
+for command_name in awk curl file find grep make nm sha256sum tar unzip; do
+  command -v "$command_name" >/dev/null 2>&1 || {
+    echo "required command is missing: $command_name" >&2
+    exit 1
+  }
+done
+
+lock_line="$(
+  awk -F '\t' '
+    $1 == "openblas" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r dependency_name dependency_version dependency_archive dependency_sha256 dependency_url <<<"$lock_line"
+if [[ "$dependency_name" != openblas || "$dependency_version" != "$EXPECTED_OPENBLAS_VERSION" ]]; then
+  echo "expected openblas $EXPECTED_OPENBLAS_VERSION in $lock_file" >&2
+  exit 1
+fi
+
+rm -rf "$download_dir" "$toolchain_dir" "$source_dir" "$output_dir" "$evidence_dir"
+mkdir -p "$download_dir" "$toolchain_dir" "$source_dir" "$output_dir" "$evidence_dir"
+
+curl --fail --location --retry 5 --retry-all-errors --output "$archive" "$COSMOCC_URL"
+printf '%s  %s\n' "$COSMOCC_SHA256" "$archive" | sha256sum --check --strict
+unzip -q "$archive" -d "$toolchain_dir"
+
+compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
+objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
+for required_file in "$compiler" "$objcopy"; do
+  if [[ ! -x "$required_file" ]]; then
+    echo "expected Cosmopolitan toolchain executable is missing: $required_file" >&2
+    exit 1
+  fi
+done
+
+openblas_archive="$download_dir/$dependency_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$openblas_archive" "$dependency_url"
+printf '%s  %s\n' "$dependency_sha256" "$openblas_archive" | sha256sum --check --strict
+tar -xzf "$openblas_archive" -C "$source_dir" --strip-components=1
+
+export LC_ALL=C
+export SOURCE_DATE_EPOCH=0
+
+jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
+build_options=(
+  "CC=$compiler"
+  "HOSTCC=$compiler"
+  BINARY=64
+  TARGET=GENERIC
+  DYNAMIC_ARCH=0
+  NOFORTRAN=1
+  NO_SHARED=1
+  USE_THREAD=0
+  USE_OPENMP=0
+  NUM_THREADS=1
+  NO_AFFINITY=1
+  INTERFACE64=0
+)
+
+make -C "$source_dir" -j"$jobs" "${build_options[@]}" libs
+
+openblas_library="$(find "$source_dir" -maxdepth 2 -type f -name 'libopenblas*.a' -print -quit)"
+if [[ -z "$openblas_library" || ! -f "$openblas_library" ]]; then
+  echo "OpenBLAS static library was not produced" >&2
+  exit 1
+fi
+
+nm -g --defined-only "$openblas_library" > "$evidence_dir/openblas-defined-symbols.txt"
+nm -u "$openblas_library" > "$evidence_dir/openblas-undefined-symbols.txt"
+
+blas_linked="$work_dir/openblas-blas-probe.dbg"
+blas_ape="$output_dir/openblas-blas-probe.com"
+"$compiler" -Os -mtiny -I"$source_dir" \
+  "$script_dir/openblas_blas_probe.c" "$openblas_library" -lm \
+  -o "$blas_linked"
+"$objcopy" -S -O binary "$blas_linked" "$blas_ape"
+chmod +x "$blas_ape"
+
+blas_output="$($blas_ape)"
+printf '%s\n' "$blas_output"
+if [[ "$blas_output" != "COSMOPOLITAN_OPENBLAS_BLAS=pass" ]]; then
+  echo "unexpected OpenBLAS BLAS probe output: $blas_output" >&2
+  exit 1
+fi
+
+lapack_status="missing"
+if grep -Eq '[[:space:]]dgesv_$' "$evidence_dir/openblas-defined-symbols.txt"; then
+  lapack_linked="$work_dir/openblas-lapack-probe.dbg"
+  lapack_ape="$output_dir/openblas-lapack-probe.com"
+  "$compiler" -Os -mtiny "$script_dir/openblas_lapack_probe.c" \
+    "$openblas_library" -lm -o "$lapack_linked"
+  "$objcopy" -S -O binary "$lapack_linked" "$lapack_ape"
+  chmod +x "$lapack_ape"
+  lapack_output="$($lapack_ape)"
+  printf '%s\n' "$lapack_output"
+  if [[ "$lapack_output" != "COSMOPOLITAN_OPENBLAS_LAPACK=pass" ]]; then
+    echo "unexpected OpenBLAS LAPACK probe output: $lapack_output" >&2
+    exit 1
+  fi
+  lapack_status="pass"
+fi
+
+sha256sum "$blas_ape" > "$output_dir/openblas-blas-probe.com.sha256"
+if [[ -f "$output_dir/openblas-lapack-probe.com" ]]; then
+  sha256sum "$output_dir/openblas-lapack-probe.com" > "$output_dir/openblas-lapack-probe.com.sha256"
+fi
+
+{
+  printf 'name=%s\n' "$dependency_name"
+  printf 'version=%s\n' "$dependency_version"
+  printf 'source_sha256=%s\n' "$dependency_sha256"
+  printf 'source_url=%s\n' "$dependency_url"
+  printf 'build_options=%s\n' "${build_options[*]}"
+  printf 'static_library=%s\n' "$(basename "$openblas_library")"
+  printf 'static_library_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
+  printf 'blas_probe_sha256=%s\n' "$(sha256sum "$blas_ape" | awk '{print $1}')"
+  printf 'lapack_dgesv=%s\n' "$lapack_status"
+  printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
+} > "$evidence_dir/openblas-probe.txt"
+
+file "$openblas_library" "$blas_ape" > "$evidence_dir/openblas-file.txt"
+printf '%s\n' "$blas_output" > "$evidence_dir/openblas-linux-run.txt"
+
+cat "$evidence_dir/openblas-probe.txt"
+cat "$evidence_dir/openblas-file.txt"

@@ -103,3 +103,60 @@ jobs:
           path: ${{ runner.temp }}/cosmopolitan-poc/windows-evidence/**
           if-no-files-found: error
           retention-days: 7
+
+  openblas-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run static OpenBLAS probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_openblas_probe.sh "$RUNNER_TEMP/cosmopolitan-openblas"
+
+      - name: Upload OpenBLAS probe and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: |
+            ${{ runner.temp }}/cosmopolitan-openblas/out/**
+            ${{ runner.temp }}/cosmopolitan-openblas/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-openblas-windows:
+    needs: openblas-probe
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built OpenBLAS probe
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-openblas
+
+      - name: Verify and run OpenBLAS BLAS probe on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-openblas'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'openblas-blas-probe.com'
+          $checksumFile = Join-Path $out 'openblas-blas-probe.com.sha256'
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "OpenBLAS probe SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_OPENBLAS_BLAS=pass') {
+            throw "Unexpected OpenBLAS BLAS probe output: $($output -join ' | ')"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_OPENBLAS_BLAS=pass sha256=$actual"
