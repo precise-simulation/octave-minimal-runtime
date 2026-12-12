@@ -429,6 +429,43 @@ if ($PrunedOctModules.Count -gt 0 -and (Test-Path -LiteralPath $OctModuleRegistr
     Write-Utf8NoBom $OctModuleRegistry (($FilteredRegistryLines -join "`n") + "`n")
 }
 
+# Ship a tiny deterministic MEX module so the archived runtime can prove MEX
+# loading through the public runner shim without requiring a compiler or FEATool
+# source in the downstream test job.  MinGW otherwise stamps DLLs and chooses a
+# variable image base; debug paths also include random mkoctfile temporaries.
+$QualificationDir = Join-Path $RuntimeMingw 'share\featool\qualification'
+$MexSource = Join-Path $RepositoryRoot 'test\fixtures\octave_runtime_mex_probe.c'
+$PackagedMex = Join-Path $QualificationDir 'octave_runtime_mex_probe.mex'
+$Mkoctfile = Join-Path $SourceBin 'mkoctfile.exe'
+if (-not (Test-Path -LiteralPath $MexSource -PathType Leaf)) {
+    throw "MEX qualification source is missing: $MexSource"
+}
+if (-not (Test-Path -LiteralPath $Mkoctfile -PathType Leaf)) {
+    throw "MEX qualification requires the source development tool: $Mkoctfile"
+}
+New-Item -ItemType Directory -Path $QualificationDir -Force | Out-Null
+$BuildPath = $env:PATH
+$BuildOctaveHome = $env:OCTAVE_HOME
+$BuildOctaveExecHome = $env:OCTAVE_EXEC_HOME
+try {
+    $env:PATH = "$SourceBin;$BuildPath"
+    $env:OCTAVE_HOME = $SourceMingw
+    $env:OCTAVE_EXEC_HOME = $SourceMingw
+    & $Mkoctfile --mex -g0 $MexSource `
+        '-Wl,--no-insert-timestamp' `
+        '-Wl,--disable-auto-image-base' `
+        '-Wl,--image-base,0x180000000' `
+        '-Wl,-s' `
+        -o $PackagedMex
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $PackagedMex -PathType Leaf)) {
+        throw "Could not compile deterministic Octave MEX qualification probe"
+    }
+} finally {
+    $env:PATH = $BuildPath
+    $env:OCTAVE_HOME = $BuildOctaveHome
+    $env:OCTAVE_EXEC_HOME = $BuildOctaveExecHome
+}
+
 $PayloadFiles = @(
     Get-ChildItem -LiteralPath $RuntimeMingw -Recurse -File |
         Sort-Object FullName
@@ -608,39 +645,8 @@ exit(0);
         ) 'FEATool production graphics probe'
     }
 
-    $MexSource = Join-Path $ProbeDir 'octave_runtime_mex_probe.c'
-    $MexOutput = Join-Path $ProbeDir 'octave_runtime_mex_probe.mex'
-    Write-Utf8NoBom $MexSource @'
-#include "mex.h"
-void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
-  double x = nrhs ? mxGetScalar(prhs[0]) : 0.0;
-  if (nlhs) plhs[0] = mxCreateDoubleScalar(x + 1.0);
-}
-'@
-
-    $Mkoctfile = Join-Path $SourceBin 'mkoctfile.exe'
-    if (-not (Test-Path -LiteralPath $Mkoctfile -PathType Leaf)) {
-        throw "MEX validation requires the source development tool: $Mkoctfile"
-    }
-    $BuildPath = $env:PATH
-    $BuildOctaveHome = $env:OCTAVE_HOME
-    $BuildOctaveExecHome = $env:OCTAVE_EXEC_HOME
-    try {
-        $env:PATH = "$SourceBin;$BuildPath"
-        $env:OCTAVE_HOME = $SourceMingw
-        $env:OCTAVE_EXEC_HOME = $SourceMingw
-        & $Mkoctfile --mex $MexSource -o $MexOutput
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $MexOutput -PathType Leaf)) {
-            throw "Could not compile Octave MEX validation probe"
-        }
-    } finally {
-        $env:PATH = $BuildPath
-        $env:OCTAVE_HOME = $BuildOctaveHome
-        $env:OCTAVE_EXEC_HOME = $BuildOctaveExecHome
-    }
-
-    $ProbeForOctave = $ProbeDir.Replace('\', '/').Replace("'", "''")
-    $MexEval = "addpath('$ProbeForOctave'); y=octave_runtime_mex_probe(41); assert(y==42); disp('MEX_RUNTIME_PROBE=pass')"
+    $PackagedMexDirForOctave = $QualificationDir.Replace('\', '/').Replace("'", "''")
+    $MexEval = "addpath('$PackagedMexDirForOctave'); y=octave_runtime_mex_probe(41); assert(y==42); disp('MEX_RUNTIME_PROBE=pass')"
     Invoke-CheckedOctave $RuntimeOctave @(
         '--quiet', '--no-init-all', '--no-window-system', '--eval', $MexEval
     ) 'Octave MEX runtime probe'
