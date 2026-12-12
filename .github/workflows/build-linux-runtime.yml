@@ -42,6 +42,7 @@ on:
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
       - setup-linux/**
+      - test/**
   pull_request:
     paths:
       - .github/workflows/build-linux-runtime.yml
@@ -52,6 +53,7 @@ on:
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
       - setup-linux/**
+      - test/**
 
 permissions:
   contents: read
@@ -407,6 +409,20 @@ jobs:
           test "${{ steps.setup.outputs.asset }}" = \
             featool-octave-runtime-linux-x64-headless-runner.tar.zst
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
+          site_init="$RUNNER_TEMP/hostile-site-init.m"
+          version_init="$RUNNER_TEMP/hostile-version-init.m"
+          printf '%s\n' "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
+          printf '%s\n' "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
+          export OCTAVE_SITE_INITFILE="$site_init"
+          export OCTAVE_VERSION_INITFILE="$version_init"
+          export FEATOOL_EXPECT_LD_LIBRARY_PATH_ISOLATION=1
+          export FEATOOL_EXPECT_PACKAGED_MEX=1
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/missing-library-path"
+          export FEATOOL_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
+          contract_cwd="$RUNNER_TEMP/featool-contract-cwd"
+          mkdir -p "$contract_cwd"
+          cd "$contract_cwd"
+          octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
 
   compatibility:
     needs: build
