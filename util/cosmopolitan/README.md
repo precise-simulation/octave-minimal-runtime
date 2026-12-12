@@ -28,12 +28,15 @@ written under `evidence/`.
 
 `build_openblas_probe.sh` implements the first numerical dependency spike. It
 uses the repository-pinned OpenBLAS 0.3.34 source with `NOFORTRAN=1`,
-`NO_SHARED=1`, `TARGET=GENERIC`, and threading disabled. The script builds a
-static library with the Cosmopolitan C compiler, links and runs a CBLAS `dgemm`
-probe, records the defined and undefined symbol surfaces, and checks whether the
-same no-Fortran library exposes the `dgesv_` LAPACK ABI. If `dgesv_` is present,
-the script links and runs a small solve as a second APE; if it is absent, that
-absence is recorded as the result of the OpenBLAS LAPACK feasibility check.
+`NO_SHARED=1`, `TARGET=GENERIC`, and threading disabled. The script first builds
+OpenBLAS's normal static `libs` target, then explicitly builds its `netlib`
+target. This distinction matters: the initial `libs`-only feasibility build
+provided `dgesv_` but not Octave's configure-time `cheev_` requirement. With
+`NOFORTRAN=1`, OpenBLAS 0.3.34 sets `C_LAPACK=1` and uses the pre-generated f2c
+C sources shipped in `lapack-netlib`, so the full LAPACK closure still requires
+no Fortran runtime. The probe now requires `dgesv_`, `cheev_`, and `ilaenv_`,
+runs a small linear solve and Hermitian eigenvalue check, and calls `ilaenv_`
+with 32-bit f2c CHARACTER lengths before the LAPACK gate can pass.
 
 OpenBLAS's Linux path includes SysV IPC headers even when shared-memory allocation
 is not requested. Cosmopolitan does not provide `sys/shm.h`, so
@@ -94,7 +97,9 @@ bundled translated sources.
 The configured Makefile and config header are audited before compilation:
 `SHARED_LIBS` must be `no`, `STATIC_LIBS` must be `yes`, `FLIBS` must be the
 target `libf2c.a -lm` pair, and neither dynamic-loader API macro may be defined.
-Those values are retained as build evidence.
+X11 is explicitly disabled and `X11_LIBS` must remain empty. The major aggregate
+link-dependency variables are also retained as evidence and rejected if they
+contain host `/usr` library paths, shared-library suffixes, or X11 libraries.
 
 The composite Octave probe caps its OpenBLAS, PCRE2, and Octave build phases at
 two parallel jobs. A prior hosted run lost runner communication while the heavy

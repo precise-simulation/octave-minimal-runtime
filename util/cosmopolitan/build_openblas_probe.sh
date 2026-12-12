@@ -117,6 +117,11 @@ build_options=(
 )
 
 make -C "$source_dir" -j"$jobs" "${build_options[@]}" libs
+# The normal OpenBLAS `libs` target only adds its small optimized LAPACK
+# subset.  With NOFORTRAN=1 the pinned release also ships a full, pre-generated
+# f2c C translation under lapack-netlib; build that target explicitly so the
+# archive exposes the complete LAPACK ABI that Octave configures against.
+make -C "$source_dir" -j"$jobs" "${build_options[@]}" netlib
 
 openblas_library="$(find "$source_dir" -maxdepth 2 -type f -name 'libopenblas*.a' -print -quit)"
 if [[ -z "$openblas_library" || ! -f "$openblas_library" ]]; then
@@ -143,27 +148,28 @@ if [[ "$blas_output" != "COSMOPOLITAN_OPENBLAS_BLAS=pass" ]]; then
   exit 1
 fi
 
-lapack_status="missing"
-if grep -Eq '[[:space:]]dgesv_$' "$evidence_dir/openblas-defined-symbols.txt"; then
-  lapack_linked="$work_dir/openblas-lapack-probe.dbg"
-  lapack_ape="$output_dir/openblas-lapack-probe.com"
-  "$compiler" -Os -mtiny "$script_dir/openblas_lapack_probe.c" \
-    "$openblas_library" -lm -o "$lapack_linked"
-  "$objcopy" -S -O binary "$lapack_linked" "$lapack_ape"
-  chmod +x "$lapack_ape"
-  lapack_output="$($lapack_ape)"
-  printf '%s\n' "$lapack_output"
-  if [[ "$lapack_output" != "COSMOPOLITAN_OPENBLAS_LAPACK=pass" ]]; then
-    echo "unexpected OpenBLAS LAPACK probe output: $lapack_output" >&2
+for required_symbol in dgesv_ cheev_ ilaenv_; do
+  if ! grep -Eq "[[:space:]]${required_symbol}$" "$evidence_dir/openblas-defined-symbols.txt"; then
+    echo "required OpenBLAS C-LAPACK symbol is missing: $required_symbol" >&2
     exit 1
   fi
-  lapack_status="pass"
+done
+
+lapack_linked="$work_dir/openblas-lapack-probe.dbg"
+lapack_ape="$output_dir/openblas-lapack-probe.com"
+"$compiler" -Os -mtiny "$script_dir/openblas_lapack_probe.c" \
+  "$openblas_library" -lm -o "$lapack_linked"
+"$objcopy" -S -O binary "$lapack_linked" "$lapack_ape"
+chmod +x "$lapack_ape"
+lapack_output="$($lapack_ape)"
+printf '%s\n' "$lapack_output"
+if [[ "$lapack_output" != "COSMOPOLITAN_OPENBLAS_LAPACK=pass" ]]; then
+  echo "unexpected OpenBLAS LAPACK probe output: $lapack_output" >&2
+  exit 1
 fi
 
 sha256sum "$blas_ape" > "$output_dir/openblas-blas-probe.com.sha256"
-if [[ -f "$output_dir/openblas-lapack-probe.com" ]]; then
-  sha256sum "$output_dir/openblas-lapack-probe.com" > "$output_dir/openblas-lapack-probe.com.sha256"
-fi
+sha256sum "$output_dir/openblas-lapack-probe.com" > "$output_dir/openblas-lapack-probe.com.sha256"
 
 {
   printf 'name=%s\n' "$dependency_name"
@@ -174,7 +180,9 @@ fi
   printf 'static_library=%s\n' "$(basename "$openblas_library")"
   printf 'static_library_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
   printf 'blas_probe_sha256=%s\n' "$(sha256sum "$blas_ape" | awk '{print $1}')"
-  printf 'lapack_dgesv=%s\n' "$lapack_status"
+  printf 'lapack_dgesv=pass\n'
+  printf 'lapack_cheev=pass\n'
+  printf 'lapack_ilaenv_f2c_charlen=pass\n'
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
 } > "$evidence_dir/openblas-probe.txt"
 
