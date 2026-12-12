@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       current_run_id:
-        description: Successful run containing the compact OpenBLAS headless artifact
+        description: Completed run containing the compact OpenBLAS headless artifact
         required: true
         type: string
       baseline_run_id:
@@ -241,6 +241,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: macos-x64-openblas-artifact-comparison
-          path: ${{ runner.temp }}/openblas-compat/
+          path: |
+            ${{ runner.temp }}/openblas-compat/current-run.json
+            ${{ runner.temp }}/openblas-compat/baseline-run.json
+            ${{ runner.temp }}/openblas-compat/evidence/
           if-no-files-found: warn
           retention-days: 14

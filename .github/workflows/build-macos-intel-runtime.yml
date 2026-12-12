@@ -19,7 +19,7 @@ on:
         type: string
         default: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
       compare_run_id:
-        description: Optional prior successful run ID for hosted determinism comparison
+        description: Optional prior run ID for determinism; with performance_compare_run_id, use as current compact artifact for artifact-only OpenBLAS comparison
         required: false
         type: string
         default: ''
@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       compare_run_id:
-        description: Optional prior successful run ID for hosted determinism comparison
+        description: Optional prior run ID for determinism; with performance_compare_run_id, use as current compact artifact for artifact-only OpenBLAS comparison
         required: false
         type: string
         default: ''
