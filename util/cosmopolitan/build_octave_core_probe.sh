@@ -34,7 +34,7 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk curl file find grep make python3 sha256sum tail tar tee tr unzip; do
+for command_name in awk curl file find grep make python3 sha256sum tail tar tee timeout tr unzip; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -499,12 +499,23 @@ grep -Eq '^#define OCTAVE_HAVE_FAST_FLOAT[[:space:]]+1$' "$octave_build_dir/conf
   || { echo "Octave configure did not enable the pinned fast_float fallback" >&2; exit 1; }
 
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke begin\n'
-if ! (
+smoke_log="$evidence_dir/octave-libtool-f77-smoke.txt"
+(
   cd "$octave_build_dir"
-  ./libtool --tag=F77 --mode=compile "$fort77" -O2 -c \
-    -o cosmo-f77-smoke.lo "$octave_source_dir/liboctave/util/d1mach.f"
-) > "$evidence_dir/octave-libtool-f77-smoke.txt" 2>&1; then
-  cat "$evidence_dir/octave-libtool-f77-smoke.txt" >&2
+  timeout --signal=TERM --kill-after=10s 180s \
+    ./libtool --tag=F77 --mode=compile "$fort77" -O2 -c \
+      -o cosmo-f77-smoke.lo "$octave_source_dir/liboctave/util/d1mach.f" \
+    2>&1 | tee "$smoke_log"
+) &
+smoke_pid=$!
+while kill -0 "$smoke_pid" 2>/dev/null; do
+  sleep 20
+  if kill -0 "$smoke_pid" 2>/dev/null; then
+    printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke running\n'
+  fi
+done
+if ! wait "$smoke_pid"; then
+  cat "$smoke_log" >&2
   exit 1
 fi
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke pass\n'
