@@ -26,12 +26,14 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk curl file find make python3 sha256sum tar; do
+for command_name in awk curl file find getconf grep make python3 sha256sum tail tar tr; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
   }
 done
+
+jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
 
 rm -rf "$deps_dir" "$f2c_dir" "$download_dir" "$pcre_source_dir" \
   "$pcre_build_dir" "$pcre_prefix" "$octave_source_dir" \
@@ -40,8 +42,13 @@ mkdir -p "$download_dir" "$output_dir" "$evidence_dir"
 
 # Reuse the already qualified OpenBLAS build procedure.  It also bootstraps the
 # pinned Cosmopolitan toolchain under deps/cosmocc.
-bash "$script_dir/build_openblas_probe.sh" "$deps_dir" \
-  > >(tee "$evidence_dir/openblas-build.txt") 2>&1
+printf 'OCTAVE_CORE_STAGE=openblas begin\n'
+if ! bash "$script_dir/build_openblas_probe.sh" "$deps_dir" \
+    > "$evidence_dir/openblas-build.txt" 2>&1; then
+  tail -n 200 "$evidence_dir/openblas-build.txt" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=openblas pass\n'
 
 toolchain_dir="$deps_dir/cosmocc"
 compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
@@ -57,9 +64,14 @@ done
 
 # Build the proven host-f2c/target-libf2c path without downloading a second
 # copy of the 420 MB Cosmopolitan toolchain.
-COSMOCC_TOOLCHAIN_DIR="$toolchain_dir" \
-  bash "$script_dir/build_f2c_probe.sh" "$f2c_dir" \
-  > >(tee "$evidence_dir/f2c-build.txt") 2>&1
+printf 'OCTAVE_CORE_STAGE=f2c begin\n'
+if ! COSMOCC_TOOLCHAIN_DIR="$toolchain_dir" \
+    bash "$script_dir/build_f2c_probe.sh" "$f2c_dir" \
+    > "$evidence_dir/f2c-build.txt" 2>&1; then
+  tail -n 200 "$evidence_dir/f2c-build.txt" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=f2c pass\n'
 
 fort77="$f2c_dir/host-bin/fort77"
 host_f2c="$f2c_dir/host-bin/f2c"
@@ -92,6 +104,7 @@ export SOURCE_DATE_EPOCH=0
 
 (
   cd "$pcre_build_dir"
+  printf 'OCTAVE_CORE_STAGE=pcre2-configure begin\n'
   CC="$compiler" CFLAGS="-O2" \
     "$pcre_source_dir/configure" \
       --prefix="$pcre_prefix" \
@@ -105,9 +118,15 @@ export SOURCE_DATE_EPOCH=0
       --disable-pcre2grep-libz \
       --disable-pcre2grep-libbz2 \
       --disable-pcre2test-libreadline \
-    | tee "$evidence_dir/pcre2-configure.txt"
-  make -j2 | tee "$evidence_dir/pcre2-build.txt"
-  make install | tee "$evidence_dir/pcre2-install.txt"
+    > "$evidence_dir/pcre2-configure.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/pcre2-configure.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=pcre2-configure pass\n'
+  printf 'OCTAVE_CORE_STAGE=pcre2-build begin\n'
+  make -j"$jobs" > "$evidence_dir/pcre2-build.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/pcre2-build.txt" >&2; exit 1; }
+  make install > "$evidence_dir/pcre2-install.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/pcre2-install.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=pcre2-build pass\n'
 )
 
 pcre_library="$pcre_prefix/lib/libpcre2-8.a"
@@ -241,10 +260,39 @@ esac''',
 )
 PY
 
+python3 - "$octave_source_dir/liboctave/util/f77-fcn.h" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = '''#elif defined (F77_USES_F2C_CALLING_CONVENTION)
+
+/* Assume f2c-compatible calling convention.  */
+
+/* Use these macros to pass character strings from C to Fortran.  f2c
+   appends all length arguments at the end of the parameter list.  */
+
+#define F77_CHAR_ARG(x) x
+#define F77_CONST_CHAR_ARG(x) F77_CHAR_ARG (x)
+#define F77_CHAR_ARG2(x, l) x
+#define F77_CONST_CHAR_ARG2(x, l) F77_CHAR_ARG2 (x, l)
+#define F77_CXX_STRING_ARG(x) F77_CONST_CHAR_ARG2 (x.c_str (), x.length ())
+#define F77_CHAR_ARG_LEN(l) , l
+#define F77_CHAR_ARG_LEN_TYPE long'''
+new = old.replace("#define F77_CHAR_ARG_LEN_TYPE long",
+                  "#define F77_CHAR_ARG_LEN_TYPE int")
+count = text.count(old)
+if count != 1:
+    raise SystemExit(f"expected one Octave f2c character-length block, found {count}")
+path.write_text(text.replace(old, new), encoding="utf-8")
+PY
+
 export PATH="$f2c_dir/host-bin:$PATH"
 export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77"
+export FLIBS="$libf2c -lm"
 export CPATH="$libf2c_include:$pcre_prefix/include${CPATH:+:$CPATH}"
 export LIBRARY_PATH="$f2c_dir/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
@@ -308,12 +356,49 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 
 (
   cd "$octave_build_dir"
+  printf 'OCTAVE_CORE_STAGE=octave-configure begin\n'
   "$octave_source_dir/configure" "${configure_args[@]}" \
-    | tee "$evidence_dir/octave-configure.txt"
+    > "$evidence_dir/octave-configure.txt" 2>&1 \
+    || { tail -n 300 "$evidence_dir/octave-configure.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=octave-configure pass\n'
 )
 
-make -C "$octave_build_dir" -j2 src/octave-cli \
-  2>&1 | tee "$evidence_dir/octave-build.txt"
+{
+  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|DL_LIBS)[[:space:]]*=' \
+    "$octave_build_dir/Makefile" || true
+  grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
+    "$octave_build_dir/config.h" || true
+} > "$evidence_dir/octave-configure-static-state.txt"
+
+grep -Eq '^SHARED_LIBS[[:space:]]*=[[:space:]]*no$' "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve SHARED_LIBS=no" >&2; exit 1; }
+grep -Eq '^STATIC_LIBS[[:space:]]*=[[:space:]]*yes$' "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve STATIC_LIBS=yes" >&2; exit 1; }
+grep -Fq "FLIBS = $libf2c -lm" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the target-only FLIBS value" >&2; exit 1; }
+if grep -Eq '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' "$octave_build_dir/config.h"; then
+  echo "Octave static configure unexpectedly enabled a dynamic-loader API" >&2
+  exit 1
+fi
+
+printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke begin\n'
+if ! (
+  cd "$octave_build_dir"
+  ./libtool --tag=F77 --mode=compile "$fort77" -O2 -c \
+    -o cosmo-f77-smoke.lo "$octave_source_dir/liboctave/util/d1mach.f"
+) > "$evidence_dir/octave-libtool-f77-smoke.txt" 2>&1; then
+  cat "$evidence_dir/octave-libtool-f77-smoke.txt" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke pass\n'
+
+printf 'OCTAVE_CORE_STAGE=octave-build begin\n'
+if ! make -C "$octave_build_dir" -j"$jobs" src/octave-cli \
+    > "$evidence_dir/octave-build.txt" 2>&1; then
+  tail -n 400 "$evidence_dir/octave-build.txt" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=octave-build pass\n'
 
 linked_executable=""
 for candidate in \
@@ -335,10 +420,27 @@ ape_executable="$output_dir/octave-cli.com"
 "$objcopy" -S -O binary "$linked_executable" "$ape_executable"
 chmod +x "$ape_executable"
 
-linux_output="$($ape_executable --quiet --no-history --eval 'disp(1+1)' 2>&1)"
+linux_output="$($ape_executable --quiet --no-history --no-init-file --no-site-file \
+  --eval 'disp(1+1)' 2>&1)"
 printf '%s\n' "$linux_output"
-if [[ "$(printf '%s\n' "$linux_output" | tail -n 1 | tr -d '\r')" != "2" ]]; then
+if ! printf '%s\n' "$linux_output" | tr -d '\r' | grep -qx '2'; then
   echo "unexpected octave-cli core probe output" >&2
+  exit 1
+fi
+
+blas_output="$($ape_executable --quiet --no-history --no-init-file --no-site-file \
+  --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)"
+printf '%s\n' "$blas_output"
+if ! printf '%s\n' "$blas_output" | tr -d '\r' | grep -qx '19'; then
+  echo "unexpected octave-cli BLAS probe output" >&2
+  exit 1
+fi
+
+f2c_builtin_output="$($ape_executable --quiet --no-history --no-init-file --no-site-file \
+  --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)"
+printf '%s\n' "$f2c_builtin_output"
+if ! printf '%s\n' "$f2c_builtin_output" | tr -d '\r' | grep -qx '1'; then
+  echo "unexpected octave-cli bundled-Fortran probe output" >&2
   exit 1
 fi
 
@@ -356,10 +458,15 @@ sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'f77=%s\n' "$fort77"
+  printf 'flibs=%s\n' "$FLIBS"
+  printf 'f2c_char_arg_len_type=int\n'
+  printf 'jobs=%s\n' "$jobs"
 } > "$evidence_dir/octave-core-probe.txt"
 
 file "$linked_executable" "$ape_executable" > "$evidence_dir/octave-file.txt"
 printf '%s\n' "$linux_output" > "$evidence_dir/octave-linux-run.txt"
+printf '%s\n' "$blas_output" > "$evidence_dir/octave-linux-blas-run.txt"
+printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-run.txt"
 
 cat "$evidence_dir/octave-core-probe.txt"
 cat "$evidence_dir/octave-file.txt"

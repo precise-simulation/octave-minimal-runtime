@@ -290,9 +290,21 @@ jobs:
             throw "Octave core SHA-256 mismatch: expected $expected, got $actual"
           }
 
-          $output = @(& $ape --quiet --no-history --eval 'disp(1+1)' 2>&1)
+          $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --eval 'disp(1+1)' 2>&1)
           $output | ForEach-Object { Write-Host $_ }
-          if (($output | Select-Object -Last 1).Trim() -ne '2') {
+          if (-not ($output | Where-Object { $_.Trim() -eq '2' })) {
             throw "Unexpected Octave core output: $($output -join ' | ')"
+          }
+
+          $blasOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)
+          $blasOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($blasOutput | Where-Object { $_.Trim() -eq '19' })) {
+            throw "Unexpected Octave BLAS output: $($blasOutput -join ' | ')"
+          }
+
+          $f2cOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)
+          $f2cOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($f2cOutput | Where-Object { $_.Trim() -eq '1' })) {
+            throw "Unexpected Octave bundled-Fortran output: $($f2cOutput -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"

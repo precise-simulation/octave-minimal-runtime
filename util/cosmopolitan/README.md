@@ -72,7 +72,41 @@ configure-time dynamic-loader requirement conditional on a shared build. The
 build script applies those edits as exact source rewrites so an upstream source
 drift fails loudly instead of fuzz-applying a patch.
 
+The same patch also aligns Octave's f2c hidden CHARACTER-length declaration
+with the 32-bit `ftnlen` used by the adapted modern `f2c.h`. Upstream Octave's
+f2c convention still declares that hidden length as `long`, matching historical
+32-bit-long f2c platforms; on the 64-bit Cosmopolitan target the explicit `int`
+declaration avoids relying on ABI register-width tolerance.
+
+For configure and the final link, `FLIBS` is preseeded to the exact target
+`libf2c.a -lm` pair. This prevents Autoconf's generic Fortran-runtime discovery
+from injecting a host compiler runtime or host library search path into the
+Cosmopolitan link while still letting Octave exercise libtool's F77 tag for its
+bundled translated sources.
+
+The configured Makefile and config header are audited before compilation:
+`SHARED_LIBS` must be `no`, `STATIC_LIBS` must be `yes`, `FLIBS` must be the
+target `libf2c.a -lm` pair, and neither dynamic-loader API macro may be defined.
+Those values are retained as build evidence.
+
+The PCRE2 and Octave builds use the same online-CPU count detected with
+`getconf _NPROCESSORS_ONLN` as the repository's established Linux runtime
+builder, rather than imposing a separate two-job limit on this probe.
+
+After configure, the core probe also compiles Octave's bundled `d1mach.f`
+through the generated `libtool --tag=F77` driver before starting the full core
+build. This makes a libtool/f2c integration failure a distinct CI boundary
+instead of burying it among hundreds of later compilation units.
+
 The core probe intentionally invokes only `make src/octave-cli`. It does not run
 Octave's top-level `all` or install targets because those still build the normal
 `.oct` DLD module set. File-based `.oct`/MEX loading remains unsupported; Octave
 already has a runtime error path for builds without a loader API.
+
+The first runtime check uses `--no-init-file --no-site-file` and only evaluates
+the builtin expression `disp(1+1)`. That keeps this milestone independent of an
+installed Octave script tree; packaging `.m` files is a later acceptance gate.
+Two additional builtin-only checks then multiply small dense matrices, exercising
+the BLAS Fortran-character ABI, and evaluate `besselj(1,1)`, exercising Octave's
+f2c-translated bundled AMOS routines. The same three checks run against the exact
+Linux-built APE on `windows-2025`.
