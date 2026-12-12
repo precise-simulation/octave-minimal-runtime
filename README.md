@@ -9,13 +9,15 @@ documentation, and GUI content that is not needed by their runtime profile.
 
 The Windows build produces two profiles:
 
-- `headless-cli-featool`: 1,191 files and 94,421,882 payload bytes
+- `headless-cli-featool`: 1,192 files and 94,434,682 payload bytes
   (about 90.0 MiB), launched with
   `mingw64\bin\octave-cli.exe --no-window-system`;
-- `featool-qt-graphics`: 1,626 files and 180,798,875 payload bytes
+- `featool-qt-graphics`: 1,627 files and 180,811,675 payload bytes
   (about 172.4 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
 
+Current Windows builds carry one small deterministic qualification MEX used only
+to verify loader behavior through the runner shim.
 The Windows builder stages both profiles from the official distribution.
 The headless profile drops Octave's bundled tests, fonts, translations,
 `CITATION`, and `NEWS`, while retaining the `doc-cache` and
@@ -157,6 +159,19 @@ x64 runners with glibc 2.35 or newer; `ubuntu-24.04` is the currently qualified
 GitHub-hosted runner target. The macOS action supports macOS 15 or newer on
 `arm64` and `x86_64`; the qualified hosted targets are `macos-15` and
 `macos-15-intel`.
+
+The runner setup workflows also execute `test/featool_runtime_contract.m`
+through the installed `octave-cli` shim. This self-contained compatibility
+suite does not use FEATool source; it exercises the sparse assembly/solver,
+generalized eigen, transient and nonlinear solve, MAT-v7 persistence, JSON/file publication,
+temporary path/environment/diary handling, external-process, and shim-isolation
+behaviors that FEATool relies on. The same contract runs against freshly built
+headless runner archives in the platform build workflows. Freshly built runner
+archives must also load a packaged qualification MEX through the installed shim;
+this keeps the MEX-loader check independent of FEATool source and downstream
+compiler availability. Runner contract jobs invoke Octave from an unrelated
+temporary working directory so the setup path cannot rely on the repository or
+runtime installation being the current directory.
 
 The `headless` and `qt` suffixes are available for Windows x64, Linux x64,
 macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
@@ -318,6 +333,14 @@ architecture from `MACOS_RUNTIME_ARCHITECTURE` (defaulting to `uname -m`) and
 apply the same profile selection, Mach-O relocation, ad-hoc signing,
 deployment-floor audit, archive determinism check, and numerical/MEX
 qualification.
+
+Because Homebrew stopped producing new Intel bottles in September 2026, the
+Intel workflow disables Homebrew API/auto-update behavior and pins
+`homebrew/core` to the qualified August 24, 2026 snapshot
+`a18de1aa60a07cc0b90be90c00ffffa6a7a787bb`. Dependency installation uses
+`--force-bottle`; if that snapshot can no longer provide an x86_64 bottle, CI
+fails immediately instead of spending the two-hour runner budget compiling
+large dependencies such as GCC or Qt from source.
 
 Intel Homebrew lives at `/usr/local`, whose parent entry is on the read-only
 system volume, so the host-isolation probe hides the contents of `/usr/local`
