@@ -39,6 +39,8 @@ hdf5_build_dir="$work_dir/hdf5-build"
 hdf5_prefix="$work_dir/hdf5-prefix"
 qhull_source_dir="$work_dir/qhull-source"
 qhull_build_dir="$work_dir/qhull-build"
+openssl_source_dir="$work_dir/openssl-source"
+openssl_prefix="$work_dir/openssl-prefix"
 curl_source_dir="$work_dir/curl-source"
 curl_build_dir="$work_dir/curl-build"
 curl_prefix="$work_dir/curl-prefix"
@@ -49,7 +51,7 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk cmake cp curl file find grep make nm python3 sha256sum tail tar tee timeout tr unzip wc; do
+for command_name in awk cmake cp curl file find grep make nm openssl perl python3 sha256sum sleep tail tar tee timeout tr unzip wc; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -63,7 +65,7 @@ rm -rf "$download_dir" "$pcre_source_dir" \
   "$fftw_source_dir" "$fftw_double_build_dir" "$fftw_float_build_dir" \
   "$fftw_prefix" "$hdf5_source_dir" "$hdf5_build_dir" "$hdf5_prefix" \
   "$qhull_source_dir" "$qhull_build_dir" "$rapidjson_source_dir" \
-  "$curl_source_dir" "$curl_build_dir" "$curl_prefix" \
+  "$openssl_source_dir" "$openssl_prefix" "$curl_source_dir" "$curl_build_dir" "$curl_prefix" \
   "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
@@ -511,6 +513,100 @@ if ! nm -g --defined-only "$qhull_library" | grep -Eq '[[:space:]]qh_qhull$'; th
   exit 1
 fi
 
+openssl_lock_line="$(
+  awk -F '\t' '
+    $1 == "openssl" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r openssl_name openssl_version openssl_archive openssl_sha256 openssl_url <<<"$openssl_lock_line"
+openssl_download="$download_dir/$openssl_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$openssl_download" "$openssl_url"
+printf '%s  %s\n' "$openssl_sha256" "$openssl_download" | sha256sum --check --strict
+mkdir -p "$openssl_source_dir" "$openssl_prefix"
+tar -xzf "$openssl_download" -C "$openssl_source_dir" --strip-components=1
+
+# OpenSSL's getrandom path is normally selected only for native Linux/BSD
+# targets.  Cosmopolitan provides getrandom directly across APE hosts, so use
+# it instead of Linux syscall-number dispatch or a host-specific /dev source.
+python3 - "$openssl_source_dir/providers/implementations/rands/seeding/rand_unix.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+include_old = '''#ifdef __linux
+#include <sys/syscall.h>'''
+include_new = '''#if defined(__COSMOPOLITAN__)
+#include <sys/random.h>
+#endif
+
+#ifdef __linux
+#include <sys/syscall.h>'''
+random_old = '''#if defined(__linux) && defined(__NR_getrandom)
+    return syscall(__NR_getrandom, buf, buflen, 0);'''
+random_new = '''#if defined(__COSMOPOLITAN__)
+    return getrandom(buf, buflen, 0);
+#elif defined(__linux) && defined(__NR_getrandom)
+    return syscall(__NR_getrandom, buf, buflen, 0);'''
+for old, new, description in (
+    (include_old, include_new, "OpenSSL Cosmopolitan getrandom include"),
+    (random_old, random_new, "OpenSSL Cosmopolitan getrandom call"),
+):
+    if text.count(old) != 1:
+        raise SystemExit(f"expected one {description} anchor, found {text.count(old)}")
+    text = text.replace(old, new, 1)
+path.write_text(text, encoding="utf-8")
+PY
+printf 'OCTAVE_CORE_STAGE=openssl-cosmopolitan-random-rewrite pass\n'
+
+(
+  cd "$openssl_source_dir"
+  printf 'OCTAVE_CORE_STAGE=openssl-configure begin\n'
+  CC="$compiler" CXX="$cxx_compiler" \
+    ./Configure linux-x86_64 \
+      --prefix="$openssl_prefix" \
+      --libdir=lib \
+      --openssldir="$openssl_prefix/ssl" \
+      --with-rand-seed=getrandom \
+      no-shared \
+      no-module \
+      no-dso \
+      no-dynamic-engine \
+      no-engine \
+      no-pic \
+      no-asm \
+      no-async \
+      no-secure-memory \
+      no-tests \
+      no-legacy \
+      no-autoload-config \
+      no-comp \
+    > "$evidence_dir/openssl-configure.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/openssl-configure.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=openssl-configure pass\n'
+  printf 'OCTAVE_CORE_STAGE=openssl-build begin\n'
+  make -j"$jobs" > "$evidence_dir/openssl-build.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/openssl-build.txt" >&2; exit 1; }
+  make install_sw > "$evidence_dir/openssl-install.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/openssl-install.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=openssl-build pass\n'
+)
+openssl_ssl_library="$openssl_prefix/lib/libssl.a"
+openssl_crypto_library="$openssl_prefix/lib/libcrypto.a"
+if [[ ! -f "$openssl_ssl_library" || ! -f "$openssl_crypto_library" \
+    || ! -f "$openssl_prefix/include/openssl/ssl.h" ]]; then
+  echo "OpenSSL static integration payload was not produced" >&2
+  exit 1
+fi
+if nm -u "$openssl_ssl_library" "$openssl_crypto_library" \
+    | grep -Eq '[[:space:]](dlopen|dlsym|dlclose|dlerror)$'; then
+  echo "OpenSSL static archives unexpectedly retain dynamic-loader references" >&2
+  nm -u "$openssl_ssl_library" "$openssl_crypto_library" \
+    | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
+  exit 1
+fi
+
 curl_lock_line="$(
   awk -F '\t' '
     $1 == "curl" { print; count += 1 }
@@ -523,7 +619,7 @@ curl --fail --location --retry 5 --retry-all-errors --output "$curl_download" "$
 printf '%s  %s\n' "$curl_sha256" "$curl_download" | sha256sum --check --strict
 mkdir -p "$curl_source_dir" "$curl_build_dir" "$curl_prefix"
 tar -xf "$curl_download" -C "$curl_source_dir" --strip-components=1
-printf 'OCTAVE_CORE_STAGE=curl-file-configure begin\n'
+printf 'OCTAVE_CORE_STAGE=curl-configure begin\n'
 cmake -S "$curl_source_dir" -B "$curl_build_dir" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$curl_prefix" \
@@ -536,7 +632,11 @@ cmake -S "$curl_source_dir" -B "$curl_build_dir" \
   -DBUILD_TESTING=OFF \
   -DBUILD_LIBCURL_DOCS=OFF \
   -DBUILD_MISC_DOCS=OFF \
-  -DCURL_ENABLE_SSL=OFF \
+  -DCURL_ENABLE_SSL=ON \
+  -DCURL_USE_OPENSSL=ON \
+  -DOPENSSL_ROOT_DIR="$openssl_prefix" \
+  -DOPENSSL_USE_STATIC_LIBS=TRUE \
+  "-DCMAKE_PREFIX_PATH=$openssl_prefix;$zlib_prefix" \
   -DCURL_ZLIB=ON \
   -DZLIB_ROOT="$zlib_prefix" \
   -DCURL_USE_LIBPSL=OFF \
@@ -564,19 +664,20 @@ cmake -S "$curl_source_dir" -B "$curl_build_dir" \
   -DCURL_DISABLE_SMTP=ON \
   -DCURL_DISABLE_GOPHER=ON \
   -DCURL_DISABLE_MQTT=ON \
+  -DCURL_DISABLE_OPENSSL_AUTO_LOAD_CONFIG=ON \
   -DCURL_CA_BUNDLE=none \
   -DCURL_CA_PATH=none \
-  > "$evidence_dir/curl-file-configure.txt" 2>&1 \
-  || { tail -n 200 "$evidence_dir/curl-file-configure.txt" >&2; exit 1; }
-printf 'OCTAVE_CORE_STAGE=curl-file-configure pass\n'
-printf 'OCTAVE_CORE_STAGE=curl-file-build begin\n'
+  > "$evidence_dir/curl-configure.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/curl-configure.txt" >&2; exit 1; }
+printf 'OCTAVE_CORE_STAGE=curl-configure pass\n'
+printf 'OCTAVE_CORE_STAGE=curl-build begin\n'
 cmake --build "$curl_build_dir" --parallel "$jobs" \
-  > "$evidence_dir/curl-file-build.txt" 2>&1 \
-  || { tail -n 200 "$evidence_dir/curl-file-build.txt" >&2; exit 1; }
+  > "$evidence_dir/curl-build.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/curl-build.txt" >&2; exit 1; }
 cmake --install "$curl_build_dir" \
-  > "$evidence_dir/curl-file-install.txt" 2>&1 \
-  || { tail -n 200 "$evidence_dir/curl-file-install.txt" >&2; exit 1; }
-printf 'OCTAVE_CORE_STAGE=curl-file-build pass\n'
+  > "$evidence_dir/curl-install.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/curl-install.txt" >&2; exit 1; }
+printf 'OCTAVE_CORE_STAGE=curl-build pass\n'
 curl_library="$curl_prefix/lib/libcurl.a"
 if [[ ! -f "$curl_library" || ! -f "$curl_prefix/include/curl/curl.h" ]]; then
   echo "curl static integration payload was not produced" >&2
@@ -1862,13 +1963,13 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$hdf5_prefix/include:$qhull_source_dir/src:$curl_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$hdf5_prefix/lib:$qhull_build_dir:$curl_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$hdf5_prefix/include:$qhull_source_dir/src:$openssl_prefix/include:$curl_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$hdf5_prefix/lib:$qhull_build_dir:$openssl_prefix/lib:$curl_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$hdf5_prefix/include -I$qhull_source_dir/src -I$curl_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
-export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$hdf5_prefix/lib -L$qhull_build_dir -L$curl_prefix/lib -L$pcre_prefix/lib"
+export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$hdf5_prefix/include -I$qhull_source_dir/src -I$openssl_prefix/include -I$curl_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
+export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$hdf5_prefix/lib -L$qhull_build_dir -L$openssl_prefix/lib -L$curl_prefix/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
@@ -1917,7 +2018,7 @@ configure_args=(
   "--with-fftw3f-libdir=$fftw_prefix/lib"
   --disable-fftw-threads
   --without-glpk
-  "--with-curl=$curl_library"
+  "--with-curl=$curl_library $openssl_ssl_library $openssl_crypto_library $zlib_library -pthread"
   "--with-curl-includedir=$curl_prefix/include"
   "--with-curl-libdir=$curl_prefix/lib"
   --without-sndfile
@@ -2029,7 +2130,7 @@ grep -Fq "QHULL_LIBS = $qhull_library -lm" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified Qhull archive" >&2; exit 1; }
 grep -Eq '^#define HAVE_CURL[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable curl" >&2; exit 1; }
-grep -Fq "CURL_LIBS = $curl_library" "$octave_build_dir/Makefile" \
+grep -Fq "CURL_LIBS = $curl_library $openssl_ssl_library $openssl_crypto_library $zlib_library -pthread" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified curl archive" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__' "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
@@ -2177,6 +2278,55 @@ contract_probe="$output_dir/featool_runtime_contract.m"
 cp "$repo_root/test/featool_runtime_contract.m" "$contract_probe"
 eigs_script="$output_dir/eigs.m"
 cp "$octave_source_dir/scripts/sparse/eigs.m" "$eigs_script"
+convhull_script="$output_dir/convhull.m"
+delaunay_script="$output_dir/delaunay.m"
+delaunayn_script="$output_dir/delaunayn.m"
+cp "$octave_source_dir/scripts/geometry/convhull.m" "$convhull_script"
+cp "$octave_source_dir/scripts/geometry/delaunay.m" "$delaunay_script"
+cp "$octave_source_dir/scripts/geometry/delaunayn.m" "$delaunayn_script"
+numerical_parity_probe="$output_dir/cosmopolitan_numerical_runtime.m"
+cat > "$numerical_parity_probe" <<'M'
+function cosmopolitan_numerical_runtime ()
+  assert (strcmp (OCTAVE_VERSION, "11.3.0"));
+
+  A = sparse ([4, -1; -1, 4]);
+  b = [1; 2];
+  x = A \ b;
+  assert (norm (A * x - b) < 1e-12);
+
+  e = eigs (sparse (diag (1:5)), 1);
+  assert (abs (e - 5) < 1e-8);
+
+  f = fft ([1, 2, 3, 4]);
+  assert (numel (f) == 4);
+
+  p = [0, 0; 1, 0; 0, 1; 1, 1];
+  k = convhull (p(:,1), p(:,2));
+  assert (numel (k) >= 4);
+  t = delaunay (p(:,1), p(:,2));
+  assert (rows (t) >= 2);
+
+  fn = [tempname(), ".h5"];
+  q = [8, 1, 6; 3, 5, 7; 4, 9, 2];
+  save ("-hdf5", fn, "q");
+  clear q;
+  load (fn);
+  assert (isequal (q, [8, 1, 6; 3, 5, 7; 4, 9, 2]));
+  unlink (fn);
+
+  fn = tempname ();
+  fid = fopen (fn, "w");
+  assert (fid >= 0);
+  fputs (fid, "curl-ok");
+  fclose (fid);
+  txt = urlread (["file://" fn]);
+  unlink (fn);
+  assert (strcmp (strtrim (txt), "curl-ok"));
+
+  assert (! isempty (jsonencode (struct ("a", 1))));
+  disp ("COSMOPOLITAN_NUMERICAL_RUNTIME=pass");
+endfunction
+M
 static_dld_probe="$output_dir/octave-static-dld-probe.m"
 cat > "$static_dld_probe" <<'M'
 if (exist ("gzip", "builtin") != 5)
@@ -2253,6 +2403,76 @@ endif
 disp ("OCTAVE_STATIC_DLD:gzip=pass");
 M
 
+tls_probe_dir="$output_dir/tls-probe"
+mkdir -p "$tls_probe_dir"
+cat > "$tls_probe_dir/openssl.cnf" <<'EOF'
+[req]
+distinguished_name=req_dn
+prompt=no
+
+[req_dn]
+CN=placeholder
+EOF
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -config "$tls_probe_dir/openssl.cnf" \
+  -keyout "$tls_probe_dir/ca.key" \
+  -out "$tls_probe_dir/ca.crt" \
+  -subj '/CN=Cosmopolitan Octave Test CA' \
+  -days 1 \
+  > "$evidence_dir/tls-ca-generate.txt" 2>&1
+openssl req -newkey rsa:2048 -nodes \
+  -config "$tls_probe_dir/openssl.cnf" \
+  -keyout "$tls_probe_dir/server.key" \
+  -out "$tls_probe_dir/server.csr" \
+  -subj '/CN=localhost' \
+  > "$evidence_dir/tls-server-request.txt" 2>&1
+cat > "$tls_probe_dir/server.ext" <<'EOF'
+subjectAltName=DNS:localhost,IP:127.0.0.1
+extendedKeyUsage=serverAuth
+EOF
+openssl x509 -req \
+  -in "$tls_probe_dir/server.csr" \
+  -CA "$tls_probe_dir/ca.crt" \
+  -CAkey "$tls_probe_dir/ca.key" \
+  -CAcreateserial \
+  -out "$tls_probe_dir/server.crt" \
+  -days 1 \
+  -extfile "$tls_probe_dir/server.ext" \
+  > "$evidence_dir/tls-server-sign.txt" 2>&1
+cat > "$tls_probe_dir/https_server.py" <<'PY'
+import http.server
+from pathlib import Path
+import ssl
+import sys
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"https-ok\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+certificate, private_key, port_file = sys.argv[1:4]
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(certificate, private_key)
+server.socket = context.wrap_socket(server.socket, server_side=True)
+Path(port_file).write_text(str(server.server_address[1]), encoding="ascii")
+server.serve_forever()
+PY
+(
+  cd "$tls_probe_dir"
+  sha256sum ca.crt server.crt server.key https_server.py > SHA256SUMS
+)
+printf 'OCTAVE_CORE_STAGE=tls-probe-assets pass\n'
+
 linux_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'disp(1+1)' 2>&1)"
@@ -2320,6 +2540,49 @@ if ! printf '%s\n' "$curl_file_output" | tr -d '\r' \
   exit 1
 fi
 
+tls_port_file="$tls_probe_dir/port"
+rm -f "$tls_port_file"
+python3 "$tls_probe_dir/https_server.py" \
+  "$tls_probe_dir/server.crt" "$tls_probe_dir/server.key" "$tls_port_file" \
+  > "$evidence_dir/tls-server-run.txt" 2>&1 &
+tls_server_pid=$!
+cleanup_tls_server() {
+  kill "$tls_server_pid" >/dev/null 2>&1 || true
+  wait "$tls_server_pid" >/dev/null 2>&1 || true
+}
+for ((attempt = 0; attempt < 100; attempt += 1)); do
+  if [[ -s "$tls_port_file" ]]; then
+    break
+  fi
+  if ! kill -0 "$tls_server_pid" >/dev/null 2>&1; then
+    cat "$evidence_dir/tls-server-run.txt" >&2 || true
+    echo "local HTTPS qualification server exited early" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+if [[ ! -s "$tls_port_file" ]]; then
+  cleanup_tls_server
+  echo "local HTTPS qualification server did not publish a port" >&2
+  exit 1
+fi
+tls_port="$(cat "$tls_port_file")"
+set +e
+https_output="$(CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)"
+https_status=$?
+set -e
+cleanup_tls_server
+printf '%s\n' "$https_output"
+if [[ "$https_status" -ne 0 ]] \
+    || ! printf '%s\n' "$https_output" | tr -d '\r' \
+      | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass'; then
+  echo "unexpected octave-cli curl HTTPS probe output" >&2
+  exit 1
+fi
+
 script_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -2329,6 +2592,19 @@ script_output="$(
 printf '%s\n' "$script_output"
 if ! printf '%s\n' "$script_output" | tr -d '\r' | grep -qx 'OCTAVE_M_SCRIPT=pass'; then
   echo "unexpected octave-cli .m script probe output" >&2
+  exit 1
+fi
+
+numerical_parity_output="$(
+  cd "$output_dir"
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1
+)"
+printf '%s\n' "$numerical_parity_output"
+if ! printf '%s\n' "$numerical_parity_output" | tr -d '\r' \
+    | grep -qx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass'; then
+  echo "unexpected Cosmopolitan numerical parity probe output" >&2
   exit 1
 fi
 
@@ -2362,6 +2638,10 @@ sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
 sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
 sha256sum "$eigs_script" > "$output_dir/eigs.m.sha256"
+sha256sum "$convhull_script" > "$output_dir/convhull.m.sha256"
+sha256sum "$delaunay_script" > "$output_dir/delaunay.m.sha256"
+sha256sum "$delaunayn_script" > "$output_dir/delaunayn.m.sha256"
+sha256sum "$numerical_parity_probe" > "$output_dir/cosmopolitan_numerical_runtime.m.sha256"
 sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
 
 {
@@ -2385,6 +2665,10 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'qhull_version=%s\n' "$qhull_version"
   printf 'qhull_source_sha256=%s\n' "$qhull_sha256"
   printf 'qhull_library_sha256=%s\n' "$(sha256sum "$qhull_library" | awk '{print $1}')"
+  printf 'openssl_version=%s\n' "$openssl_version"
+  printf 'openssl_source_sha256=%s\n' "$openssl_sha256"
+  printf 'openssl_ssl_library_sha256=%s\n' "$(sha256sum "$openssl_ssl_library" | awk '{print $1}')"
+  printf 'openssl_crypto_library_sha256=%s\n' "$(sha256sum "$openssl_crypto_library" | awk '{print $1}')"
   printf 'curl_version=%s\n' "$curl_version"
   printf 'curl_source_sha256=%s\n' "$curl_sha256"
   printf 'curl_library_sha256=%s\n' "$(sha256sum "$curl_library" | awk '{print $1}')"
@@ -2402,6 +2686,10 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'contract_probe_sha256=%s\n' "$(sha256sum "$contract_probe" | awk '{print $1}')"
   printf 'eigs_script_sha256=%s\n' "$(sha256sum "$eigs_script" | awk '{print $1}')"
+  printf 'convhull_script_sha256=%s\n' "$(sha256sum "$convhull_script" | awk '{print $1}')"
+  printf 'delaunay_script_sha256=%s\n' "$(sha256sum "$delaunay_script" | awk '{print $1}')"
+  printf 'delaunayn_script_sha256=%s\n' "$(sha256sum "$delaunayn_script" | awk '{print $1}')"
+  printf 'numerical_parity_probe_sha256=%s\n' "$(sha256sum "$numerical_parity_probe" | awk '{print $1}')"
   printf 'static_dld_builtins=gzip,convhulln,__delaunayn__\n'
   printf 'static_dld_probe_sha256=%s\n' "$(sha256sum "$static_dld_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
@@ -2427,7 +2715,9 @@ printf '%s\n' "$fftw_output" > "$evidence_dir/octave-linux-fftw-run.txt"
 printf '%s\n' "$hdf5_output" > "$evidence_dir/octave-linux-hdf5-run.txt"
 printf '%s\n' "$qhull_output" > "$evidence_dir/octave-linux-qhull-run.txt"
 printf '%s\n' "$curl_file_output" > "$evidence_dir/octave-linux-curl-file-run.txt"
+printf '%s\n' "$https_output" > "$evidence_dir/octave-linux-curl-https-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
+printf '%s\n' "$numerical_parity_output" > "$evidence_dir/octave-linux-numerical-parity-run.txt"
 printf '%s\n' "$contract_output" > "$evidence_dir/octave-linux-runtime-contract.txt"
 printf '%s\n' "$static_dld_output" > "$evidence_dir/octave-linux-static-dld-run.txt"
 
