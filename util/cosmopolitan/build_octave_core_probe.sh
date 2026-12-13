@@ -116,6 +116,29 @@ done
 )
 printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
 
+printf 'OCTAVE_CORE_STAGE=suitesparse-cxx-link-smoke begin\n'
+suitesparse_link_source="$work_dir/suitesparse-config-link-smoke.cc"
+suitesparse_link_executable="$work_dir/suitesparse-config-link-smoke"
+suitesparse_link_log="$evidence_dir/suitesparse-config-cxx-link.txt"
+cat > "$suitesparse_link_source" <<'CPP'
+extern "C" double SuiteSparse_time (void);
+
+int
+main (void)
+{
+  volatile auto suite_sparse_time = &SuiteSparse_time;
+  return suite_sparse_time () < 0.0;
+}
+CPP
+if ! "$cxx_compiler" -O2 -g0 "$suitesparse_link_source" \
+    "$suitesparse_config_library" -lm -o "$suitesparse_link_executable" \
+    > "$suitesparse_link_log" 2>&1; then
+  cat "$suitesparse_link_log" >&2
+  exit 1
+fi
+cat "$suitesparse_link_log"
+printf 'OCTAVE_CORE_STAGE=suitesparse-cxx-link-smoke pass\n'
+
 # Libtool's F77 tag exports CC as the tagged compiler when it invokes the
 # compiler command.  fort77 also uses CC to select the C compiler for f2c's
 # translated output, so invoking fort77 directly through libtool makes it call
@@ -708,9 +731,11 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
   printf 'OCTAVE_CORE_STAGE=octave-configure begin\n'
   if ! "$octave_source_dir/configure" "${configure_args[@]}" 2>&1 \
       | tee "$evidence_dir/octave-configure.txt"; then
+    cp "$octave_build_dir/config.log" "$evidence_dir/octave-config.log" 2>/dev/null || true
     tail -n 300 "$evidence_dir/octave-configure.txt" >&2
     exit 1
   fi
+  cp "$octave_build_dir/config.log" "$evidence_dir/octave-config.log"
   printf 'OCTAVE_CORE_STAGE=octave-configure pass\n'
 )
 
