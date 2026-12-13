@@ -575,30 +575,42 @@
 --- a/libinterp/module.mk
 +++ b/libinterp/module.mk
 @@ -123,0 +124,3 @@
-+STATIC_DLDFCN_BUILTINS = gzip
-+STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),%reldir%/dldfcn/gzip_la-gzip.lo,)
++STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__
++STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),%reldir%/dldfcn/gzip_la-gzip.lo %reldir%/dldfcn/convhulln_la-convhulln.lo %reldir%/dldfcn/__delaunayn___la-__delaunayn__.lo,)
 +
 @@ -125 +128,2 @@
 -LIBINTERP_DLDFCN_LIBADD =
-+LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
++LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS) $(if $(filter no,$(SHARED_LIBS)),$(QHULL_LIBS),)
 +EXTRA_%canon_reldir%_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)
 @@ -216 +220 @@
 -mkbuiltins_dld_opt =
 +mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)
 --- a/libinterp/dldfcn/module.mk
 +++ b/libinterp/dldfcn/module.mk
+@@ -34 +34 @@
+-%canon_reldir%___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++%canon_reldir%___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -88 +88 @@
+-%canon_reldir%_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++%canon_reldir%_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
 @@ -100 +100 @@
 -%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)
 +%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
 --- a/Makefile.in
 +++ b/Makefile.in
+@@ -9180 +9180 @@
+-libinterp_dldfcn___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++libinterp_dldfcn___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -9225 +9225 @@
+-libinterp_dldfcn_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++libinterp_dldfcn_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
 @@ -9235 +9235 @@
 -libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)
 +libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
 @@ -9243,0 +9244,4 @@
-+STATIC_DLDFCN_BUILTINS = gzip
-+STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)
-+LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
++STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__
++STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo libinterp/dldfcn/convhulln_la-convhulln.lo libinterp/dldfcn/__delaunayn___la-__delaunayn__.lo,)
++LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS) $(if $(filter no,$(SHARED_LIBS)),$(QHULL_LIBS),)
 +EXTRA_libinterp_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)
 @@ -9291,0 +9296 @@
 +mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)
