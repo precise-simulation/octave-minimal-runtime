@@ -73,26 +73,29 @@
 +inline float erfc (float x) { return static_cast<float> (std::erfc (static_cast<double> (x))); }
 --- a/liboctave/wrappers/cxx-signal-helpers.cc
 +++ b/liboctave/wrappers/cxx-signal-helpers.cc
-@@ -30,2 +30,6 @@
+@@ -30 +30,2 @@
  #include <sys/types.h>
++#include <errno.h>
+@@ -33 +34,2 @@
+ #include <string.h>
++#include <unistd.h>
+@@ -179,5 +181,15 @@ signal_watcher (void *arg)
+-      if (sigwait (&async_signals, &sig_caught))
++      int status = sigwait (&async_signals, &sig_caught);
++
++      if (status)
+         {
 +#if defined (__COSMOPOLITAN__)
-+#  include "libc/dce.h"
++          if (status == ENOSYS)
++            {
++              while (1)
++                pause ();
++            }
 +#endif
 +
- #include <signal.h>
-@@ -193,3 +197,12 @@ octave_create_interrupt_watcher_thread (octave_sig_handler *handler)
- {
- #if ! defined (__WIN32__)
-+#if defined (__COSMOPOLITAN__)
-+  if (IsXnu ())
-+    {
-+      octave_unblock_async_signals ();
-+      octave_unused_parameter (handler);
-+      return;
-+    }
-+#endif
-+
-   pthread_t sighandler_thread_id;
+           // FIXME: what else should we do?
+           abort ();
+         }
 --- a/libinterp/corefcn/interpreter.cc
 +++ b/libinterp/corefcn/interpreter.cc
 @@ -94,2 +94,7 @@
