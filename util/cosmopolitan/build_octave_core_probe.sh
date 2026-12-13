@@ -77,6 +77,7 @@ host_f2c="$f2c_root/host-bin/f2c"
 libf2c="$f2c_root/target/lib/libf2c.a"
 libf2c_include="$f2c_root/target/include"
 fort77_wrapper="$work_dir/cosmo-fort77"
+fort77_cc_wrapper="$work_dir/cosmo-f2c-cc"
 chmod +x "$fort77" "$host_f2c"
 
 (
@@ -102,11 +103,17 @@ printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
 # compiler command.  fort77 also uses CC to select the C compiler for f2c's
 # translated output, so invoking fort77 directly through libtool makes it call
 # itself recursively on the generated C source.  Keep fort77 as the tagged F77
-# driver, but reset its C backend to the Cosmopolitan compiler at the wrapper
-# boundary.
+# driver, but reset its C backend at the wrapper boundary.  f2c COMMON blocks
+# are emitted as tentative C definitions, so retain the pre-GCC-10 -fcommon
+# semantics expected by this legacy Fortran translation path.
 {
   printf '#!/usr/bin/env bash\n'
-  printf 'exec env CC=%q %q "$@"\n' "$compiler" "$fort77"
+  printf 'exec %q -fcommon "$@"\n' "$compiler"
+} > "$fort77_cc_wrapper"
+chmod +x "$fort77_cc_wrapper"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'exec env CC=%q %q "$@"\n' "$fort77_cc_wrapper" "$fort77"
 } > "$fort77_wrapper"
 chmod +x "$fort77_wrapper"
 
@@ -381,6 +388,29 @@ if count != 1:
 path.write_text(text.replace(old, new), encoding="utf-8")
 PY
 
+python3 - "$octave_source_dir/liboctave/numeric/oct-convn.h" \
+    "$octave_source_dir/liboctave/numeric/oct-specfun.h" <<'PY'
+from pathlib import Path
+import sys
+
+convn_path = Path(sys.argv[1])
+specfun_path = Path(sys.argv[2])
+
+convn_text = convn_path.read_text(encoding="utf-8")
+old_convn = "convn_type convert_enum (::convn_type ct)"
+new_convn = "inline convn_type convert_enum (::convn_type ct)"
+if convn_text.count(old_convn) != 1:
+    raise SystemExit("expected one oct-convn convert_enum definition")
+convn_path.write_text(convn_text.replace(old_convn, new_convn), encoding="utf-8")
+
+specfun_text = specfun_path.read_text(encoding="utf-8")
+old_erfc = "inline float erfc (float x) { return std::erfcf (x); }"
+new_erfc = "inline float erfc (float x) { return static_cast<float> (std::erfc (static_cast<double> (x))); }"
+if specfun_text.count(old_erfc) != 1:
+    raise SystemExit("expected one float erfc wrapper")
+specfun_path.write_text(specfun_text.replace(old_erfc, new_erfc), encoding="utf-8")
+PY
+
 python3 - "$octave_source_dir/libgnu/getlocalename_l-unsafe.c" <<'PY'
 from pathlib import Path
 import sys
@@ -613,7 +643,7 @@ printf 'OCTAVE_CORE_STAGE=octave-f2c-translate-smoke pass lines=%s bytes=%s\n' \
 
 printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke begin\n'
 if ! timeout --signal=TERM --kill-after=5s 60s \
-    "$compiler" -O2 -ffast-math -I"$libf2c_include" -c "$smoke_c" -o "$smoke_object" \
+    "$fort77_cc_wrapper" -O2 -ffast-math -I"$libf2c_include" -c "$smoke_c" -o "$smoke_object" \
     > "$evidence_dir/octave-f2c-compile-smoke.txt" 2>&1; then
   cat "$evidence_dir/octave-f2c-compile-smoke.txt" >&2
   exit 1
@@ -745,6 +775,7 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'libcxx_gcc_forced_inline_fallback=disabled-for-static-build\n'
   printf 'f77=%s\n' "$F77"
   printf 'fort77=%s\n' "$fort77"
+  printf 'fort77_cc=%s\n' "$fort77_cc_wrapper"
   printf 'fflags=%s\n' "$FFLAGS"
   printf 'flibs=%s\n' "$FLIBS"
   printf 'libtool_f77_pic_cache=%s\n' "$lt_cv_prog_compiler_pic_F77"
