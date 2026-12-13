@@ -65,6 +65,7 @@ fi
 
 compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
 cxx_compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-c++"
+clang_binary="$toolchain_dir/libexec/clang"
 objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
 openblas_library="${COSMO_OPENBLAS_LIBRARY:-}"
 f2c_root="${COSMO_F2C_ROOT:-}"
@@ -89,7 +90,7 @@ chmod +x "$fort77" "$host_f2c"
   sha256sum --check --strict SHA256SUMS
 )
 
-for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
+for required_file in "$compiler" "$cxx_compiler" "$clang_binary" "$objcopy" \
     "$openblas_library" "$fort77" "$host_f2c" "$libf2c" \
     "$libf2c_include/f2c.h"; do
   if [[ ! -e "$required_file" ]]; then
@@ -121,11 +122,22 @@ chmod +x "$fort77_wrapper"
   printf 'exec %q -mclang "$@"\n' "$cxx_compiler"
 } > "$cxx_wrapper"
 chmod +x "$cxx_wrapper"
-cxx_version="$("$cxx_wrapper" --version | awk 'NR == 1 { print; exit }')"
+cxx_version="$("$clang_binary" --version | awk 'NR == 1 { print; exit }')"
 if [[ "$cxx_version" != *clang* && "$cxx_version" != *Clang* ]]; then
-  echo "Cosmopolitan C++ wrapper did not select Clang: $cxx_version" >&2
+  echo "Cosmopolitan toolchain did not provide Clang: $cxx_version" >&2
   exit 1
 fi
+cxx_smoke_source="$work_dir/cosmo-clang-cxx-smoke.cc"
+cxx_smoke_object="$work_dir/cosmo-clang-cxx-smoke.o"
+cat > "$cxx_smoke_source" <<'CPP'
+#include <memory>
+int main ()
+{
+  auto value = std::make_shared<int> (42);
+  return *value == 42 ? 0 : 1;
+}
+CPP
+"$cxx_wrapper" -O2 -c "$cxx_smoke_source" -o "$cxx_smoke_object"
 printf 'OCTAVE_CORE_STAGE=cosmocc-clang-cxx pass compiler=%s\n' "$cxx_version"
 
 lock_line="$(
