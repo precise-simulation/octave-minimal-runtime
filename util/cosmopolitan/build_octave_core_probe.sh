@@ -898,6 +898,34 @@ esac''',
 )
 
 replace_once(
+    configure_ac,
+    '''LIBOCTINTERP_LINK_DEPS="$FT2_LIBS $HDF5_LIBS $MAGICK_LIBS $Z_LIBS $SPARSE_XLIBS $FFTW_XLIBS $OPENGL_LIBS $FONTCONFIG_LIBS $FREETYPE_LIBS $WAYLAND_CLIENT_LIBS $X11_LIBS $CARBON_LIBS $GL2PS_LIBS $JAVA_LIBS $LAPACK_LIBS"
+
+LIBOCTINTERP_LINK_OPTS="$FT2_LDFLAGS $HDF5_LDFLAGS $MAGICK_LDFLAGS $WAYLAND_CLIENT_LDFLAGS $Z_LDFLAGS $SPARSE_XLDFLAGS $FFTW_XLDFLAGS"''',
+    '''LIBOCTINTERP_LINK_DEPS="$FT2_LIBS $HDF5_LIBS $MAGICK_LIBS $Z_LIBS $SPARSE_XLIBS $FFTW_XLIBS $OPENGL_LIBS $FONTCONFIG_LIBS $FREETYPE_LIBS $WAYLAND_CLIENT_LIBS $X11_LIBS $CARBON_LIBS $GL2PS_LIBS $JAVA_LIBS $LAPACK_LIBS"
+if test $SHARED_LIBS = no; then
+  LIBOCTINTERP_LINK_DEPS="$QHULL_LIBS $LIBOCTINTERP_LINK_DEPS"
+fi
+
+LIBOCTINTERP_LINK_OPTS="$FT2_LDFLAGS $HDF5_LDFLAGS $MAGICK_LDFLAGS $WAYLAND_CLIENT_LDFLAGS $Z_LDFLAGS $SPARSE_XLDFLAGS $FFTW_XLDFLAGS"''',
+    "static Qhull liboctinterp link dependency",
+)
+
+replace_once(
+    configure,
+    '''LIBOCTINTERP_LINK_DEPS="$FT2_LIBS $HDF5_LIBS $MAGICK_LIBS $Z_LIBS $SPARSE_XLIBS $FFTW_XLIBS $OPENGL_LIBS $FONTCONFIG_LIBS $FREETYPE_LIBS $WAYLAND_CLIENT_LIBS $X11_LIBS $CARBON_LIBS $GL2PS_LIBS $JAVA_LIBS $LAPACK_LIBS"
+
+LIBOCTINTERP_LINK_OPTS="$FT2_LDFLAGS $HDF5_LDFLAGS $MAGICK_LDFLAGS $WAYLAND_CLIENT_LDFLAGS $Z_LDFLAGS $SPARSE_XLDFLAGS $FFTW_XLDFLAGS"''',
+    '''LIBOCTINTERP_LINK_DEPS="$FT2_LIBS $HDF5_LIBS $MAGICK_LIBS $Z_LIBS $SPARSE_XLIBS $FFTW_XLIBS $OPENGL_LIBS $FONTCONFIG_LIBS $FREETYPE_LIBS $WAYLAND_CLIENT_LIBS $X11_LIBS $CARBON_LIBS $GL2PS_LIBS $JAVA_LIBS $LAPACK_LIBS"
+if test $SHARED_LIBS = no; then
+  LIBOCTINTERP_LINK_DEPS="$QHULL_LIBS $LIBOCTINTERP_LINK_DEPS"
+fi
+
+LIBOCTINTERP_LINK_OPTS="$FT2_LDFLAGS $HDF5_LDFLAGS $MAGICK_LDFLAGS $WAYLAND_CLIENT_LDFLAGS $Z_LDFLAGS $SPARSE_XLDFLAGS $FFTW_XLDFLAGS"''',
+    "generated static Qhull liboctinterp link dependency",
+)
+
+replace_once(
     acinclude,
     "#define F77_CHAR_ARG_LEN_DECL , long",
     "#define F77_CHAR_ARG_LEN_DECL , int",
@@ -2135,6 +2163,10 @@ grep -Eq '^#define HAVE_CURL[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable curl" >&2; exit 1; }
 grep -Fq "CURL_LIBS = $curl_library $openssl_ssl_library $openssl_crypto_library $zlib_library -pthread" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified curl archive" >&2; exit 1; }
+grep -F 'LIBOCTINTERP_LINK_DEPS =' "$octave_build_dir/Makefile" | grep -Fq "$qhull_library -lm" \
+  || { echo "Octave configure did not propagate Qhull into liboctinterp link dependencies" >&2; exit 1; }
+grep -F 'OCTAVE_LINK_DEPS =' "$octave_build_dir/Makefile" | grep -Fq "$qhull_library -lm" \
+  || { echo "Octave configure did not propagate Qhull into final Octave link dependencies" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__' "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo libinterp/dldfcn/convhulln_la-convhulln.lo libinterp/dldfcn/__delaunayn___la-__delaunayn__.lo,)' \

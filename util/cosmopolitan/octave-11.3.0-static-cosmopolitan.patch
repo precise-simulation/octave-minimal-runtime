@@ -30,6 +30,10 @@
 +AC_LANG(C++)
 +
  if test $ENABLE_64 = yes; then
+@@ -3185,0 +3192,3 @@
++if test $SHARED_LIBS = no; then
++  LIBOCTINTERP_LINK_DEPS="$QHULL_LIBS $LIBOCTINTERP_LINK_DEPS"
++fi
 --- a/m4/acinclude.m4
 +++ b/m4/acinclude.m4
 @@ -1065 +1065 @@
@@ -72,6 +76,10 @@
 @@ -108462 +108462 @@
 -#define F77_CHAR_ARG_LEN_DECL , long
 +#define F77_CHAR_ARG_LEN_DECL , int
+@@ -110448,0 +110457,3 @@
++if test $SHARED_LIBS = no; then
++  LIBOCTINTERP_LINK_DEPS="$QHULL_LIBS $LIBOCTINTERP_LINK_DEPS"
++fi
 --- a/liboctave/util/f77-fcn.h
 +++ b/liboctave/util/f77-fcn.h
 @@ -276 +276 @@
