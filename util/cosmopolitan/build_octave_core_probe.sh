@@ -9,7 +9,7 @@ fi
 readonly OCTAVE_VERSION="11.3.0"
 readonly OCTAVE_ARCHIVE="octave-${OCTAVE_VERSION}.tar.xz"
 readonly OCTAVE_SHA256="2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1"
-readonly OCTAVE_URL="https://ftpmirror.gnu.org/octave/${OCTAVE_ARCHIVE}"
+readonly OCTAVE_URL="https://ftp.gnu.org/gnu/octave/${OCTAVE_ARCHIVE}"
 readonly COSMOPOLITAN_VERSION="5.0.0"
 readonly COSMOCC_ARCHIVE="cosmocc-${COSMOPOLITAN_VERSION}.zip"
 readonly COSMOCC_SHA256="a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
