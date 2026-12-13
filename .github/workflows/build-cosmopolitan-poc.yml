@@ -17,11 +17,17 @@ on:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
       - test/featool_runtime_contract.m
+      - util/build_octave_runtime_linux.sh
+      - util/manylinux-deps.lock
+      - util/qualify_linux_runtime.sh
       - util/cosmopolitan/**
   pull_request:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
       - test/featool_runtime_contract.m
+      - util/build_octave_runtime_linux.sh
+      - util/manylinux-deps.lock
+      - util/qualify_linux_runtime.sh
       - util/cosmopolitan/**
 
 permissions:
@@ -650,6 +656,26 @@ jobs:
           run_probe "Octave curl HTTPS" "OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')"
+          https_trace="$RUNNER_TEMP/cosmopolitan-octave-https-${{ matrix.target }}.trace"
+          set +e
+          "$ape" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
+            > "$https_trace" 2>&1
+          https_trace_status=$?
+          set -e
+          if [[ "$https_trace_status" -ne 0 ]] \
+              || ! grep -Fqx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' "$https_trace"; then
+            tail -n 300 "$https_trace" >&2 || true
+            echo "Cosmopolitan HTTPS runtime trace failed on ${{ matrix.target }}" >&2
+            exit 1
+          fi
+          if grep -Eai \
+              '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
+              "$https_trace"; then
+            echo "Cosmopolitan HTTPS trace referenced an external optional native library on ${{ matrix.target }}" >&2
+            exit 1
+          fi
+          printf '%s\n' "OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass target=${{ matrix.target }}"
           unset CURLOPT_CAINFO
           cleanup_tls_server
           trap - EXIT
@@ -661,6 +687,26 @@ jobs:
             run_probe "Octave numerical parity" "COSMOPOLITAN_NUMERICAL_RUNTIME=pass" \
               --quiet --no-history --no-init-file --no-site-file --no-init-path \
               --eval "addpath(pwd); cosmopolitan_numerical_runtime()"
+            runtime_trace="$RUNNER_TEMP/cosmopolitan-octave-runtime-${{ matrix.target }}.trace"
+            set +e
+            "$ape" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              --eval "addpath(pwd); cosmopolitan_numerical_runtime()" \
+              > "$runtime_trace" 2>&1
+            runtime_trace_status=$?
+            set -e
+            if [[ "$runtime_trace_status" -ne 0 ]] \
+                || ! grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' "$runtime_trace"; then
+              tail -n 300 "$runtime_trace" >&2 || true
+              echo "Cosmopolitan numerical runtime trace failed on ${{ matrix.target }}" >&2
+              exit 1
+            fi
+            if grep -Eai \
+                '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
+                "$runtime_trace"; then
+              echo "Cosmopolitan runtime trace referenced an external optional native library on ${{ matrix.target }}" >&2
+              exit 1
+            fi
+            printf '%s\n' "OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass target=${{ matrix.target }}"
             run_probe "Octave reduced runtime contract" "FEATOOL_RUNTIME_CONTRACT=pass" \
               --quiet --no-history --no-init-file --no-site-file --no-init-path \
               --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')"
@@ -861,6 +907,20 @@ jobs:
             if (-not ($httpsOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
               throw "Unexpected Octave curl HTTPS output: $($httpsOutput -join ' | ')"
             }
+
+            $httpsTraceFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-https-windows.trace'
+            $httpsTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
+            $httpsTraceOutput | Set-Content -LiteralPath $httpsTraceFile -Encoding utf8
+            if (-not ($httpsTraceOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
+              $httpsTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
+              throw 'Cosmopolitan HTTPS runtime trace failed on Windows'
+            }
+            $httpsNativeDependencyMatches = @($httpsTraceOutput | Where-Object { ([string] $_) -match '(?i)(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\\s]*\.dll)' })
+            if ($httpsNativeDependencyMatches.Count -gt 0) {
+              $httpsNativeDependencyMatches | ForEach-Object { Write-Host $_ }
+              throw 'Cosmopolitan HTTPS trace referenced an external optional native library on Windows'
+            }
+            Write-Host 'OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass target=windows'
           }
           finally {
             Remove-Item Env:CURLOPT_CAINFO -ErrorAction SilentlyContinue
@@ -881,6 +941,21 @@ jobs:
           if (-not ($numericalParityOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
             throw "Unexpected Octave numerical parity output: $($numericalParityOutput -join ' | ')"
           }
+
+          $runtimeTraceFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-runtime-windows.trace'
+          $runtimeTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1)
+          $runtimeTraceOutput | Set-Content -LiteralPath $runtimeTraceFile -Encoding utf8
+          if (-not ($runtimeTraceOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
+            $runtimeTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
+            throw 'Cosmopolitan numerical runtime trace failed on Windows'
+          }
+          $forbiddenNativeDependency = '(?i)(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\\s]*\.dll)'
+          $nativeDependencyMatches = @($runtimeTraceOutput | Where-Object { ([string] $_) -match $forbiddenNativeDependency })
+          if ($nativeDependencyMatches.Count -gt 0) {
+            $nativeDependencyMatches | ForEach-Object { Write-Host $_ }
+            throw 'Cosmopolitan runtime trace referenced an external optional native library on Windows'
+          }
+          Write-Host 'OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass target=windows'
 
           $contractOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')" 2>&1)
           $contractOutput | ForEach-Object { Write-Host $_ }

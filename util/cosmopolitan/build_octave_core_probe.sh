@@ -2418,7 +2418,7 @@ openssl req -x509 -newkey rsa:2048 -nodes \
   -keyout "$tls_probe_dir/ca.key" \
   -out "$tls_probe_dir/ca.crt" \
   -subj '/CN=Cosmopolitan Octave Test CA' \
-  -days 1 \
+  -days 14 \
   > "$evidence_dir/tls-ca-generate.txt" 2>&1
 openssl req -newkey rsa:2048 -nodes \
   -config "$tls_probe_dir/openssl.cnf" \
@@ -2436,7 +2436,7 @@ openssl x509 -req \
   -CAkey "$tls_probe_dir/ca.key" \
   -CAcreateserial \
   -out "$tls_probe_dir/server.crt" \
-  -days 1 \
+  -days 14 \
   -extfile "$tls_probe_dir/server.ext" \
   > "$evidence_dir/tls-server-sign.txt" 2>&1
 cat > "$tls_probe_dir/https_server.py" <<'PY'
@@ -2574,14 +2574,42 @@ https_output="$(CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
   --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)"
 https_status=$?
 set -e
-cleanup_tls_server
 printf '%s\n' "$https_output"
 if [[ "$https_status" -ne 0 ]] \
     || ! printf '%s\n' "$https_output" | tr -d '\r' \
       | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass'; then
+  cleanup_tls_server
   echo "unexpected octave-cli curl HTTPS probe output" >&2
   exit 1
 fi
+
+https_trace_file="$evidence_dir/octave-linux-https-runtime-trace.txt"
+set +e
+CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
+  > "$https_trace_file" 2>&1
+https_trace_status=$?
+set -e
+if [[ "$https_trace_status" -ne 0 ]] \
+    || ! grep -Fqx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' "$https_trace_file"; then
+  cleanup_tls_server
+  tail -n 300 "$https_trace_file" >&2 || true
+  echo "Cosmopolitan HTTPS runtime trace did not complete successfully" >&2
+  exit 1
+fi
+if grep -Eai \
+    '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
+    "$https_trace_file" > "$evidence_dir/octave-linux-https-runtime-trace-native-deps.txt"; then
+  cleanup_tls_server
+  cat "$evidence_dir/octave-linux-https-runtime-trace-native-deps.txt" >&2
+  echo "Cosmopolitan HTTPS trace referenced an external optional native library" >&2
+  exit 1
+fi
+cleanup_tls_server
+printf 'OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass\n' \
+  | tee "$evidence_dir/octave-linux-https-runtime-trace-audit.txt"
 
 script_output="$(
   cd "$output_dir"
@@ -2607,6 +2635,32 @@ if ! printf '%s\n' "$numerical_parity_output" | tr -d '\r' \
   echo "unexpected Cosmopolitan numerical parity probe output" >&2
   exit 1
 fi
+
+runtime_trace_file="$evidence_dir/octave-linux-runtime-trace.txt"
+set +e
+(
+  cd "$output_dir"
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+    ./octave-cli.com --strace --quiet --no-history --no-init-file --no-site-file \
+    --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()"
+) > "$runtime_trace_file" 2>&1
+runtime_trace_status=$?
+set -e
+if [[ "$runtime_trace_status" -ne 0 ]] \
+    || ! grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' "$runtime_trace_file"; then
+  tail -n 300 "$runtime_trace_file" >&2 || true
+  echo "Cosmopolitan numerical runtime trace did not complete successfully" >&2
+  exit 1
+fi
+if grep -Eai \
+    '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
+    "$runtime_trace_file" > "$evidence_dir/octave-linux-runtime-trace-native-deps.txt"; then
+  cat "$evidence_dir/octave-linux-runtime-trace-native-deps.txt" >&2
+  echo "Cosmopolitan runtime trace referenced an external optional native library" >&2
+  exit 1
+fi
+printf 'OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass\n' \
+  | tee "$evidence_dir/octave-linux-runtime-trace-audit.txt"
 
 contract_output="$(
   cd "$output_dir"
