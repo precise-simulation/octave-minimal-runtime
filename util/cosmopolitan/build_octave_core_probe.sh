@@ -441,6 +441,54 @@ text = text.replace(old_branch, new_branch)
 path.write_text(text, encoding="utf-8")
 PY
 
+python3 - "$octave_source_dir/liboctave/wrappers/cxx-signal-helpers.cc" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+
+old_includes = '''#include <sys/types.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>'''
+new_includes = '''#include <sys/types.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>'''
+if text.count(old_includes) != 1:
+    raise SystemExit("expected one Octave signal-helper include block")
+text = text.replace(old_includes, new_includes)
+
+old_wait = '''      if (sigwait (&async_signals, &sig_caught))
+        {
+          // FIXME: what else should we do?
+          abort ();
+        }'''
+new_wait = '''      int status = sigwait (&async_signals, &sig_caught);
+
+      if (status)
+        {
+#if defined (__COSMOPOLITAN__)
+          if (status == ENOSYS || (status == -1 && errno == ENOSYS))
+            {
+              while (1)
+                pause ();
+            }
+#endif
+
+          // FIXME: what else should we do?
+          abort ();
+        }'''
+if text.count(old_wait) != 1:
+    raise SystemExit("expected one Octave signal-watcher sigwait block")
+text = text.replace(old_wait, new_wait)
+
+path.write_text(text, encoding="utf-8")
+PY
+
 python3 - "$octave_source_dir/libinterp/corefcn/interpreter.cc" <<'PY'
 from pathlib import Path
 import sys
