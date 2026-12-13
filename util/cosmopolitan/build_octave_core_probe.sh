@@ -30,6 +30,7 @@ pcre_build_dir="$work_dir/pcre2-build"
 pcre_prefix="$work_dir/pcre2-prefix"
 zlib_source_dir="$work_dir/zlib-source"
 zlib_prefix="$work_dir/zlib-prefix"
+rapidjson_source_dir="$work_dir/rapidjson-source"
 fast_float_source_dir="$work_dir/fast-float-source"
 octave_source_dir="$work_dir/octave-source"
 octave_build_dir="$work_dir/octave-build"
@@ -47,7 +48,7 @@ jobs=2
 
 rm -rf "$download_dir" "$pcre_source_dir" \
   "$pcre_build_dir" "$pcre_prefix" "$zlib_source_dir" "$zlib_prefix" \
-  "$fast_float_source_dir" "$octave_source_dir" \
+  "$rapidjson_source_dir" "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   rm -rf "$toolchain_dir"
@@ -253,6 +254,23 @@ tar -xzf "$zlib_download" -C "$zlib_source_dir" --strip-components=1
 zlib_library="$zlib_prefix/lib/libz.a"
 if [[ ! -f "$zlib_library" || ! -f "$zlib_prefix/include/zlib.h" ]]; then
   echo "zlib static integration payload was not produced" >&2
+  exit 1
+fi
+
+rapidjson_lock_line="$(
+  awk -F '\t' '
+    $1 == "rapidjson" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r rapidjson_name rapidjson_version rapidjson_archive rapidjson_sha256 rapidjson_url <<<"$rapidjson_lock_line"
+rapidjson_download="$download_dir/$rapidjson_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$rapidjson_download" "$rapidjson_url"
+printf '%s  %s\n' "$rapidjson_sha256" "$rapidjson_download" | sha256sum --check --strict
+mkdir -p "$rapidjson_source_dir"
+tar -xzf "$rapidjson_download" -C "$rapidjson_source_dir" --strip-components=1
+if [[ ! -f "$rapidjson_source_dir/include/rapidjson/rapidjson.h" ]]; then
+  echo "RapidJSON headers were not produced by the pinned source archive" >&2
   exit 1
 fi
 
@@ -604,12 +622,12 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$pcre_prefix/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
+export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
 export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$pcre_prefix/include -I$fast_float_source_dir/include"
+export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
 export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
@@ -637,7 +655,6 @@ configure_args=(
   --disable-java
   --disable-openmp
   --disable-readline
-  --disable-rapidjson
   --without-qt
   --without-x
   --without-opengl
@@ -659,7 +676,7 @@ configure_args=(
   --without-freetype
   --without-fontconfig
   --without-qrupdate
-  "--with-suitesparseconfig=$suitesparse_config_library"
+  "--with-suitesparseconfig=$suitesparse_config_library -lm"
   "--with-suitesparseconfig-includedir=$suitesparse_include"
   "--with-suitesparseconfig-libdir=$suitesparse_lib"
   "--with-amd=$amd_library"
@@ -702,7 +719,7 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
-  grep -E '^#define OCTAVE_HAVE_FAST_FLOAT' \
+  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK)' \
     "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
@@ -727,6 +744,14 @@ if grep -Eq '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' "$octave_build_dir/config.h
 fi
 grep -Eq '^#define OCTAVE_HAVE_FAST_FLOAT[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable the pinned fast_float fallback" >&2; exit 1; }
+grep -Eq '^#define HAVE_RAPIDJSON[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable the pinned RapidJSON headers" >&2; exit 1; }
+grep -Eq '^#define HAVE_SUITESPARSECONFIG[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable SuiteSparse_config" >&2; exit 1; }
+grep -Eq '^#define HAVE_AMD[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable AMD" >&2; exit 1; }
+grep -Eq '^#define HAVE_UMFPACK[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable UMFPACK" >&2; exit 1; }
 
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke begin\n'
 smoke_log="$evidence_dir/octave-libtool-f77-smoke.txt"
@@ -914,6 +939,8 @@ sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
   printf 'zlib_version=%s\n' "$zlib_version"
   printf 'zlib_source_sha256=%s\n' "$zlib_sha256"
   printf 'zlib_library_sha256=%s\n' "$(sha256sum "$zlib_library" | awk '{print $1}')"
+  printf 'rapidjson_version=%s\n' "$rapidjson_version"
+  printf 'rapidjson_source_sha256=%s\n' "$rapidjson_sha256"
   printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
   printf 'fast_float_source_sha256=%s\n' "$FAST_FLOAT_SHA256"
   printf 'openblas_library_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
