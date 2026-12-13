@@ -380,9 +380,14 @@ fi
 # HDF5 compiles its dynamic plugin loader into libhdf5 even for static-only
 # builds.  The Cosmopolitan runtime deliberately has no arbitrary dynamic
 # loader, so make the plugin hooks inert while retaining built-in filters such
-# as zlib.  This also keeps HDF5 from reintroducing dlopen/dlsym references into
-# the otherwise loader-free APE.
-python3 - "$hdf5_source_dir/src/H5PLpkg.h" "$hdf5_source_dir/src/H5PLint.c" <<'PY'
+# as zlib.  Cosmopolitan 5.0.0 also declares x86-64 fenv_t as an 8-byte pointer
+# while fegetenv writes the 28-byte x87 environment plus MXCSR through it.
+# HDF5's native-float initializer uses a stack fenv_t with feholdexcept, which
+# therefore corrupts the stack before Octave reaches main.  Keep HDF5's normal
+# native float/double/long-double detection, but skip only the protective
+# floating-environment save/restore on Cosmopolitan.
+python3 - "$hdf5_source_dir/src/H5PLpkg.h" "$hdf5_source_dir/src/H5PLint.c" \
+    "$hdf5_source_dir/src/H5Tinit_float.c" <<'PY'
 from pathlib import Path
 import sys
 
@@ -430,8 +435,68 @@ for old, new, description in (
         raise SystemExit(f"expected one {description}, found {text.count(old)}")
     text = text.replace(old, new, 1)
 path.write_text(text, encoding="utf-8")
+
+path = Path(sys.argv[3])
+text = path.read_text(encoding="utf-8")
+replacements = (
+    (
+        """    fenv_t           saved_fenv;
+    H5T_fpoint_det_t det;
+""",
+        """#if !defined(__COSMOPOLITAN__)
+    fenv_t           saved_fenv;
+#endif
+    H5T_fpoint_det_t det;
+""",
+        "HDF5 native-float fenv declaration",
+    ),
+    (
+        """    /* Turn off floating-point exceptions while initializing to avoid
+     * tripping over signaling NaNs while looking at "don't care" bits.
+     */
+    if (feholdexcept(&saved_fenv) != 0)
+        HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't save floating-point environment");
+""",
+        """#if !defined(__COSMOPOLITAN__)
+    /* Turn off floating-point exceptions while initializing to avoid
+     * tripping over signaling NaNs while looking at "don't care" bits.
+     */
+    if (feholdexcept(&saved_fenv) != 0)
+        HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't save floating-point environment");
+#endif
+""",
+        "HDF5 native-float fenv save",
+    ),
+    (
+        """    /* Clear any FE_INVALID exceptions from NaN handling */
+    if (feclearexcept(FE_INVALID) != 0)
+        HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't clear floating-point exceptions");
+
+    /* Restore the original environment */
+    if (feupdateenv(&saved_fenv) != 0)
+        HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't restore floating-point environment");
+""",
+        """#if !defined(__COSMOPOLITAN__)
+    /* Clear any FE_INVALID exceptions from NaN handling */
+    if (feclearexcept(FE_INVALID) != 0)
+        HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't clear floating-point exceptions");
+
+    /* Restore the original environment */
+    if (feupdateenv(&saved_fenv) != 0)
+        HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't restore floating-point environment");
+#endif
+""",
+        "HDF5 native-float fenv restore",
+    ),
+)
+for old, new, description in replacements:
+    if text.count(old) != 1:
+        raise SystemExit(f"expected one {description}, found {text.count(old)}")
+    text = text.replace(old, new, 1)
+path.write_text(text, encoding="utf-8")
 PY
 printf 'OCTAVE_CORE_STAGE=hdf5-static-plugin-loader-disabled pass\n'
+printf 'OCTAVE_CORE_STAGE=hdf5-cosmopolitan-fenv-guard pass\n'
 (
   cd "$hdf5_build_dir"
   printf 'OCTAVE_CORE_STAGE=hdf5-configure begin\n'
@@ -476,6 +541,35 @@ if nm -u "$hdf5_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' 
   nm -u "$hdf5_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
   exit 1
 fi
+hdf5_smoke_source="$work_dir/hdf5-runtime-smoke.c"
+hdf5_smoke_ape="$work_dir/hdf5-runtime-smoke.com"
+cat > "$hdf5_smoke_source" <<'EOF'
+#include <hdf5.h>
+#include <stdio.h>
+
+int
+main (void)
+{
+  if (H5open () < 0)
+    return 1;
+
+  if (H5T_NATIVE_DOUBLE < 0)
+    return 2;
+
+  if (H5close () < 0)
+    return 3;
+
+  puts ("HDF5_RUNTIME_SMOKE=pass");
+  return 0;
+}
+EOF
+"$compiler" -O2 -g0 -I"$hdf5_prefix/include" +  "$hdf5_smoke_source" "$hdf5_library" "$zlib_library" -lm +  -o "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke-build.txt" 2>&1 +  || { cat "$evidence_dir/hdf5-runtime-smoke-build.txt" >&2; exit 1; }
+if ! "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke.txt" 2>&1; then
+  cat "$evidence_dir/hdf5-runtime-smoke.txt" >&2
+  exit 1
+fi
+grep -Fqx 'HDF5_RUNTIME_SMOKE=pass' "$evidence_dir/hdf5-runtime-smoke.txt" +  || { cat "$evidence_dir/hdf5-runtime-smoke.txt" >&2; exit 1; }
+printf 'OCTAVE_CORE_STAGE=hdf5-runtime-smoke pass\n'
 
 qhull_lock_line="$(
   awk -F '\t' '
