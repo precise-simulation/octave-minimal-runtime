@@ -61,6 +61,16 @@
 -      /* musl libc */
 +#elif (defined __linux__ || defined __COSMOPOLITAN__) && HAVE_LANGINFO_H && defined NL_LOCALE_NAME
 +      /* musl libc or Cosmopolitan Libc */
+--- a/liboctave/numeric/oct-convn.h
++++ b/liboctave/numeric/oct-convn.h
+@@ -141 +141 @@
+-convn_type convert_enum (::convn_type ct)
++inline convn_type convert_enum (::convn_type ct)
+--- a/liboctave/numeric/oct-specfun.h
++++ b/liboctave/numeric/oct-specfun.h
+@@ -307 +307 @@
+-inline float erfc (float x) { return std::erfcf (x); }
++inline float erfc (float x) { return static_cast<float> (std::erfc (static_cast<double> (x))); }
 --- a/libinterp/corefcn/interpreter.cc
 +++ b/libinterp/corefcn/interpreter.cc
 @@ -94,2 +94,7 @@
