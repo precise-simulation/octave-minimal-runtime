@@ -723,6 +723,478 @@ text = text.replace(old_handler, new_handler)
 path.write_text(text, encoding="utf-8")
 PY
 
+python3 - "$octave_source_dir/libinterp/corefcn/oct-procbuf.cc" \
+    "$octave_source_dir/liboctave/system/oct-sysdep.cc" \
+    "$octave_source_dir/libinterp/corefcn/toplev.cc" <<'PY'
+from pathlib import Path
+import sys
+
+
+def replace_once(path, old, new, description):
+    text = path.read_text(encoding="utf-8")
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"{path}: expected one {description}, found {count}")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+procbuf_path = Path(sys.argv[1])
+sysdep_path = Path(sys.argv[2])
+toplev_path = Path(sys.argv[3])
+
+replace_once(
+    procbuf_path,
+    '''#include <cerrno>
+#include <cstdlib>
+
+#include <iomanip>''',
+    '''#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+
+#include <iomanip>
+#include <string>
+#include <vector>
+
+#if defined (__COSMOPOLITAN__)
+#  include <spawn.h>
+#  include <sys/utsname.h>
+#endif''',
+    "Octave procbuf include block",
+)
+
+replace_once(
+    procbuf_path,
+    '''#if ! defined (BUFSIZ)
+#  define BUFSIZ 1024
+#endif
+
+procbuf *
+procbuf::open (const char *command, int mode)''',
+    '''#if ! defined (BUFSIZ)
+#  define BUFSIZ 1024
+#endif
+
+#if defined (__COSMOPOLITAN__)
+
+static bool
+cosmopolitan_running_on_windows ()
+{
+  struct utsname info;
+
+  return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
+}
+
+static std::vector<char *>
+cosmopolitan_command_environment (const char *command,
+                                  std::vector<std::string>& storage)
+{
+  static const std::string command_prefix = "OCTAVE_COSMO_COMMAND=";
+
+  for (char **entry = environ; entry && *entry; entry++)
+    {
+      std::string value (*entry);
+
+      if (value.compare (0, command_prefix.size (), command_prefix) != 0)
+        storage.push_back (value);
+    }
+
+  storage.push_back (command_prefix + command);
+
+  std::vector<char *> environment;
+  environment.reserve (storage.size () + 1);
+
+  for (std::string& value : storage)
+    environment.push_back (const_cast<char *> (value.c_str ()));
+
+  environment.push_back (nullptr);
+  return environment;
+}
+
+#endif
+
+procbuf *
+procbuf::open (const char *command, int mode)''',
+    "Cosmopolitan procbuf helper insertion point",
+)
+
+replace_once(
+    procbuf_path,
+    '''  m_proc_pid = ::fork ();
+
+  if (m_proc_pid == 0)''',
+    '''#if defined (__COSMOPOLITAN__)
+  if (cosmopolitan_running_on_windows ())
+    {
+      posix_spawn_file_actions_t actions;
+      posix_spawnattr_t attr;
+      bool actions_initialized = false;
+      bool attr_initialized = false;
+
+      int spawn_error = ::posix_spawn_file_actions_init (&actions);
+
+      if (spawn_error == 0)
+        actions_initialized = true;
+
+      if (spawn_error == 0)
+        {
+          spawn_error = ::posix_spawnattr_init (&attr);
+          if (spawn_error == 0)
+            attr_initialized = true;
+        }
+
+      if (spawn_error == 0)
+        spawn_error = ::posix_spawnattr_setflags (&attr, POSIX_SPAWN_USEVFORK);
+
+      if (spawn_error == 0)
+        spawn_error = ::posix_spawn_file_actions_addclose (&actions, parent_end);
+
+      if (spawn_error == 0 && child_end != child_std_end)
+        {
+          spawn_error
+            = ::posix_spawn_file_actions_adddup2 (&actions, child_end,
+                                                  child_std_end);
+
+          if (spawn_error == 0)
+            spawn_error = ::posix_spawn_file_actions_addclose (&actions,
+                                                               child_end);
+        }
+
+      if (spawn_error == 0)
+        {
+          for (procbuf *buf = procbuf_list; buf; buf = buf->m_next)
+            {
+              FILE *fp = buf->m_f;
+
+              if (fp)
+                {
+                  int fd = ::fileno (fp);
+
+                  if (fd >= 0 && fd != child_std_end
+                      && fd != parent_end && fd != child_end)
+                    {
+                      spawn_error
+                        = ::posix_spawn_file_actions_addclose (&actions, fd);
+
+                      if (spawn_error != 0)
+                        break;
+                    }
+                }
+            }
+        }
+
+      std::vector<std::string> environment_storage;
+      std::vector<char *> environment;
+
+      if (spawn_error == 0)
+        environment = cosmopolitan_command_environment (command,
+                                                        environment_storage);
+
+      char *const spawn_argv[] = {
+        const_cast<char *> ("cmd.exe"),
+        const_cast<char *> ("/d"),
+        const_cast<char *> ("/s"),
+        const_cast<char *> ("/c"),
+        const_cast<char *> ("call"),
+        const_cast<char *> ("%OCTAVE_COSMO_COMMAND%"),
+        nullptr
+      };
+
+      if (spawn_error == 0)
+        spawn_error = ::posix_spawnp (&m_proc_pid, spawn_argv[0], &actions,
+                                      &attr, spawn_argv, environment.data ());
+
+      if (attr_initialized)
+        ::posix_spawnattr_destroy (&attr);
+      if (actions_initialized)
+        ::posix_spawn_file_actions_destroy (&actions);
+
+      octave_close_wrapper (child_end);
+
+      if (spawn_error != 0)
+        {
+          octave_close_wrapper (parent_end);
+          errno = spawn_error;
+          return nullptr;
+        }
+
+      m_f = (::fdopen (parent_end, (mode & std::ios::in) ? "r" : "w"));
+
+      if (! m_f)
+        {
+          int saved_errno = errno;
+          octave_close_wrapper (parent_end);
+
+          int ignored_status;
+          pid_t wait_pid;
+          do
+            {
+              wait_pid = octave::sys::waitpid (m_proc_pid, &ignored_status, 0);
+            }
+          while (wait_pid == -1 && errno == EINTR);
+
+          errno = saved_errno;
+          return nullptr;
+        }
+
+      if (mode & std::ios::out)
+        ::setvbuf (m_f, nullptr, _IOLBF, BUFSIZ);
+
+      m_open_p = true;
+
+      m_next = procbuf_list;
+      procbuf_list = this;
+
+      return this;
+    }
+#endif
+
+  m_proc_pid = ::fork ();
+
+  if (m_proc_pid == 0)''',
+    "Cosmopolitan procbuf spawn path",
+)
+
+replace_once(
+    sysdep_path,
+    '''#include <cstdlib>
+#include <locale>
+#include <codecvt>''',
+    '''#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <locale>
+#include <codecvt>
+#include <string>
+#include <vector>
+
+#if defined (__COSMOPOLITAN__)
+#  include <spawn.h>
+#  include <sys/utsname.h>
+#  include <sys/wait.h>
+#  include <unistd.h>
+#endif''',
+    "Octave sysdep include block",
+)
+
+replace_once(
+    sysdep_path,
+    '''OCTAVE_BEGIN_NAMESPACE(octave)
+OCTAVE_BEGIN_NAMESPACE(sys)
+
+int
+system (const std::string& cmd_str)''',
+    '''OCTAVE_BEGIN_NAMESPACE(octave)
+OCTAVE_BEGIN_NAMESPACE(sys)
+
+#if defined (__COSMOPOLITAN__)
+
+static bool
+cosmopolitan_running_on_windows ()
+{
+  struct utsname info;
+
+  return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
+}
+
+static std::vector<char *>
+cosmopolitan_command_environment (const std::string& command,
+                                  std::vector<std::string>& storage)
+{
+  static const std::string command_prefix = "OCTAVE_COSMO_COMMAND=";
+
+  for (char **entry = environ; entry && *entry; entry++)
+    {
+      std::string value (*entry);
+
+      if (value.compare (0, command_prefix.size (), command_prefix) != 0)
+        storage.push_back (value);
+    }
+
+  storage.push_back (command_prefix + command);
+
+  std::vector<char *> environment;
+  environment.reserve (storage.size () + 1);
+
+  for (std::string& value : storage)
+    environment.push_back (const_cast<char *> (value.c_str ()));
+
+  environment.push_back (nullptr);
+  return environment;
+}
+
+#endif
+
+int
+system (const std::string& cmd_str)''',
+    "Cosmopolitan sysdep helper insertion point",
+)
+
+replace_once(
+    sysdep_path,
+    '''system (const std::string& cmd_str)
+{
+#if defined (OCTAVE_USE_WINDOWS_API)''',
+    '''system (const std::string& cmd_str)
+{
+#if defined (__COSMOPOLITAN__)
+  if (cosmopolitan_running_on_windows ())
+    {
+      posix_spawnattr_t attr;
+      int spawn_error = ::posix_spawnattr_init (&attr);
+
+      if (spawn_error != 0)
+        {
+          errno = spawn_error;
+          return -1;
+        }
+
+      spawn_error = ::posix_spawnattr_setflags (&attr, POSIX_SPAWN_USEVFORK);
+
+      std::vector<std::string> environment_storage;
+      std::vector<char *> environment;
+
+      if (spawn_error == 0)
+        environment = cosmopolitan_command_environment (cmd_str,
+                                                        environment_storage);
+
+      char *const spawn_argv[] = {
+        const_cast<char *> ("cmd.exe"),
+        const_cast<char *> ("/d"),
+        const_cast<char *> ("/s"),
+        const_cast<char *> ("/c"),
+        const_cast<char *> ("call"),
+        const_cast<char *> ("%OCTAVE_COSMO_COMMAND%"),
+        nullptr
+      };
+
+      pid_t pid = -1;
+
+      if (spawn_error == 0)
+        spawn_error = ::posix_spawnp (&pid, spawn_argv[0], nullptr, &attr,
+                                      spawn_argv, environment.data ());
+
+      ::posix_spawnattr_destroy (&attr);
+
+      if (spawn_error != 0)
+        {
+          errno = spawn_error;
+          return -1;
+        }
+
+      int status = -1;
+      pid_t wait_pid;
+
+      do
+        {
+          wait_pid = ::waitpid (pid, &status, 0);
+        }
+      while (wait_pid == -1 && errno == EINTR);
+
+      if (wait_pid == -1)
+        return -1;
+
+      return status;
+    }
+#endif
+
+#if defined (OCTAVE_USE_WINDOWS_API)''',
+    "Cosmopolitan sysdep system path",
+)
+
+replace_once(
+    toplev_path,
+    '''#include <cerrno>
+#include <cstdlib>
+
+#include <new>''',
+    '''#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+
+#include <new>
+
+#if defined (__COSMOPOLITAN__)
+#  include <sys/utsname.h>
+#endif''',
+    "Octave toplev include block",
+)
+
+replace_once(
+    toplev_path,
+    '''#define STRINGIFY(s) STRINGIFY1(s)
+#define STRINGIFY1(s) #s
+
+DEFUN (warranty, , ,''',
+    '''#define STRINGIFY(s) STRINGIFY1(s)
+#define STRINGIFY1(s) #s
+
+#if defined (__COSMOPOLITAN__)
+
+static bool
+cosmopolitan_running_on_windows ()
+{
+  struct utsname info;
+
+  return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
+}
+
+#endif
+
+DEFUN (warranty, , ,''',
+    "Cosmopolitan toplev helper insertion point",
+)
+
+replace_once(
+    toplev_path,
+    '''  if (sys::wifexited (cmd_status))
+    cmd_status = sys::wexitstatus (cmd_status);
+  else
+    cmd_status = 127;''',
+    '''#if defined (__COSMOPOLITAN__)
+  if (! cosmopolitan_running_on_windows ())
+    {
+#endif
+      if (sys::wifexited (cmd_status))
+        cmd_status = sys::wexitstatus (cmd_status);
+      else
+        cmd_status = 127;
+#if defined (__COSMOPOLITAN__)
+    }
+#endif''',
+    "Cosmopolitan captured system status decoding",
+)
+
+replace_once(
+    toplev_path,
+    '''      // The value in status is as returned by waitpid.  If
+      // the process exited normally, extract the actual exit
+      // status of the command.  Otherwise, return 127 as a
+      // failure code.
+
+      if (sys::wifexited (status))
+        status = sys::wexitstatus (status);
+
+      retval(0) = status;''',
+    '''      // On POSIX hosts the value in status is encoded as returned by
+      // waitpid.  Cosmopolitan's Windows process path already reports the
+      // native command exit code, so leave it undecoded on that host.
+
+#if defined (__COSMOPOLITAN__)
+      if (! cosmopolitan_running_on_windows ())
+        {
+#endif
+          if (sys::wifexited (status))
+            status = sys::wexitstatus (status);
+#if defined (__COSMOPOLITAN__)
+        }
+#endif
+
+      retval(0) = status;''',
+    "Cosmopolitan direct system status decoding",
+)
+PY
+
 export PATH="$f2c_root/host-bin:$PATH"
 export CC="$compiler"
 export CXX="$cxx_compiler"

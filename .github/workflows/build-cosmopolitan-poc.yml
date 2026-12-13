@@ -364,15 +364,20 @@ jobs:
           checksum_file="$ape.sha256"
           script="$out/octave-m-script-probe.m"
           script_checksum_file="$script.sha256"
+          contract="$out/featool_runtime_contract.m"
+          contract_checksum_file="$contract.sha256"
 
           expected="$(awk '{ print $1; exit }' "$checksum_file")"
           expected_script="$(awk '{ print $1; exit }' "$script_checksum_file")"
+          expected_contract="$(awk '{ print $1; exit }' "$contract_checksum_file")"
           if command -v sha256sum >/dev/null 2>&1; then
             actual="$(sha256sum "$ape" | awk '{ print $1 }')"
             actual_script="$(sha256sum "$script" | awk '{ print $1 }')"
+            actual_contract="$(sha256sum "$contract" | awk '{ print $1 }')"
           else
             actual="$(shasum -a 256 "$ape" | awk '{ print $1 }')"
             actual_script="$(shasum -a 256 "$script" | awk '{ print $1 }')"
+            actual_contract="$(shasum -a 256 "$contract" | awk '{ print $1 }')"
           fi
 
           if [[ "$actual" != "$expected" ]]; then
@@ -381,6 +386,10 @@ jobs:
           fi
           if [[ "$actual_script" != "$expected_script" ]]; then
             echo "Octave .m probe SHA-256 mismatch: expected $expected_script, got $actual_script" >&2
+            exit 1
+          fi
+          if [[ "$actual_contract" != "$expected_contract" ]]; then
+            echo "Octave runtime contract SHA-256 mismatch: expected $expected_contract, got $actual_contract" >&2
             exit 1
           fi
 
@@ -436,6 +445,9 @@ jobs:
             run_probe "Octave .m script" "OCTAVE_M_SCRIPT=pass" \
               --quiet --no-history --no-init-file --no-site-file --no-init-path \
               octave-m-script-probe.m
+            run_probe "Octave reduced runtime contract" "FEATOOL_RUNTIME_CONTRACT=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')"
           )
 
           target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
@@ -527,7 +539,7 @@ jobs:
 
           $contractOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')" 2>&1)
           $contractOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($contractOutput | Where-Object { $_.Trim() -eq 'FEATOOL_RUNTIME_CONTRACT=pass' })) {
+          if (-not ($contractOutput | Where-Object { ([string] $_).Trim() -eq 'FEATOOL_RUNTIME_CONTRACT=pass' })) {
             throw "Unexpected reduced runtime contract output: $($contractOutput -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"

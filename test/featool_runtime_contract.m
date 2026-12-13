@@ -404,7 +404,12 @@ function test_external_process()
   contract_assert(~isempty(strfind(output, ['FEATOOL_HELPER_OK:', argument])));
 
   [status, ~] = system(failure_command);
-  contract_assert(status ~= 0);
+  contract_assert(status == 7);
+
+  status = system(success_command);
+  contract_assert(status == 0);
+  status = system(failure_command);
+  contract_assert(status == 7);
 
   clear cleanup_dir;
 end
