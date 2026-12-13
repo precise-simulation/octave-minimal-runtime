@@ -437,6 +437,44 @@ esac''',
 esac''',
     "generated dynamic-loader fatal block",
 )
+
+replace_once(
+    configure_ac,
+    '''fi
+LIBS="$save_LIBS"
+
+if test $ENABLE_64 = yes; then''',
+    '''fi
+LIBS="$save_LIBS"
+
+## OCTAVE_CHECK_LIB(qrupdate, ..., [Fortran 77]) restores the configure
+## language to C++ only when QRUPDATE_LIBS is non-empty at runtime.  Keep the
+## following SuiteSparse probes in the C++ language they were generated for
+## even when qrupdate is explicitly disabled.
+AC_LANG(C++)
+
+if test $ENABLE_64 = yes; then''',
+    "SuiteSparse configure language restoration",
+)
+
+replace_once(
+    configure,
+    '''fi
+LIBS="$save_LIBS"
+
+if test $ENABLE_64 = yes; then''',
+    '''fi
+LIBS="$save_LIBS"
+
+ac_ext=cpp
+ac_cpp='$CXXCPP $CPPFLAGS'
+ac_compile='$CXX -c $CXXFLAGS $CPPFLAGS conftest.$ac_ext >&5'
+ac_link='$CXX -o conftest$ac_exeext $CXXFLAGS $CPPFLAGS $LDFLAGS conftest.$ac_ext $LIBS >&5'
+ac_compiler_gnu=$ac_cv_cxx_compiler_gnu
+
+if test $ENABLE_64 = yes; then''',
+    "generated SuiteSparse configure language restoration",
+)
 PY
 
 if [[ "$octave_source_dir/configure.ac" -nt "$octave_source_dir/aclocal.m4" ]]; then
