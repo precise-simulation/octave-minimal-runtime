@@ -65,7 +65,6 @@ fi
 
 compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
 cxx_compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-c++"
-clang_binary="$toolchain_dir/libexec/clang"
 objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
 openblas_library="${COSMO_OPENBLAS_LIBRARY:-}"
 f2c_root="${COSMO_F2C_ROOT:-}"
@@ -78,7 +77,6 @@ host_f2c="$f2c_root/host-bin/f2c"
 libf2c="$f2c_root/target/lib/libf2c.a"
 libf2c_include="$f2c_root/target/include"
 fort77_wrapper="$work_dir/cosmo-fort77"
-cxx_wrapper="$work_dir/cosmo-clang-cxx"
 chmod +x "$fort77" "$host_f2c"
 
 (
@@ -90,7 +88,7 @@ chmod +x "$fort77" "$host_f2c"
   sha256sum --check --strict SHA256SUMS
 )
 
-for required_file in "$compiler" "$cxx_compiler" "$clang_binary" "$objcopy" \
+for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
     "$openblas_library" "$fort77" "$host_f2c" "$libf2c" \
     "$libf2c_include/f2c.h"; do
   if [[ ! -e "$required_file" ]]; then
@@ -112,33 +110,45 @@ printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
 } > "$fort77_wrapper"
 chmod +x "$fort77_wrapper"
 
-# Cosmopolitan's GCC does not implement libc++'s
-# exclude_from_explicit_instantiation attribute.  libc++ falls back to
-# always_inline in that case, which turns large Octave translation units into
-# hard GCC inlining failures.  The same pinned Cosmopolitan toolchain ships
-# Clang, which implements the intended attribute; select it through cosmocross.
-{
-  printf '#!/usr/bin/env bash\n'
-  printf 'exec %q -mclang "$@"\n' "$cxx_compiler"
-} > "$cxx_wrapper"
-chmod +x "$cxx_wrapper"
-cxx_version="$("$clang_binary" --version | awk 'NR == 1 { print; exit }')"
-if [[ "$cxx_version" != *clang* && "$cxx_version" != *Clang* ]]; then
-  echo "Cosmopolitan toolchain did not provide Clang: $cxx_version" >&2
-  exit 1
-fi
-cxx_smoke_source="$work_dir/cosmo-clang-cxx-smoke.cc"
-cxx_smoke_object="$work_dir/cosmo-clang-cxx-smoke.o"
-cat > "$cxx_smoke_source" <<'CPP'
-#include <memory>
-int main ()
-{
-  auto value = std::make_shared<int> (42);
-  return *value == 42 ? 0 : 1;
-}
-CPP
-"$cxx_wrapper" -O2 -c "$cxx_smoke_source" -o "$cxx_smoke_object"
-printf 'OCTAVE_CORE_STAGE=cosmocc-clang-cxx pass compiler=%s\n' "$cxx_version"
+# GCC does not implement libc++'s exclude_from_explicit_instantiation
+# attribute.  Upstream libc++ falls back to always_inline, which is unsuitable
+# for Octave's very large translation units and becomes a hard compiler error.
+# This PoC is fully static, so the pinned libc++ archive can provide the explicit
+# instantiations directly; suppress only the forced-inline fallback for
+# Cosmopolitan GCC while retaining the normal hidden/ABI-tag annotations.
+python3 - "$toolchain_dir/include/third_party/libcxx/__config" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = '''#  if __has_attribute(exclude_from_explicit_instantiation)
+#    define _LIBCPP_EXCLUDE_FROM_EXPLICIT_INSTANTIATION __attribute__((__exclude_from_explicit_instantiation__))
+#  else
+// Try to approximate the effect of exclude_from_explicit_instantiation
+// (which is that entities are not assumed to be provided by explicit
+// template instantiations in the dylib) by always inlining those entities.
+#    define _LIBCPP_EXCLUDE_FROM_EXPLICIT_INSTANTIATION _LIBCPP_ALWAYS_INLINE
+#  endif'''
+new = '''#  if __has_attribute(exclude_from_explicit_instantiation)
+#    define _LIBCPP_EXCLUDE_FROM_EXPLICIT_INSTANTIATION __attribute__((__exclude_from_explicit_instantiation__))
+#  elif defined(__COSMOPOLITAN__) && defined(__GNUC__) && !defined(__clang__)
+// A fully static Cosmopolitan consumer can use libc++'s explicit
+// instantiations directly.  Avoid the always_inline fallback for GCC because
+// large Octave translation units exceed GCC's mandatory-inlining limits.
+#    define _LIBCPP_EXCLUDE_FROM_EXPLICIT_INSTANTIATION
+#  else
+// Try to approximate the effect of exclude_from_explicit_instantiation
+// (which is that entities are not assumed to be provided by explicit
+// template instantiations in the dylib) by always inlining those entities.
+#    define _LIBCPP_EXCLUDE_FROM_EXPLICIT_INSTANTIATION _LIBCPP_ALWAYS_INLINE
+#  endif'''
+count = text.count(old)
+if count != 1:
+    raise SystemExit(f"expected one libc++ explicit-instantiation fallback, found {count}")
+path.write_text(text.replace(old, new), encoding="utf-8")
+PY
+printf 'OCTAVE_CORE_STAGE=libcxx-static-gcc-inline-fallback pass\n'
 
 lock_line="$(
   awk -F '\t' '
@@ -465,7 +475,7 @@ PY
 
 export PATH="$f2c_root/host-bin:$PATH"
 export CC="$compiler"
-export CXX="$cxx_wrapper"
+export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
 export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
@@ -731,8 +741,8 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
-  printf 'cxx_compiler=%s\n' "$cxx_version"
-  printf 'cxx_driver=%s\n' "$CXX"
+  printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
+  printf 'libcxx_gcc_forced_inline_fallback=disabled-for-static-build\n'
   printf 'f77=%s\n' "$F77"
   printf 'fort77=%s\n' "$fort77"
   printf 'fflags=%s\n' "$FFLAGS"

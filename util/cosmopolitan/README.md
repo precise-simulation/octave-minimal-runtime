@@ -169,14 +169,16 @@ change. Cosmopolitan 5.0.0 provides `langinfo.h`, `NL_LOCALE_NAME`, and
 for Linux/musl. The PoC extends the same branch to `__COSMOPOLITAN__`, avoiding
 gnulib's unsupported-platform `#error` without changing locale semantics.
 
-The Octave C++ translation units use Clang from the same pinned Cosmopolitan
-toolchain. With GCC, libc++ cannot use its
-`exclude_from_explicit_instantiation` attribute and falls back to marking those
-template methods `always_inline`. Large Octave translation units then fail with
-GCC inliner limits (first `max-inline-insns-auto`, then recursive/large-function
-growth failures when the budget is raised). Cosmocross's `-mclang` mode supports
-the intended libc++ attribute directly. C and translated Fortran continue to use
-Cosmopolitan GCC, and all compiler profiles remain at `-O2`.
+Cosmopolitan's libc++ needs a static-build-specific adjustment when Octave is
+compiled with the supported x86-only GCC wrapper. GCC cannot express libc++'s
+`exclude_from_explicit_instantiation` attribute, so libc++ normally substitutes
+`always_inline`. Large Octave translation units then hit hard GCC inliner errors
+(`max-inline-insns-auto`, recursive inlining, and large-function growth). The PoC
+patches the pinned libc++ `__config` so Cosmopolitan GCC leaves that fallback
+empty for this fully static build. Hidden visibility and libc++'s ABI tag remain
+in place, while the pinned static libc++ archive supplies explicit
+instantiations. C, C++, and translated Fortran remain on the supported x86-only
+Cosmopolitan GCC wrappers at `-O2`.
 
 The core probe intentionally avoids Octave's top-level `all` and install targets
 because those still build the normal `.oct` DLD module set. Automake only
