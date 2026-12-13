@@ -77,6 +77,7 @@ host_f2c="$f2c_root/host-bin/f2c"
 libf2c="$f2c_root/target/lib/libf2c.a"
 libf2c_include="$f2c_root/target/include"
 fort77_wrapper="$work_dir/cosmo-fort77"
+cxx_wrapper="$work_dir/cosmo-clang-cxx"
 chmod +x "$fort77" "$host_f2c"
 
 (
@@ -109,6 +110,23 @@ printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
   printf 'exec env CC=%q %q "$@"\n' "$compiler" "$fort77"
 } > "$fort77_wrapper"
 chmod +x "$fort77_wrapper"
+
+# Cosmopolitan's GCC does not implement libc++'s
+# exclude_from_explicit_instantiation attribute.  libc++ falls back to
+# always_inline in that case, which turns large Octave translation units into
+# hard GCC inlining failures.  The same pinned Cosmopolitan toolchain ships
+# Clang, which implements the intended attribute; select it through cosmocross.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'exec %q -mclang "$@"\n' "$cxx_compiler"
+} > "$cxx_wrapper"
+chmod +x "$cxx_wrapper"
+cxx_version="$("$cxx_wrapper" --version | awk 'NR == 1 { print; exit }')"
+if [[ "$cxx_version" != *clang* && "$cxx_version" != *Clang* ]]; then
+  echo "Cosmopolitan C++ wrapper did not select Clang: $cxx_version" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=cosmocc-clang-cxx pass compiler=%s\n' "$cxx_version"
 
 lock_line="$(
   awk -F '\t' '
@@ -435,13 +453,13 @@ PY
 
 export PATH="$f2c_root/host-bin:$PATH"
 export CC="$compiler"
-export CXX="$cxx_compiler"
+export CXX="$cxx_wrapper"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
 export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
 export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
-export CXXFLAGS="-O2 -g0 -finline-limit=5000"
+export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
 export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include -I$fast_float_source_dir/include"
 export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
@@ -701,7 +719,8 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
-  printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
+  printf 'cxx_compiler=%s\n' "$cxx_version"
+  printf 'cxx_driver=%s\n' "$CXX"
   printf 'f77=%s\n' "$F77"
   printf 'fort77=%s\n' "$fort77"
   printf 'fflags=%s\n' "$FFLAGS"
