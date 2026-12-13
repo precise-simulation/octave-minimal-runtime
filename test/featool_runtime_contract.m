@@ -1,31 +1,59 @@
-function featool_runtime_contract()
+function featool_runtime_contract(mode)
 %FEATOOL_RUNTIME_CONTRACT Exercise Octave behaviors required by FEATool.
 %
 % This suite intentionally does not depend on FEATool source.  It provides a
 % small behavioral contract for the stripped runtime and runner shims so that
 % missing core functionality is detected before the full product integration
 % qualification runs.
+% Pass 'cosmopolitan-reduced' to omit the ARPACK/eigs and packaged-MEX cases
+% and to run without depending on Octave's installed script library.
 
-  tests = {
-    @test_sparse_fem_stationary, ...
-    @test_generalized_eigen, ...
-    @test_backward_euler_transient, ...
-    @test_sparse_newton, ...
-    @test_model_persistence, ...
-    @test_runner_primitives, ...
-    @test_runner_cleanup_on_error, ...
-    @test_external_process
-  };
-  names = {
-    'sparse-fem-stationary', ...
-    'generalized-eigen', ...
-    'backward-euler-transient', ...
-    'sparse-newton', ...
-    'model-persistence', ...
-    'runner-primitives', ...
-    'runner-cleanup-on-error', ...
-    'external-process'
-  };
+  if nargin == 0
+    mode = 'full';
+  end
+  reduced_cosmopolitan = strcmp(mode, 'cosmopolitan-reduced');
+
+  if reduced_cosmopolitan
+    tests = {
+      @test_sparse_fem_stationary, ...
+      @test_backward_euler_transient, ...
+      @test_sparse_newton, ...
+      @test_model_persistence, ...
+      @test_runner_primitives, ...
+      @test_runner_cleanup_on_error, ...
+      @test_external_process
+    };
+    names = {
+      'sparse-fem-stationary', ...
+      'backward-euler-transient', ...
+      'sparse-newton', ...
+      'model-persistence', ...
+      'runner-primitives', ...
+      'runner-cleanup-on-error', ...
+      'external-process'
+    };
+  else
+    tests = {
+      @test_sparse_fem_stationary, ...
+      @test_generalized_eigen, ...
+      @test_backward_euler_transient, ...
+      @test_sparse_newton, ...
+      @test_model_persistence, ...
+      @test_runner_primitives, ...
+      @test_runner_cleanup_on_error, ...
+      @test_external_process
+    };
+    names = {
+      'sparse-fem-stationary', ...
+      'generalized-eigen', ...
+      'backward-euler-transient', ...
+      'sparse-newton', ...
+      'model-persistence', ...
+      'runner-primitives', ...
+      'runner-cleanup-on-error', ...
+      'external-process'
+    };
+  end
 
   for i = 1:numel(tests)
     try
@@ -37,7 +65,7 @@ function featool_runtime_contract()
     fprintf('FEATOOL_CONTRACT:%s=pass\n', names{i});
   end
 
-  if strcmp(getenv('FEATOOL_EXPECT_PACKAGED_MEX'), '1')
+  if ~reduced_cosmopolitan && strcmp(getenv('FEATOOL_EXPECT_PACKAGED_MEX'), '1')
     test_packaged_mex();
     fprintf('FEATOOL_CONTRACT:packaged-mex=pass\n');
   else
@@ -69,15 +97,15 @@ function test_runner_cleanup_on_error()
                                 'featool:contract:intentionalFailure');
   end
 
-  assert(saw_expected_error);
-  assert(strcmp(pwd(), original_pwd));
-  assert(strcmp(path(), original_path));
-  assert(strcmp(getenv('PATH'), original_system_path));
-  assert(strcmp(get(0, 'defaultfigurevisible'), original_figure_visibility));
-  assert(strcmp(getenv(env_name), original_env));
+  contract_assert(saw_expected_error);
+  contract_assert(strcmp(pwd(), original_pwd));
+  contract_assert(strcmp(path(), original_path));
+  contract_assert(strcmp(getenv('PATH'), original_system_path));
+  contract_assert(strcmp(get(0, 'defaultfigurevisible'), original_figure_visibility));
+  contract_assert(strcmp(getenv(env_name), original_env));
   restored_warning = warning('query', warning_id);
-  assert(strcmp(restored_warning.state, original_warning.state));
-  assert(exist(fullfile(work_dir, 'failure diary.log'), 'file') == 2);
+  contract_assert(strcmp(restored_warning.state, original_warning.state));
+  contract_assert(exist(contract_fullfile(work_dir, 'failure diary.log'), 'file') == 2);
 
   clear cleanup_dir;
 end
@@ -105,7 +133,7 @@ function mutate_runner_state_and_fail(work_dir, original_pwd, original_path, ...
   else
     warning('off', warning_id);
   end
-  diary(fullfile(work_dir, 'failure diary.log'));
+  diary(contract_fullfile(work_dir, 'failure diary.log'));
   fprintf('FEATOOL_FAILURE_DIARY_SENTINEL\n');
   error('featool:contract:intentionalFailure', ...
         'intentional runner cleanup contract failure');
@@ -115,27 +143,27 @@ end
 
 function test_packaged_mex()
   runtime_root = getenv('FEATOOL_OCTAVE_RUNTIME');
-  assert(~isempty(runtime_root));
+  contract_assert(~isempty(runtime_root));
 
-  if ispc()
-    qualification_dir = fullfile(runtime_root, 'mingw64', 'share', ...
+  if contract_is_windows()
+    qualification_dir = contract_fullfile(runtime_root, 'mingw64', 'share', ...
                                  'featool', 'qualification');
   else
-    qualification_dir = fullfile(runtime_root, 'share', 'featool', ...
+    qualification_dir = contract_fullfile(runtime_root, 'share', 'featool', ...
                                  'qualification');
   end
-  mex_file = fullfile(qualification_dir, 'octave_runtime_mex_probe.mex');
-  assert(exist(mex_file, 'file') == 3 || exist(mex_file, 'file') == 2);
+  mex_file = contract_fullfile(qualification_dir, 'octave_runtime_mex_probe.mex');
+  contract_assert(exist(mex_file, 'file') == 3 || exist(mex_file, 'file') == 2);
 
   original_path = path();
   cleanup_path = onCleanup(@() path(original_path));
   addpath(qualification_dir, '-begin');
   clear('octave_runtime_mex_probe');
-  assert(exist('octave_runtime_mex_probe', 'file') == 3);
+  contract_assert(exist('octave_runtime_mex_probe', 'file') == 3);
   resolved_mex = which('octave_runtime_mex_probe');
-  assert(same_file_path(resolved_mex, mex_file));
+  contract_assert(same_file_path(resolved_mex, mex_file));
   result = octave_runtime_mex_probe(41);
-  assert(result == 42);
+  contract_assert(result == 42);
   clear('octave_runtime_mex_probe');
   clear cleanup_path;
 end
@@ -143,7 +171,7 @@ end
 function same = same_file_path(left, right)
   left = strrep(left, '\', '/');
   right = strrep(right, '\', '/');
-  if ispc()
+  if contract_is_windows()
     same = strcmpi(left, right);
   else
     same = strcmp(left, right);
@@ -161,8 +189,8 @@ function test_generalized_eigen()
   eigenvalue = eigenvalue_matrix(1, 1);
   residual = stiffness * mode_shape - eigenvalue .* (mass * mode_shape);
 
-  assert(eigenvalue > 9 && eigenvalue < 11);
-  assert(norm(residual, Inf) < 1e-8);
+  contract_assert(eigenvalue > 9 && eigenvalue < 11);
+  contract_assert(norm(residual, Inf) < 1e-8);
 end
 
 function test_sparse_fem_stationary()
@@ -172,11 +200,11 @@ function test_sparse_fem_stationary()
   solution(interior) = stiffness(interior, interior) \ load_vector(interior);
   expected = 0.5 .* x .* (1 - x);
 
-  assert(issparse(stiffness));
-  assert(issparse(mass));
-  assert(nnz(stiffness) > numel(x));
-  assert(norm(solution - expected, Inf) < 1e-12);
-  assert(norm(stiffness(interior, interior) * solution(interior) - ...
+  contract_assert(issparse(stiffness));
+  contract_assert(issparse(mass));
+  contract_assert(nnz(stiffness) > numel(x));
+  contract_assert(norm(solution - expected, Inf) < 1e-12);
+  contract_assert(norm(stiffness(interior, interior) * solution(interior) - ...
               load_vector(interior), Inf) < 1e-12);
 end
 
@@ -193,13 +221,13 @@ function test_backward_euler_transient()
   for step = 1:8
     rhs = mass * state;
     next_state = system_matrix \ rhs;
-    assert(norm(system_matrix * next_state - rhs, Inf) < 1e-11);
-    assert(all(isfinite(next_state)));
+    contract_assert(norm(system_matrix * next_state - rhs, Inf) < 1e-11);
+    contract_assert(all(isfinite(next_state)));
     state = next_state;
   end
 
-  assert(norm(state, 2) < initial_norm);
-  assert(norm(state, 2) > 0);
+  contract_assert(norm(state, 2) < initial_norm);
+  contract_assert(norm(state, 2) > 0);
 end
 
 function test_sparse_newton()
@@ -219,14 +247,15 @@ function test_sparse_newton()
       break;
     end
 
-    jacobian = stiffness + mass * spdiags(3 .* state .^ 2, 0, ...
-                                          numel(state), numel(state));
+    diagonal = 3 .* state .^ 2;
+    jacobian = stiffness + mass * sparse(1:numel(state), 1:numel(state), ...
+                                         diagonal, numel(state), numel(state));
     increment = -(jacobian \ residual);
     state = state + increment;
   end
 
-  assert(converged || norm(stiffness * state + mass * (state .^ 3) - rhs, Inf) < 1e-12);
-  assert(norm(state - target, Inf) < 1e-10);
+  contract_assert(converged || norm(stiffness * state + mass * (state .^ 3) - rhs, Inf) < 1e-12);
+  contract_assert(norm(state - target, Inf) < 1e-10);
 end
 
 function test_model_persistence()
@@ -243,18 +272,19 @@ function test_model_persistence()
   model.metadata = struct('solver', 'stationary', 'order', 1, ...
                           'flags', logical([1, 0, 1]));
 
-  model_file = fullfile(work_dir, 'model roundtrip.mat');
+  model_file = contract_fullfile(work_dir, 'model roundtrip.mat');
   save('-v7', model_file, 'model');
   loaded = load(model_file, 'model');
 
-  assert(isfield(loaded, 'model'));
-  assert(issparse(loaded.model.stiffness));
-  assert(issparse(loaded.model.mass));
-  assert(isequal(loaded.model.grid.cells, model.grid.cells));
-  assert(norm(loaded.model.stiffness - model.stiffness, 1) == 0);
-  assert(norm(loaded.model.mass - model.mass, 1) == 0);
-  assert(isequal(loaded.model.fields, model.fields));
-  assert(strcmp(loaded.model.metadata.solver, 'stationary'));
+  contract_assert(isfield(loaded, 'model'));
+  contract_assert(issparse(loaded.model.stiffness));
+  contract_assert(issparse(loaded.model.mass));
+  contract_assert(all(size(loaded.model.grid.cells) == size(model.grid.cells)) ...
+                  && all(loaded.model.grid.cells(:) == model.grid.cells(:)));
+  contract_assert(norm(loaded.model.stiffness - model.stiffness, 1) == 0);
+  contract_assert(norm(loaded.model.mass - model.mass, 1) == 0);
+  contract_assert(all(strcmp(loaded.model.fields, model.fields)));
+  contract_assert(strcmp(loaded.model.metadata.solver, 'stationary'));
 
   clear cleanup_dir;
 end
@@ -289,53 +319,53 @@ function test_runner_primitives()
     warning('off', warning_id);
   end
 
-  probe_file = fullfile(work_dir, 'featool_contract_path_probe.m');
+  probe_file = contract_fullfile(work_dir, 'featool_contract_path_probe.m');
   fid = fopen(probe_file, 'w');
-  assert(fid >= 0);
+  contract_assert(fid >= 0);
   fprintf(fid, 'function value = featool_contract_path_probe()\n');
   fprintf(fid, '  value = ''path-ok'';\n');
   fprintf(fid, 'end\n');
   fclose(fid);
   addpath(work_dir, '-begin');
-  assert(strcmp(featool_contract_path_probe(), 'path-ok'));
+  contract_assert(strcmp(featool_contract_path_probe(), 'path-ok'));
 
-  diary_file = fullfile(work_dir, 'runner diary.log');
+  diary_file = contract_fullfile(work_dir, 'runner diary.log');
   diary(diary_file);
   fprintf('FEATOOL_DIARY_SENTINEL\n');
   diary('off');
-  diary_text = fileread(diary_file);
-  assert(~isempty(strfind(diary_text, 'FEATOOL_DIARY_SENTINEL')));
+  diary_text = contract_fileread(diary_file);
+  contract_assert(~isempty(strfind(diary_text, 'FEATOOL_DIARY_SENTINEL')));
 
   report = struct();
   report.run_id = 'runner-contract';
   report.counts = struct('passed', 2, 'failed', 0, 'skipped', 1);
   report.tests = {'stationary', 'transient', 'skip'};
   encoded = jsonencode(report);
-  report_file = fullfile(work_dir, 'runner report.json');
+  report_file = contract_fullfile(work_dir, 'runner report.json');
   fid = fopen(report_file, 'w');
-  assert(fid >= 0);
+  contract_assert(fid >= 0);
   written = fwrite(fid, encoded, 'char');
   fclose(fid);
-  assert(written == numel(encoded));
-  decoded = jsondecode(fileread(report_file));
-  assert(strcmp(decoded.run_id, report.run_id));
-  assert(decoded.counts.passed == 2);
-  assert(decoded.counts.failed == 0);
+  contract_assert(written == numel(encoded));
+  decoded = jsondecode(contract_fileread(report_file));
+  contract_assert(strcmp(decoded.run_id, report.run_id));
+  contract_assert(decoded.counts.passed == 2);
+  contract_assert(decoded.counts.failed == 0);
 
   clear('featool_contract_path_probe');
   clear cleanup_state;
 
-  assert(strcmp(pwd(), original_pwd));
-  assert(strcmp(path(), original_path));
-  assert(strcmp(getenv('PATH'), original_system_path));
-  assert(strcmp(get(0, 'defaultfigurevisible'), original_figure_visibility));
-  assert(strcmp(getenv(env_name), original_env));
+  contract_assert(strcmp(pwd(), original_pwd));
+  contract_assert(strcmp(path(), original_path));
+  contract_assert(strcmp(getenv('PATH'), original_system_path));
+  contract_assert(strcmp(get(0, 'defaultfigurevisible'), original_figure_visibility));
+  contract_assert(strcmp(getenv(env_name), original_env));
   restored_warning = warning('query', warning_id);
-  assert(strcmp(restored_warning.state, original_warning.state));
+  contract_assert(strcmp(restored_warning.state, original_warning.state));
 
   if strcmp(getenv('FEATOOL_EXPECT_LD_LIBRARY_PATH_ISOLATION'), '1')
-    assert(isunix() && ~ismac());
-    assert(isempty(getenv('LD_LIBRARY_PATH')));
+    contract_assert(~contract_is_windows() && ~contract_is_macos());
+    contract_assert(isempty(getenv('LD_LIBRARY_PATH')));
   end
 
   clear cleanup_dir;
@@ -346,10 +376,10 @@ function test_external_process()
   cleanup_dir = onCleanup(@() remove_temp_dir(work_dir));
   argument = 'argument with spaces';
 
-  if ispc()
-    helper = fullfile(work_dir, 'helper with spaces.cmd');
+  if contract_is_windows()
+    helper = contract_fullfile(work_dir, 'helper with spaces.cmd');
     fid = fopen(helper, 'w');
-    assert(fid >= 0);
+    contract_assert(fid >= 0);
     fprintf(fid, '@echo off\r\n');
     fprintf(fid, 'if "%%~1"=="fail" exit /b 7\r\n');
     fprintf(fid, 'echo FEATOOL_HELPER_OK:%%~1\r\n');
@@ -358,9 +388,9 @@ function test_external_process()
     success_command = sprintf('cmd /d /s /c ""%s" "%s""', helper, argument);
     failure_command = sprintf('cmd /d /s /c ""%s" "fail""', helper);
   else
-    helper = fullfile(work_dir, 'helper with spaces.sh');
+    helper = contract_fullfile(work_dir, 'helper with spaces.sh');
     fid = fopen(helper, 'w');
-    assert(fid >= 0);
+    contract_assert(fid >= 0);
     fprintf(fid, '#!/bin/sh\n');
     fprintf(fid, 'if [ "$1" = "fail" ]; then exit 7; fi\n');
     fprintf(fid, 'printf "FEATOOL_HELPER_OK:%%s\\n" "$1"\n');
@@ -370,11 +400,11 @@ function test_external_process()
   end
 
   [status, output] = system(success_command);
-  assert(status == 0);
-  assert(~isempty(strfind(output, ['FEATOOL_HELPER_OK:', argument])));
+  contract_assert(status == 0);
+  contract_assert(~isempty(strfind(output, ['FEATOOL_HELPER_OK:', argument])));
 
   [status, ~] = system(failure_command);
-  assert(status ~= 0);
+  contract_assert(status ~= 0);
 
   clear cleanup_dir;
 end
@@ -410,8 +440,64 @@ end
 
 function work_dir = make_temp_dir()
   work_dir = [tempname(), ' featool contract'];
-  [created, message] = mkdir(work_dir);
-  assert(created, message);
+  separators = find(work_dir == '/' | work_dir == char(92));
+  contract_assert(~isempty(separators));
+  split_at = separators(end);
+  parent = work_dir(1:(split_at - 1));
+  dirname = work_dir((split_at + 1):end);
+  [created, message] = __mkdir__(parent, dirname);
+  contract_assert(created, message);
+end
+
+function contract_assert(condition, message)
+  if nargin < 2
+    message = 'runtime contract assertion failed';
+  end
+  if isempty(condition) || ~all(condition(:))
+    error('featool:contract:assertionFailed', '%s', message);
+  end
+end
+
+function result = contract_fullfile(varargin)
+  separator = filesep();
+  result = varargin{1};
+  for i = 2:nargin
+    component = varargin{i};
+    while numel(result) > 1 && (result(end) == '/' || result(end) == char(92))
+      result(end) = [];
+    end
+    while ~isempty(component) && (component(1) == '/' || component(1) == char(92))
+      component(1) = [];
+    end
+    if isempty(result)
+      result = component;
+    elseif ~isempty(component)
+      result = [result, separator, component];
+    end
+  end
+end
+
+function contents = contract_fileread(filename)
+  fid = fopen(filename, 'rb');
+  contract_assert(fid >= 0, ['could not open ', filename]);
+  contents = fread(fid, Inf, '*char')';
+  fclose(fid);
+end
+
+function result = contract_is_windows()
+  result = strcmp(getenv('OS'), 'Windows_NT');
+  if ~result
+    info = uname();
+    result = ~isempty(strfind(info.sysname, 'Windows')) ...
+             || ~isempty(strfind(info.sysname, 'MINGW')) ...
+             || ~isempty(strfind(info.sysname, 'MSYS')) ...
+             || ~isempty(strfind(info.sysname, 'CYGWIN'));
+  end
+end
+
+function result = contract_is_macos()
+  info = uname();
+  result = strcmp(info.sysname, 'Darwin');
 end
 
 function restore_runner_state(original_pwd, original_path, original_system_path, ...

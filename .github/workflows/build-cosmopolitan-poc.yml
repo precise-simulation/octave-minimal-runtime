@@ -300,6 +300,7 @@ jobs:
           set -euo pipefail
           export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-inputs/openblas/out/integration/libopenblas.a"
           export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-octave-inputs/f2c/out/integration"
+          export COSMO_SUITESPARSE_ROOT="$RUNNER_TEMP/cosmopolitan-octave-inputs/openblas/out/integration/suitesparse"
           bash util/cosmopolitan/build_octave_core_probe.sh "$RUNNER_TEMP/cosmopolitan-octave-core"
 
       - name: Upload Octave core probe and evidence
@@ -335,6 +336,8 @@ jobs:
           $checksumFile = $ape + '.sha256'
           $script = Join-Path $out 'octave-m-script-probe.m'
           $scriptChecksumFile = $script + '.sha256'
+          $contract = Join-Path $out 'featool_runtime_contract.m'
+          $contractChecksumFile = $contract + '.sha256'
           $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
           $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) {
@@ -345,6 +348,12 @@ jobs:
           $actualScript = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualScript -ne $expectedScript) {
             throw "Octave .m probe SHA-256 mismatch: expected $expectedScript, got $actualScript"
+          }
+
+          $expectedContract = ((Get-Content -LiteralPath $contractChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualContract = (Get-FileHash -LiteralPath $contract -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualContract -ne $expectedContract) {
+            throw "Octave runtime contract SHA-256 mismatch: expected $expectedContract, got $actualContract"
           }
 
           $env:OCTAVE_HOME = ''
@@ -374,5 +383,11 @@ jobs:
           $scriptOutput | ForEach-Object { Write-Host $_ }
           if (-not ($scriptOutput | Where-Object { $_.Trim() -eq 'OCTAVE_M_SCRIPT=pass' })) {
             throw "Unexpected Octave .m script output: $($scriptOutput -join ' | ')"
+          }
+
+          $contractOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')" 2>&1)
+          $contractOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($contractOutput | Where-Object { $_.Trim() -eq 'FEATOOL_RUNTIME_CONTRACT=pass' })) {
+            throw "Unexpected reduced runtime contract output: $($contractOutput -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"
