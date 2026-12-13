@@ -1822,10 +1822,8 @@ endif
 unlink (input_file);
 unlink (compressed_files{1});
 
-loader_dir = tempname();
-mkdir (loader_dir);
-loader_file = [loader_dir, "/cosmo_external_loader_probe.oct"];
-loader_mex_file = [loader_dir, "/cosmo_external_mex_probe.mex"];
+loader_file = "cosmo_external_loader_probe.oct";
+loader_mex_file = "cosmo_external_mex_probe.mex";
 fid = fopen (loader_file, "wb");
 if (fid < 0)
   error ("unable to create external module rejection probe");
@@ -1838,8 +1836,6 @@ if (fid < 0)
 endif
 fwrite (fid, "not a shared library");
 fclose (fid);
-addpath (loader_dir);
-
 oct_loader_rejected = false;
 try
   cosmo_external_loader_probe ();
@@ -1856,10 +1852,8 @@ catch err
     "support for dynamically loaded libraries was unavailable or disabled when liboctave was built"));
 end_try_catch
 
-rmpath (loader_dir);
 unlink (loader_file);
 unlink (loader_mex_file);
-rmdir (loader_dir);
 if (! oct_loader_rejected || ! mex_loader_rejected)
   error ("external .oct/MEX loading did not fail with the static-build diagnostic");
 endif
