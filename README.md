@@ -94,20 +94,21 @@ measured against the previous step:
 - `schannel-fftw`: replaces that curl/TLS closure with curl 8.23.0 from
   `util/manylinux-deps.lock`, built as a shared FILE/HTTP/HTTPS-only library
   using Windows Schannel;
-- `schannel-nofftw`: additionally configures Octave with `--without-fftw3` and
-  `--without-fftw3f` as a diagnostic size experiment. Octave 11.3's configure
-  help still describes this as an FFTPACK fallback, but the release source
-  guards the public `fft`/`ifft` array methods with `HAVE_FFTW` and throws when
-  FFTW is disabled. This artifact therefore uses the separate
-  `headless-cli-featool-nohelp-nofftw-probe` profile and is not a compatible
-  FEATool runtime candidate.
+- `schannel-fftpack-probe`: requests Octave's documented bundled FFTPACK
+  fallback with `--without-fftw3 --without-fftw3f`. The exact pinned 11.3.0
+  source archive contains no `liboctave/external/fftpack` implementation and
+  guards the public `fft`/`ifft` array methods with `HAVE_FFTW`, so the runner
+  must observe Octave's explicit FFTW-unavailable error. This artifact records
+  `fft_requested_backend=fftpack` and the unavailable public FFT contract under
+  the separate `headless-cli-featool-nohelp-fftpack-probe` profile and is not a
+  compatible FEATool runtime candidate.
 
 Every variant records its source/toolchain hashes, configure arguments, complete
 PE dependency graph, file hashes, payload size, and archive sizes. After all
 three builds complete, one comparison job measures the three artifacts
 sequentially on the same Windows runner. It records startup timing for all
 variants, runs the identical FFT workload for the two FFTW builds, and verifies
-the expected FFT-unavailable error for the diagnostic no-FFTW build. The two
+the documented FFTPACK fallback is unavailable in the pinned 11.3.0 build. The two
 compatible FFTW archives are then verified through `setup-windows` and run
 `test/featool_runtime_contract.m` including the packaged MEX loader probe. A
 manual `qualify_featool` dispatch runs those same two candidates through the

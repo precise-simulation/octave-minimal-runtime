@@ -71,9 +71,9 @@ jobs:
           - variant: schannel-fftw
             curl_mode: schannel
             fft_backend: fftw
-          - variant: schannel-nofftw
+          - variant: schannel-fftpack-probe
             curl_mode: schannel
-            fft_backend: nofftw
+            fft_backend: fftpack-probe
 
     steps:
       - name: Check out source-build lane
@@ -208,7 +208,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $sourceDistribution = "octave-$env:OCTAVE_VERSION-source+w64-toolchain"
-          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-nofftw-probe' }
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:SOURCE_RUNTIME `
             -ExpectedProfile $expectedProfile `
@@ -258,9 +258,13 @@ jobs:
               throw "Source no-help profile unexpectedly contains $helpDatabase"
             }
           }
-          if ('${{ matrix.fft_backend }}' -eq 'nofftw') {
+          if ('${{ matrix.fft_backend }}' -eq 'fftpack-probe') {
             foreach ($flag in @('--without-fftw3', '--without-fftw3f')) {
-              if ($manifest.configure_args -notcontains $flag) { throw "no-FFTW diagnostic variant is missing $flag" }
+              if ($manifest.configure_args -notcontains $flag) { throw "FFTPACK fallback probe is missing $flag" }
+            }
+            if ($manifest.fft_requested_backend -ne 'fftpack' -or
+                $manifest.fft_contract -ne 'unavailable-in-pinned-octave-11.3.0') {
+              throw 'FFTPACK fallback probe manifest does not record the requested backend and observed contract'
             }
           }
 
@@ -342,7 +346,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not create $archive" }
 
           $sourceDistribution = "octave-$env:OCTAVE_VERSION-source+w64-toolchain"
-          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-nofftw-probe' }
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:SOURCE_RUNTIME `
             -ExpectedProfile $expectedProfile `
@@ -369,7 +373,7 @@ jobs:
           $runnerHash = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
           "$runnerHash  $([IO.Path]::GetFileName($runnerArchive))" | Set-Content -LiteralPath ($runnerArchive + '.sha256') -Encoding ascii
 
-          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-nofftw-probe' }
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:SOURCE_RUNTIME `
             -ExpectedProfile $expectedProfile `
@@ -428,9 +432,9 @@ jobs:
           - variant: schannel-fftw
             curl_mode: schannel
             fft_backend: fftw
-          - variant: schannel-nofftw
+          - variant: schannel-fftpack-probe
             curl_mode: schannel
-            fft_backend: nofftw
+            fft_backend: fftpack-probe
 
     steps:
       - name: Check out source-build lane
@@ -607,6 +611,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $benchmarkEnvironment = [ordered]@{
+            runner_image_os = [string]$env:ImageOS
+            runner_image_version = [string]$env:ImageVersion
+          }
           $files = @(Get-ChildItem -LiteralPath '${{ runner.temp }}\source-variants' -Recurse -Filter source-build-evidence.json -File)
           if ($files.Count -ne 3) { throw "Expected three source-build evidence files, found $($files.Count)" }
           $reproducibility = @{}
@@ -676,10 +684,10 @@ jobs:
                 if (-not $fftLine) { throw "FFT benchmark did not report timing for $Variant" }
                 $fftSeconds = [double]::Parse(($fftLine -split '=',2)[1], [Globalization.CultureInfo]::InvariantCulture)
               } else {
-                $probe = "try, fft([1 2 3 4]); error('FEATOOL_NOFFTW_UNEXPECTED_FFT_SUCCESS'); catch err, assert(~isempty(strfind(err.message,'support for FFTW was unavailable or disabled'))); end; disp('FFT_UNAVAILABLE_EXPECTED=pass');"
+                $probe = "try, fft([1 2 3 4]); error('FEATOOL_FFTPACK_PROBE_UNEXPECTED_FFT_SUCCESS'); catch err, assert(~isempty(strfind(err.message,'support for FFTW was unavailable or disabled'))); end; disp('FFTPACK_FALLBACK_UNAVAILABLE_EXPECTED=pass');"
                 & $octave --quiet --no-init-all --no-window-system --eval $probe
-                if ($LASTEXITCODE -ne 0) { throw "Expected no-FFTW rejection probe failed for $Variant" }
-                $fftContract = 'unavailable-expected'
+                if ($LASTEXITCODE -ne 0) { throw "Expected FFTPACK fallback-unavailable probe failed for $Variant" }
+                $fftContract = 'unavailable-in-pinned-octave-11.3.0'
               }
             } finally {
               $env:PATH = $oldPath
@@ -741,14 +749,17 @@ jobs:
               fft_contract = $benchmark.fft_contract
               qualification_eligible = [bool]$evidence.qualification_eligible
               reproducibility_checked = $reproducibilityChecked
+              benchmark_runner_image_os = $benchmarkEnvironment.runner_image_os
+              benchmark_runner_image_version = $benchmarkEnvironment.runner_image_version
             }
           }
           $rows = @($rows | Sort-Object variant)
           $summary = @(
             '## Windows source-build comparison',
             '',
-            'All startup and available FFT timings below were measured sequentially on this compare job runner. The no-FFTW build is a rejected diagnostic profile because Octave 11.3 fft/ifft require FFTW despite stale configure/manual FFTPACK wording.',
+            'All startup and available FFT timings below were measured sequentially on this compare job runner. The fftpack-probe requests Octave 11.3''s documented --without-fftw3/--without-fftw3f fallback, but the exact pinned release source contains no bundled FFTPACK implementation for public fft/ifft and the hosted probe requires the resulting FFTW-unavailable error.',
             "Build environment: $($comparisonEnvironment['runner_image_os']) $($comparisonEnvironment['runner_image_version']); $($comparisonEnvironment['python_version']); $($comparisonEnvironment['zstd_version'])",
+            "Benchmark environment: $($benchmarkEnvironment['runner_image_os']) $($benchmarkEnvironment['runner_image_version'])",
             'Qualification eligibility means the artifact can enter the optional authenticated FEATool gate; it does not mean that gate ran in this workflow execution.',
             '',
             '| Variant | Payload MiB | gzip MiB | zstd MiB | Startup median ms | FFT benchmark s | Qualification eligibility |',
@@ -756,7 +767,7 @@ jobs:
           )
           foreach ($row in $rows) {
             $fftCell = if ($null -eq $row.fft_20x_2pow18_seconds) { 'unavailable' } else { '{0:N4}' -f $row.fft_20x_2pow18_seconds }
-            $qualificationCell = if ($row.qualification_eligible) { 'eligible' } else { 'ineligible: fft unavailable' }
+            $qualificationCell = if ($row.qualification_eligible) { 'eligible' } else { 'ineligible: documented FFTPACK fallback unavailable' }
             $summary += '| {0} | {1:N2} | {2:N2} | {3:N2} | {4:N1} | {5} | {6} |' -f `
               $row.variant, ($row.payload_bytes / 1MB), ($row.archive_gzip_bytes / 1MB), `
               ($row.archive_zstd_bytes / 1MB), $row.startup_median_ms, $fftCell, $qualificationCell
@@ -814,6 +825,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $expectedAsset = 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          if ('${{ steps.setup.outputs.asset }}' -ne $expectedAsset) {
+            throw "Runner setup selected '${{ steps.setup.outputs.asset }}', expected $expectedAsset"
+          }
+          $expectedShaPath = Join-Path '${{ runner.temp }}\runner-release' ($expectedAsset + '.sha256')
+          $expectedSha = ((Get-Content -LiteralPath $expectedShaPath -Raw).Trim() -split '\s+', 2)[0].ToLowerInvariant()
+          if ('${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant() -ne $expectedSha) {
+            throw 'Runner setup asset SHA-256 does not match the source-build artifact sidecar'
+          }
           $manifest = Get-Content -LiteralPath (Join-Path '${{ steps.setup.outputs.runtime-root }}' 'runtime-manifest.json') -Raw | ConvertFrom-Json
           if ($manifest.curl_mode -ne '${{ matrix.curl_mode }}' -or $manifest.fft_backend -ne '${{ matrix.fft_backend }}') {
             throw 'Runner setup selected the wrong source-build variant'
@@ -912,6 +932,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $expectedAsset = 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          if ('${{ steps.setup.outputs.asset }}' -ne $expectedAsset) {
+            throw "Qualification setup selected '${{ steps.setup.outputs.asset }}', expected $expectedAsset"
+          }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\qualify_octave_runtime_windows.ps1 `
             -RuntimeRoot '${{ steps.setup.outputs.runtime-root }}' `
             -FeatoolRoot $env:FEATOOL_ROOT `
@@ -925,9 +949,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $runtimeRoot = '${{ steps.setup.outputs.runtime-root }}'
           $manifestPath = Join-Path $runtimeRoot 'runtime-manifest.json'
-          $runnerArchive = Join-Path '${{ runner.temp }}\qualified-release' 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          $installedAsset = '${{ steps.setup.outputs.asset }}'
+          $runnerArchive = Join-Path '${{ runner.temp }}\qualified-release' $installedAsset
           if (-not (Test-Path -LiteralPath $runnerArchive -PathType Leaf)) {
-            throw "Qualified runner archive is missing: $runnerArchive"
+            throw "Qualified installed archive is missing: $runnerArchive"
+          }
+          $installedArchiveSha256 = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($installedArchiveSha256 -ne '${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant()) {
+            throw 'Qualified installed archive SHA-256 does not match setup-windows output'
           }
           $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
           $evidence = [ordered]@{
@@ -935,7 +964,9 @@ jobs:
             curl_mode = [string]$manifest.curl_mode
             fft_backend = [string]$manifest.fft_backend
             runtime_manifest_sha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            runner_archive_sha256 = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            installed_asset = $installedAsset
+            installed_asset_sha256 = '${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant()
+            installed_archive_sha256 = $installedArchiveSha256
             strict_isolation = $true
             packaged_pyruntime = $true
             featool_qualification = 'pass'

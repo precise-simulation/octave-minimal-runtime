@@ -333,18 +333,19 @@ The repository now carries an experimental pinned Windows source-build lane in
 FLTK, OpenGL, GraphicsMagick, FreeType/fontconfig, readline, Java, documentation,
 and the unsupported native families already omitted by the stock headless
 payload. It then measures two incremental changes independently: a
-FILE/HTTP/HTTPS-only curl 8.23.0 build using Windows Schannel, followed by a
-diagnostic no-FFTW build with `--without-fftw3 --without-fftw3f`. Octave 11.3's
-manual and configure help still describe these options as selecting the bundled
-FFTPACK implementation, but the release `dNDArray.cc` and `CNDArray.cc` source
-guards the public FFT methods with `HAVE_FFTW` and throws when FFTW is disabled.
-The no-FFTW artifact is therefore measured only as a rejected size experiment
+FILE/HTTP/HTTPS-only curl 8.23.0 build using Windows Schannel, followed by an
+explicit `schannel-fftpack-probe` using `--without-fftw3 --without-fftw3f` to
+request Octave's documented FFTPACK fallback. The exact pinned 11.3.0 source
+archive contains no bundled `liboctave/external/fftpack` implementation, while
+`dNDArray.cc` and `CNDArray.cc` guard the public FFT methods with `HAVE_FFTW`
+and throw when FFTW is disabled. The probe therefore records the requested
+FFTPACK backend and the unavailable public FFT contract as a rejected A/B result
 under a distinct profile. The lane records payload/archive sizes, the complete
 PE dependency graph, and
 source/build provenance for all three variants; one comparison job measures
 startup on the same hosted runner, benchmarks FFT on the two compatible FFTW
-artifacts, and verifies the expected FFT-unavailable error on the diagnostic
-build. Only the FFTW archives must pass the generic runtime contract and MEX
+artifacts, and verifies the documented FFTPACK fallback is unavailable in the
+pinned build. Only the FFTW archives must pass the generic runtime contract and MEX
 loader probe; manual authenticated runs use the same strict-isolation
 FEATool/Python/Tk qualifier as the stock Windows builder for those candidates and
 record the exact runtime-manifest and runner-archive hashes in qualification

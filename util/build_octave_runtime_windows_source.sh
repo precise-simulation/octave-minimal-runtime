@@ -7,7 +7,7 @@ Usage: build_octave_runtime_windows_source.sh \
   --source-dir DIR --build-dir DIR --install-prefix DIR \
   --octave-version VERSION --mex-source FILE \
   [--configure-source-dir DIR] [--curl-prefix DIR]
-  [--fft-backend fftw|nofftw] [--jobs N]
+  [--fft-backend fftw|fftpack-probe] [--jobs N]
   [--configure-only]
 
 Build GNU Octave for the Windows headless FEATool runtime using the pinned
@@ -54,8 +54,8 @@ for required in source_dir build_dir install_prefix octave_version mex_source; d
   fi
 done
 case "$fft_backend" in
-  fftw|nofftw) ;;
-  *) printf 'error: --fft-backend must be fftw or nofftw\n' >&2; exit 2 ;;
+  fftw|fftpack-probe) ;;
+  *) printf 'error: --fft-backend must be fftw or fftpack-probe\n' >&2; exit 2 ;;
 esac
 if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
   printf 'error: --jobs must be a positive integer\n' >&2
@@ -267,7 +267,7 @@ configure_args=(
   "--with-arpack-includedir=/mingw64/include/arpack"
   "--with-arpack-libdir=/mingw64/lib"
 )
-if [[ "$fft_backend" == "nofftw" ]]; then
+if [[ "$fft_backend" == "fftpack-probe" ]]; then
   configure_args+=("--without-fftw3" "--without-fftw3f")
 else
   configure_args+=(
@@ -376,9 +376,11 @@ if [[ "$fft_backend" == "fftw" ]]; then
   require_library 'FFTW3 libraries'
   require_library 'FFTW3F libraries'
 else
-  # Octave 11.3's configure help still describes this as an FFTPACK fallback,
-  # but dNDArray.cc/CNDArray.cc compile the public FFT methods only with
-  # HAVE_FFTW and otherwise throw.  Keep this as a measured diagnostic cut.
+  # This branch is reached by fftpack-probe.  Octave 11.3's configure help
+  # describes --without-fftw3/--without-fftw3f as selecting bundled FFTPACK,
+  # but the exact pinned release tree has no liboctave/external/fftpack source
+  # and dNDArray.cc/CNDArray.cc compile public FFT methods only with HAVE_FFTW.
+  # The installed-runtime probe independently verifies the resulting behavior.
   require_disabled_library 'FFTW3 libraries'
   require_disabled_library 'FFTW3F libraries'
 fi

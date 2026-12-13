@@ -386,13 +386,15 @@ def write_manifest(
         if path.is_file() and path.suffix.lower() in {".dll", ".exe"}
     )
     configure_args = configure_args_file.read_text(encoding="utf-8").splitlines()
+    fft_requested_backend = "fftw" if fft_backend == "fftw" else "fftpack"
+    fft_contract = "available" if fft_backend == "fftw" else "unavailable-in-pinned-octave-11.3.0"
     manifest = {
         "format_version": 1,
         "artifact": ARTIFACT,
         "profile": (
             "headless-cli-featool-nohelp"
             if fft_backend == "fftw"
-            else "headless-cli-featool-nohelp-nofftw-probe"
+            else "headless-cli-featool-nohelp-fftpack-probe"
         ),
         "platform": "win-x64",
         "octave_version": octave_version,
@@ -406,6 +408,8 @@ def write_manifest(
         "curl_runtime_dll": curl_runtime_dll or None,
         "curl_provider_sha256": curl_provider_sha256 or None,
         "fft_backend": fft_backend,
+        "fft_requested_backend": fft_requested_backend,
+        "fft_contract": fft_contract,
         "configure_args": configure_args,
         "toolchain_provenance": toolchain_provenance_file.read_text(encoding="utf-8").splitlines(),
         "native_bin_files": native_bin_files,
@@ -504,8 +508,8 @@ def prepare(args: argparse.Namespace) -> None:
             "headless source runtime unexpectedly contains graphics/readline DLLs: "
             f"{unexpected_headless_dlls}"
         )
-    if args.fft_backend == "nofftw" and any(name.startswith("libfftw") for name in bin_names):
-        raise RuntimeError("no-FFTW diagnostic variant unexpectedly contains FFTW runtime DLLs")
+    if args.fft_backend == "fftpack-probe" and any(name.startswith("libfftw") for name in bin_names):
+        raise RuntimeError("FFTPACK fallback probe unexpectedly contains FFTW runtime DLLs")
     if args.curl_mode == "schannel":
         forbidden = {"libgnutls-30.dll", "libssh2-1.dll", "libidn2-0.dll"}
         present = sorted(forbidden & bin_names)
@@ -547,7 +551,7 @@ def parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--curl-version", default="")
     prepare_parser.add_argument("--curl-source-sha256", default="")
     prepare_parser.add_argument("--expected-curl-dll", type=Path)
-    prepare_parser.add_argument("--fft-backend", choices=("fftw", "nofftw"), required=True)
+    prepare_parser.add_argument("--fft-backend", choices=("fftw", "fftpack-probe"), required=True)
     prepare_parser.add_argument("--configure-args-file", type=Path, required=True)
     prepare_parser.add_argument("--toolchain-provenance-file", type=Path, required=True)
     prepare_parser.add_argument("--qualification-mex", type=Path, required=True)

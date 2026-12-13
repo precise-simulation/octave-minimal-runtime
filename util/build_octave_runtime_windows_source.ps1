@@ -16,7 +16,7 @@ param(
     [string]$CurlSource = '',
     [string]$CurlVersion = '8.23.0',
     [string]$CurlSourceSha256 = '8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5',
-    [ValidateSet('fftw', 'nofftw')]
+    [ValidateSet('fftw', 'fftpack-probe')]
     [string]$FFTBackend = 'fftw',
     [string]$FeatoolRoot = '',
     [string]$PyRuntimeSource = '',
@@ -27,8 +27,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if ($FFTBackend -eq 'nofftw' -and $FeatoolRoot) {
-    throw 'FFTBackend=nofftw is a diagnostic size profile and cannot run FEATool qualification because Octave 11.3 fft/ifft require FFTW'
+if ($FFTBackend -eq 'fftpack-probe' -and $FeatoolRoot) {
+    throw 'FFTBackend=fftpack-probe requests Octave 11.3''s documented FFTPACK fallback, but the pinned release source/runtime exposes no working public fft/ifft fallback; this probe cannot run FEATool qualification'
 }
 
 function Get-FullPath([string]$Path) {
@@ -122,6 +122,23 @@ if ($FeatoolRoot) {
 }
 if ($PyRuntimeSource) {
     $PyRuntimeSource = Get-FullPath (Resolve-Path -LiteralPath $PyRuntimeSource).Path
+}
+
+if ($FFTBackend -eq 'fftpack-probe') {
+    $BundledFftpack = Join-Path $OctaveSource 'liboctave\external\fftpack'
+    if (Test-Path -LiteralPath $BundledFftpack) {
+        throw "Pinned Octave source unexpectedly contains a bundled FFTPACK implementation: $BundledFftpack"
+    }
+    foreach ($RelativeSource in @('liboctave\array\dNDArray.cc', 'liboctave\array\CNDArray.cc')) {
+        $FftSource = Join-Path $OctaveSource $RelativeSource
+        $FftText = Get-Content -LiteralPath $FftSource -Raw
+        if ($FftText -notmatch '#if defined \(HAVE_FFTW\)' -or
+            $FftText -notmatch 'support for FFTW was unavailable or disabled when liboctave was built') {
+            throw "Pinned Octave FFT fallback source contract changed: $FftSource"
+        }
+    }
+    Write-Output 'fftpack_source_fallback=absent'
+    Write-Output 'fftpack_public_fft_guard=HAVE_FFTW'
 }
 
 if ($CurlMode -eq 'schannel' -and -not $CurlSource) {
@@ -325,11 +342,11 @@ try {
         @"
 try
   fft([1 2 3 4]);
-  error('FEATOOL_NOFFTW_UNEXPECTED_FFT_SUCCESS');
+  error('FEATOOL_FFTPACK_PROBE_UNEXPECTED_FFT_SUCCESS');
 catch err
   assert(~isempty(strfind(err.message,'support for FFTW was unavailable or disabled')));
 end
-disp('WINDOWS_SOURCE_NOFFTW_REJECTION=pass');
+disp('WINDOWS_SOURCE_FFTPACK_FALLBACK_UNAVAILABLE=pass');
 "@
     }
     $Probe = @"

@@ -102,6 +102,7 @@ function Assert-RuntimeTree([string]$Root, [string]$Profile) {
         Profile = [string]$Manifest.profile
         Files = [int]$ActualFiles.Count
         Bytes = $PayloadBytes
+        ManifestSha256 = (Get-FileHash -LiteralPath $ManifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 }
 
@@ -148,7 +149,9 @@ if ($ArchivePath) {
             throw "Archive extraction failed with exit code $LASTEXITCODE"
         }
         $ExtractedRuntime = Assert-RuntimeTree $ExtractRoot $ExpectedProfile
-        if ($ExtractedRuntime.Files -ne $Runtime.Files -or $ExtractedRuntime.Bytes -ne $Runtime.Bytes) {
+        if ($ExtractedRuntime.Files -ne $Runtime.Files -or
+            $ExtractedRuntime.Bytes -ne $Runtime.Bytes -or
+            $ExtractedRuntime.ManifestSha256 -ne $Runtime.ManifestSha256) {
             throw 'Extracted archive payload differs from the verified runtime tree'
         }
     } finally {
