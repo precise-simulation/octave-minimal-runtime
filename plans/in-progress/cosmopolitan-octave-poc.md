@@ -399,6 +399,49 @@ Initially skip:
 As each dependency milestone completes, remove the corresponding skip and use
 the original contract tolerances wherever possible.
 
+## Reduced-runtime qualification and viability checkpoint
+
+The reduced-runtime checkpoint is complete as of 2026-12-13. GitHub Actions
+run `49086152313`, built from commit `be2ebc2`, produced one Linux-built x86-64
+APE with SHA-256
+`dad7974343d96da6e8571fd0b40f113282871aea5ef52221a8efd5d2c51ae4ec`.
+The identical artifact passed `featool_runtime_contract('cosmopolitan-reduced')`
+under `--no-init-path` on `ubuntu-24.04`, `windows-2025`, and
+`macos-15-intel`. The Windows result includes both captured and uncaptured
+`system()` execution, a helper path containing spaces, an argument containing
+spaces, stdout capture, and exact propagation of helper exit code 7.
+
+The qualified APE is 41,132,032 bytes (39.227 MiB). Indicative Windows-host
+measurements used five independent processes with `OCTAVE_HOME`,
+`OCTAVE_EXEC_HOME`, and `OCTAVE_PATH` cleared and the same no-init flags as the
+qualification jobs. Median startup was 0.04728 s for the APE versus 0.10415 s
+for native GNU Octave 11.3.0 on the same host. The repeatable
+`test/cosmopolitan_viability_probe.m` benchmark assembles a 300-by-300
+five-point sparse Poisson problem (90,000 unknowns, 448,800 nonzeros) and times
+one direct solve per process. Median solve time was 0.518853 s for the APE and
+0.225223 s for native Octave, about 2.30x slower. The APE residual was
+4.547e-12 versus 1.455e-11 natively, both comfortably below the probe's 1e-8
+acceptance threshold.
+
+The maintenance surface is still concentrated rather than a broad Octave fork.
+The active source-rewrite stage touches 11 Octave source/configuration files:
+`configure.ac`, generated `configure`, `f77-fcn.h`, `oct-convn.h`,
+`oct-specfun.h`, gnulib's locale-name helper, the signal helper,
+`interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and `toplev.cc`. The full
+experimental branch relative to `origin/main` currently changes 18 repository
+files with 4,194 insertions and 96 deletions, including CI, documentation,
+contract tests, and dependency probes rather than only upstream source changes.
+
+Build provenance is sufficient for this gate: the core artifact records exact
+Octave and Cosmopolitan versions/source hashes, PCRE2 10.49, zlib 1.3.2,
+RapidJSON 1.1.0, fast_float 9.0.0, compiler identities, and content hashes for
+OpenBLAS, libf2c, SuiteSparse_config, AMD, and UMFPACK. The current decision is
+therefore **go for the ARPACK/generalized-eigen experiment**, with the roughly
+2.3x sparse-solve slowdown tracked as a performance risk rather than accepted as
+a production target. The reduced runtime has crossed the functional viability
+gate; performance tuning can remain separate from the next dependency-risk
+experiment.
+
 ## Reproducibility and evidence
 
 Every POC build should record:

@@ -275,8 +275,9 @@ The build also writes `octave-m-script-probe.m` beside the APE and executes that
 file by basename from the artifact directory. Command-line script execution is
 direct and does not require the standard-library load path, so this proves the
 interpreter can execute a real `.m` file without expanding the packaging scope.
-The exact Linux-built APE and the same checksummed `.m` file are then run through
-the same four probes on `ubuntu-24.04`, `windows-2025`, and the x86-64
-`macos-15-intel` runner. Each runner verifies the artifact checksums before
-execution, so the cross-platform gate qualifies one identical APE rather than
-separate platform builds.
+The exact Linux-built APE, the same checksummed `.m` file, and the checksummed
+reduced FEATool contract are then run through the core, BLAS, bundled-Fortran,
+script, and reduced-contract probes on `ubuntu-24.04`, `windows-2025`, and the
+x86-64 `macos-15-intel` runner. Each runner verifies the artifact checksums
+before execution, so the cross-platform gate qualifies one identical APE rather
+than separate platform builds.
