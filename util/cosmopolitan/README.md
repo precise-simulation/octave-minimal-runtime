@@ -72,11 +72,10 @@ them, bootstraps only the pinned Cosmopolitan compiler, builds repository-pinned
 PCRE2 10.49 as a static Unicode library, and configures the pinned Octave 11.3.0
 source with shared libraries, dynamic module loading, GUI support, and nearly
 all optional external libraries disabled. The accompanying
-`octave-11.3.0-static-cosmopolitan.patch` documents the only intended upstream
-source changes at this stage: permit static-only libraries and make the
-configure-time dynamic-loader requirement conditional on a shared build. The
-build script applies those edits as exact source rewrites so an upstream source
-drift fails loudly instead of fuzz-applying a patch.
+`octave-11.3.0-static-cosmopolitan.patch` documents the intended upstream
+source changes at this stage. The build script applies the same edits as exact
+source rewrites so an upstream source drift fails loudly instead of
+fuzz-applying a patch.
 
 Those exact rewrites preserve the release archive mtimes of `configure.ac` and
 the generated `configure` script. Octave's release tarball ships its Autotools
