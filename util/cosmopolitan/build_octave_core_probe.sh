@@ -512,7 +512,7 @@ export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/includ
 export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
-export FFLAGS="-O2"
+export FFLAGS="-O2 -R"
 export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include -I$fast_float_source_dir/include"
 export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
@@ -632,7 +632,7 @@ smoke_object="$work_dir/d1mach-f2c-smoke.o"
 
 printf 'OCTAVE_CORE_STAGE=octave-f2c-translate-smoke begin\n'
 if ! timeout --signal=TERM --kill-after=5s 30s \
-    "$host_f2c" -Nn802 < "$smoke_source" > "$smoke_c" \
+    "$host_f2c" -R -Nn802 < "$smoke_source" > "$smoke_c" \
     2> "$evidence_dir/octave-f2c-translate-smoke.txt"; then
   cat "$evidence_dir/octave-f2c-translate-smoke.txt" >&2
   exit 1
@@ -640,6 +640,28 @@ fi
 cat "$evidence_dir/octave-f2c-translate-smoke.txt"
 printf 'OCTAVE_CORE_STAGE=octave-f2c-translate-smoke pass lines=%s bytes=%s\n' \
   "$(wc -l < "$smoke_c")" "$(wc -c < "$smoke_c")"
+
+printf 'OCTAVE_CORE_STAGE=octave-f2c-real-return-smoke begin\n'
+real_return_source="$octave_source_dir/liboctave/external/blas-xtra/xsdot.f"
+real_return_c="$work_dir/xsdot-f2c-smoke.c"
+real_return_log="$evidence_dir/octave-f2c-real-return-smoke.txt"
+if ! timeout --signal=TERM --kill-after=5s 30s \
+    "$host_f2c" -R -Nn802 < "$real_return_source" > "$real_return_c" \
+    2> "$real_return_log"; then
+  cat "$real_return_log" >&2
+  exit 1
+fi
+cat "$real_return_log"
+grep -n 'sdot_' "$real_return_c" | tee -a "$real_return_log"
+if ! grep -Fq 'extern real sdot_' "$real_return_c"; then
+  echo "f2c -R did not preserve the REAL-return BLAS ABI for xsdot" >&2
+  exit 1
+fi
+if grep -Fq 'extern doublereal sdot_' "$real_return_c"; then
+  echo "f2c unexpectedly promoted the xsdot BLAS return type to double" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=octave-f2c-real-return-smoke pass\n'
 
 printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke begin\n'
 if ! timeout --signal=TERM --kill-after=5s 60s \
@@ -654,7 +676,7 @@ printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke pass\n'
 (
   cd "$octave_build_dir"
   timeout --signal=TERM --kill-after=10s 90s \
-    ./libtool --tag=F77 --mode=compile "$F77" -v -O2 -c \
+    ./libtool --tag=F77 --mode=compile "$F77" -v -R -O2 -c \
       -o cosmo-f77-smoke.lo "$smoke_source" \
     2>&1 | tee "$smoke_log"
 ) &
