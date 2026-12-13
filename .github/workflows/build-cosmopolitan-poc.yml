@@ -387,14 +387,34 @@ jobs:
           export OCTAVE_HOME=
           export OCTAVE_EXEC_HOME=
           export OCTAVE_PATH=
+          printf '%s\n' "runner_os=$RUNNER_OS" "runner_arch=$RUNNER_ARCH" "uname=$(uname -a)"
+          file "$ape" || true
 
           run_probe() {
             local label="$1"
             local expected_line="$2"
             shift 2
             local output
+            local status
+            set +e
             output="$("$ape" "$@" 2>&1)"
+            status=$?
+            set -e
             printf '%s\n' "$output"
+            if [[ "$status" -ne 0 ]]; then
+              echo "$label exited with status $status" >&2
+              if [[ "$RUNNER_OS" == "macOS" ]]; then
+                echo "macOS diagnostic rerun with Cosmopolitan --strace:" >&2
+                set +e
+                "$ape" --strace "$@" 2>&1 | tail -n 300
+                set -e
+                find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -mmin -5 -print 2>/dev/null | while IFS= read -r report; do
+                  echo "macOS crash report: $report" >&2
+                  sed -n '1,220p' "$report" >&2 || true
+                done
+              fi
+              exit "$status"
+            fi
             if ! printf '%s\n' "$output" | grep -Fqx "$expected_line"; then
               echo "Unexpected $label output: $output" >&2
               exit 1
@@ -418,7 +438,6 @@ jobs:
           )
 
           target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
-          printf '%s\n' "runner_os=$RUNNER_OS" "runner_arch=$RUNNER_ARCH" "uname=$(uname -a)"
           printf '%s\n' "${target_upper}_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"
 
   run-octave-core-windows:
