@@ -78,6 +78,16 @@ configure-time dynamic-loader requirement conditional on a shared build. The
 build script applies those edits as exact source rewrites so an upstream source
 drift fails loudly instead of fuzz-applying a patch.
 
+Those exact rewrites preserve the release archive mtimes of `configure.ac` and
+the generated `configure` script. Octave's release tarball ships its Autotools
+inputs and generated files with matching timestamps; making `configure.ac`
+newer causes `make` to try to regenerate `aclocal.m4` and `configure`. The
+hosted image does not provide Octave's recorded `aclocal-1.18`, and regeneration
+is unnecessary because the PoC patches both the Autoconf source and the shipped
+generated script explicitly. The build checks the resulting timestamp ordering
+before configuration so this cannot silently regress into a host-Autotools
+dependency.
+
 The same patch also aligns Octave's f2c hidden CHARACTER-length declaration
 with the 32-bit `ftnlen` used by the adapted modern `f2c.h`. Upstream Octave's
 f2c convention still declares that hidden length as `long`, matching historical
