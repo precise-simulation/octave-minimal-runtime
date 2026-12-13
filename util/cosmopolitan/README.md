@@ -64,11 +64,32 @@ adaptation recommended by Netlib's `libf2c` README and uses `int` for f2c's
 default INTEGER/logical/length typedefs. A small Fortran power function is then
 translated, linked with `libf2c`, and executed as `f2c-probe.com`.
 
+`build_arpack_probe.sh` extends that same f2c ABI to the repository-pinned
+ARPACK-NG 3.9.1 source. The serial archive is built from 84 fixed-form sources:
+`dbgini.f`, `staini.f`, all 68 `SRC/*.f` files, and the 14 utility routines
+used by ARPACK's serial CMake target. Before translation, the staged copy receives
+three narrow compatibility rewrites for Netlib f2c: 150 executable scalar array
+constructors are reduced to their scalar values, 30 double-complex `AIMAG`
+references become `DIMAG`, and three double-complex `CMPLX(...,
+Kind=Kind(0d0))` expressions become `DCMPLX`. Exact rewrite counts are
+asserted so upstream source drift fails before compilation. The normalized
+sources are translated with `-R -Nn802` and compiled with `-fcommon`, matching
+the f2c REAL-return and COMMON-block requirements already established for
+Octave's bundled Fortran.
+
+The resulting `libarpack.a` must export all six entry points referenced by
+Octave's eigensolver implementation: `dsaupd_`, `dseupd_`, `dnaupd_`,
+`dneupd_`, `znaupd_`, and `zneupd_`. Its undefined-symbol audit rejects
+GNU Fortran and quadmath runtime dependencies. A standalone reverse-communication
+probe links the archive with the already-qualified OpenBLAS/LAPACK and
+`libf2c.a`, solves a small symmetric eigenproblem through `dsaupd_` /
+`dseupd_`, and publishes the exact archive only after that APE succeeds.
+
 `build_octave_core_probe.sh` is the first Milestone 2 build. The hosted workflow
-first qualifies OpenBLAS/C-LAPACK and f2c independently, then publishes the
-exact static library, the qualified SuiteSparse_config/AMD/UMFPACK payload, host
-translator/driver, target `libf2c.a`, and `f2c.h` as artifacts. The Octave job
-consumes those build products instead of rebuilding them, bootstraps only the
+first qualifies OpenBLAS/C-LAPACK, f2c, and ARPACK independently, then publishes
+the exact static libraries, the qualified SuiteSparse_config/AMD/UMFPACK payload,
+host translator/driver, target `libf2c.a`, and `f2c.h` as artifacts. The Octave
+job consumes those build products instead of rebuilding them, bootstraps only the
 pinned Cosmopolitan compiler, builds repository-pinned PCRE2 10.49 and zlib as
 static libraries, stages the pinned RapidJSON headers, and configures the pinned
 Octave 11.3.0 source with shared libraries, dynamic module loading, GUI support,
@@ -88,11 +109,14 @@ generated script explicitly. The build checks the resulting timestamp ordering
 before configuration so this cannot silently regress into a host-Autotools
 dependency.
 
-The same patch also aligns Octave's f2c hidden CHARACTER-length declaration
+The same patch also aligns Octave's f2c hidden CHARACTER-length declarations
 with the 32-bit `ftnlen` used by the adapted modern `f2c.h`. Upstream Octave's
 f2c convention still declares that hidden length as `long`, matching historical
 32-bit-long f2c platforms; on the 64-bit Cosmopolitan target the explicit `int`
-declaration avoids relying on ABI register-width tolerance.
+declaration avoids relying on ABI register-width tolerance. ARPACK has a second
+copy of that ABI declaration inside Octave's configure-time C++ self-test, so the
+PoC applies the same `int` correction to `m4/acinclude.m4` and the shipped
+generated `configure` script before enabling ARPACK.
 
 Octave normally installs its BLAS/LAPACK `xerbla` error callback at interpreter
 startup by looking up `octave_set_xerbla_handler` through `dynamic_library("")`.
@@ -275,7 +299,13 @@ The build also writes `octave-m-script-probe.m` beside the APE and executes that
 file by basename from the artifact directory. Command-line script execution is
 direct and does not require the standard-library load path, so this proves the
 interpreter can execute a real `.m` file without expanding the packaging scope.
-The exact Linux-built APE, the same checksummed `.m` file, and the checksummed
+The generalized-eigen milestone also stages the pinned upstream `eigs.m` beside
+the APE. `eigs` is Octave's script-level public wrapper around the compiled
+`__eigs__` primitive; staging this one script lets the deliberately
+`--no-init-path` reduced artifact exercise the same public API FEATool calls
+without installing Octave's full script library. Its checksum is verified on
+every qualification host.
+The exact Linux-built APE, the checksummed staged scripts, and the checksummed
 reduced FEATool contract are then run through the core, BLAS, bundled-Fortran,
 script, and reduced-contract probes on `ubuntu-24.04`, `windows-2025`, and the
 x86-64 `macos-15-intel` runner. Each runner verifies the artifact checksums
@@ -294,3 +324,18 @@ five-process Windows samples put the Cosmopolitan sparse solve at roughly
 startup remained faster than native Octave in both samples. This is a go for the
 ARPACK/generalized-eigen feasibility experiment, not a production-performance
 qualification; sparse performance remains a tracked optimization risk.
+
+The ARPACK/generalized-eigen checkpoint is qualified by workflow run
+`49109447117`. Its 41,578,496-byte (39.652 MiB) APE has SHA-256
+`3562e7130392079a373f3e56c2d2457c722200598078b0f95383476a294898ad`,
+an increase of 446,464 bytes (0.426 MiB) over the pre-ARPACK runtime. The
+qualified `libarpack.a` is 831,920 bytes with SHA-256
+`44920ff32d828ce4026eb51b75c3f0abfaf29f14aad826d342c427523102a0d5`;
+its undefined-symbol audit contains no GNU Fortran or quadmath runtime
+dependency. The standalone ARPACK APE passed on Linux and Windows, and the
+identical Octave APE then reported `FEATOOL_CONTRACT:generalized-eigen=pass`
+and `FEATOOL_RUNTIME_CONTRACT=pass` on Linux, Windows, and Intel macOS. The
+staged upstream `eigs.m` has SHA-256
+`7c602e52ab69605db09d11f0fcd40012d2e8a149fcb4c4df1a0d4b5e8d808d37`.
+This completes the ARPACK milestone; the next planned functionality experiment
+is static registration of the DLD functions required by the FEATool contract.

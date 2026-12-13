@@ -16,10 +16,12 @@ on:
   push:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
+      - test/featool_runtime_contract.m
       - util/cosmopolitan/**
   pull_request:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
+      - test/featool_runtime_contract.m
       - util/cosmopolitan/**
 
 permissions:

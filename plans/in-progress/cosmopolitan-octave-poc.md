@@ -262,6 +262,38 @@ Acceptance criteria:
 If no maintainable ARPACK path is found, record this as a principal blocker to
 full FEATool parity even if the rest of the POC succeeds.
 
+Implementation checkpoint (2026-12-13): the first option above is viable at the
+dependency level. ARPACK-NG 3.9.1 is translated with the already-qualified
+32-bit f2c ABI, using the complete 84-source serial closure. A narrow staged
+normalization removes 150 executable scalar array constructors, replaces 30
+double-complex `AIMAG` uses with `DIMAG`, and rewrites three double-complex
+`CMPLX(..., Kind=Kind(0d0))` expressions to `DCMPLX`; exact counts guard
+against upstream drift. The generated C is compiled with `-fcommon`, archived,
+and checked for all six ARPACK entry points referenced by Octave. The archive has
+no GNU Fortran or quadmath runtime dependency.
+
+The standalone qualified archive has SHA-256
+`44920ff32d828ce4026eb51b75c3f0abfaf29f14aad826d342c427523102a0d5`
+and size 831,920 bytes (0.793 MiB). Its Linux reverse-communication APE probe
+prints `COSMOPOLITAN_ARPACK=pass`, and the corrected CI path also executes that
+same APE successfully on Windows. Octave's ARPACK configure self-test requires
+one additional upstream-source rewrite: its private hidden CHARACTER-length
+declaration is changed from 64-bit C `long` to the same 32-bit `int` used by
+the adapted f2c runtime.
+
+Workflow run `49109447117` completes Milestone 6. The ARPACK-enabled
+41,578,496-byte (39.652 MiB) APE has SHA-256
+`3562e7130392079a373f3e56c2d2457c722200598078b0f95383476a294898ad`.
+The exact same APE passed `FEATOOL_CONTRACT:generalized-eigen=pass` and the
+complete `featool_runtime_contract('cosmopolitan-reduced')` on Linux, Windows,
+and Intel macOS. The existing generalized-eigen test requires the eigenvalue to
+remain between 9 and 11 and the infinity-norm residual to stay below `1e-8`,
+so the numerical acceptance criterion is exercised directly rather than inferred
+from an ARPACK smoke test. The artifact stages only Octave's pinned upstream
+`eigs.m` wrapper; its remaining normal-path dependencies are compiled built-ins,
+so no broader script-library install was needed. Milestone 6 is therefore
+**complete** without a host Fortran runtime.
+
 ## Milestone 7: statically registered Octave DLD functions
 
 Replace the subset of `.oct` modules needed by the target contract with static
@@ -426,25 +458,25 @@ versus 1.455e-11 natively, both comfortably below the probe's 1e-8 acceptance
 threshold.
 
 The maintenance surface is still concentrated rather than a broad Octave fork.
-The active source-rewrite stage touches 11 Octave source/configuration files:
-`configure.ac`, generated `configure`, `f77-fcn.h`, `oct-convn.h`,
-`oct-specfun.h`, gnulib's locale-name helper, the signal helper,
-`interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and `toplev.cc`. The
-documented upstream Octave patch is 455 insertions and 33 deletions across those
-11 files; the Windows process portion accounts for 397 insertions and 10
-deletions across three files. The full experimental branch also contains CI,
-documentation, contract tests, and dependency probes, so repository diff size is
-not a useful proxy for the upstream maintenance burden.
+The active source-rewrite stage touches 12 Octave source/configuration files:
+`configure.ac`, `m4/acinclude.m4`, generated `configure`, `f77-fcn.h`,
+`oct-convn.h`, `oct-specfun.h`, gnulib's locale-name helper, the signal
+helper, `interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and
+`toplev.cc`. The documented upstream Octave patch is 457 insertions and 35
+deletions across those 12 files; the Windows process portion accounts for 397
+insertions and 10 deletions across three files. The full experimental branch
+also contains CI, documentation, contract tests, and dependency probes, so
+repository diff size is not a useful proxy for the upstream maintenance burden.
 
 Build provenance is sufficient for this gate: the core artifact records exact
 Octave and Cosmopolitan versions/source hashes, PCRE2 10.49, zlib 1.3.2,
 RapidJSON 1.1.0, fast_float 9.0.0, compiler identities, and content hashes for
-OpenBLAS, libf2c, SuiteSparse_config, AMD, and UMFPACK. The current decision is
-therefore **go for the ARPACK/generalized-eigen experiment**, with the observed
-2.3-2.8x sparse-solve slowdown tracked as a performance risk rather than
-accepted as a production target. The reduced runtime has crossed the functional
-viability gate; performance tuning can remain separate from the next
-dependency-risk experiment.
+OpenBLAS, ARPACK, libf2c, SuiteSparse_config, AMD, UMFPACK, the staged `eigs.m`,
+and the reduced contract. The current decision is therefore **go for Milestone
+7, statically registered Octave DLD functions**. The observed 2.3-2.8x
+sparse-solve slowdown remains a performance risk rather than an accepted
+production target; performance tuning can stay separate from the next
+functionality experiment.
 
 ## Reproducibility and evidence
 
