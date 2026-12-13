@@ -412,35 +412,39 @@ under `--no-init-path` on `ubuntu-24.04`, `windows-2025`, and
 spaces, stdout capture, and exact propagation of helper exit code 7.
 
 The qualified APE is 41,132,032 bytes (39.227 MiB). Indicative Windows-host
-measurements used five independent processes with `OCTAVE_HOME`,
-`OCTAVE_EXEC_HOME`, and `OCTAVE_PATH` cleared and the same no-init flags as the
-qualification jobs. Median startup was 0.04728 s for the APE versus 0.10415 s
-for native GNU Octave 11.3.0 on the same host. The repeatable
-`test/cosmopolitan_viability_probe.m` benchmark assembles a 300-by-300
-five-point sparse Poisson problem (90,000 unknowns, 448,800 nonzeros) and times
-one direct solve per process. Median solve time was 0.518853 s for the APE and
-0.225223 s for native Octave, about 2.30x slower. The APE residual was
-4.547e-12 versus 1.455e-11 natively, both comfortably below the probe's 1e-8
-acceptance threshold.
+measurements used independent processes with `OCTAVE_HOME`, `OCTAVE_EXEC_HOME`,
+and `OCTAVE_PATH` cleared and the same no-init flags as the qualification jobs.
+Two five-process startup samples produced APE medians of 0.04728 s and 0.04283 s
+versus native GNU Octave 11.3.0 medians of 0.10415 s and 0.10911 s on the same
+host. The repeatable `test/cosmopolitan_viability_probe.m` benchmark assembles a
+300-by-300 five-point sparse Poisson problem (90,000 unknowns, 448,800 nonzeros)
+and times one direct solve per process. The first five-process sample measured
+0.518853 s for the APE versus 0.225223 s native; an independent repeat measured
+0.535043 s versus 0.194468 s. The observed sparse slowdown is therefore roughly
+2.3-2.8x in this conservative generic build. The APE residual was 4.547e-12
+versus 1.455e-11 natively, both comfortably below the probe's 1e-8 acceptance
+threshold.
 
 The maintenance surface is still concentrated rather than a broad Octave fork.
 The active source-rewrite stage touches 11 Octave source/configuration files:
 `configure.ac`, generated `configure`, `f77-fcn.h`, `oct-convn.h`,
 `oct-specfun.h`, gnulib's locale-name helper, the signal helper,
-`interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and `toplev.cc`. The full
-experimental branch relative to `origin/main` currently changes 18 repository
-files with 4,194 insertions and 96 deletions, including CI, documentation,
-contract tests, and dependency probes rather than only upstream source changes.
+`interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and `toplev.cc`. The
+documented upstream Octave patch is 455 insertions and 33 deletions across those
+11 files; the Windows process portion accounts for 397 insertions and 10
+deletions across three files. The full experimental branch also contains CI,
+documentation, contract tests, and dependency probes, so repository diff size is
+not a useful proxy for the upstream maintenance burden.
 
 Build provenance is sufficient for this gate: the core artifact records exact
 Octave and Cosmopolitan versions/source hashes, PCRE2 10.49, zlib 1.3.2,
 RapidJSON 1.1.0, fast_float 9.0.0, compiler identities, and content hashes for
 OpenBLAS, libf2c, SuiteSparse_config, AMD, and UMFPACK. The current decision is
-therefore **go for the ARPACK/generalized-eigen experiment**, with the roughly
-2.3x sparse-solve slowdown tracked as a performance risk rather than accepted as
-a production target. The reduced runtime has crossed the functional viability
-gate; performance tuning can remain separate from the next dependency-risk
-experiment.
+therefore **go for the ARPACK/generalized-eigen experiment**, with the observed
+2.3-2.8x sparse-solve slowdown tracked as a performance risk rather than
+accepted as a production target. The reduced runtime has crossed the functional
+viability gate; performance tuning can remain separate from the next
+dependency-risk experiment.
 
 ## Reproducibility and evidence
 

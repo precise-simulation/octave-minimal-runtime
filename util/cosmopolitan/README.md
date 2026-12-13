@@ -281,3 +281,16 @@ script, and reduced-contract probes on `ubuntu-24.04`, `windows-2025`, and the
 x86-64 `macos-15-intel` runner. Each runner verifies the artifact checksums
 before execution, so the cross-platform gate qualifies one identical APE rather
 than separate platform builds.
+
+The reduced-runtime checkpoint is qualified by workflow run `49086152313`. The
+same 41,132,032-byte (39.227 MiB) APE with SHA-256
+`dad7974343d96da6e8571fd0b40f113282871aea5ef52221a8efd5d2c51ae4ec`
+passed `featool_runtime_contract('cosmopolitan-reduced')` on all three hosts,
+including captured and uncaptured Windows process execution and exact propagation
+of helper exit code 7. The reusable `test/cosmopolitan_viability_probe.m` builds
+a 90,000-unknown, 448,800-nonzero five-point sparse Poisson system. Two
+five-process Windows samples put the Cosmopolitan sparse solve at roughly
+2.3-2.8x the native Octave solve time while retaining residuals below `1e-8`;
+startup remained faster than native Octave in both samples. This is a go for the
+ARPACK/generalized-eigen feasibility experiment, not a production-performance
+qualification; sparse performance remains a tracked optimization risk.
