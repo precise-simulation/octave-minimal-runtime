@@ -182,6 +182,7 @@ mkdir -p "$octave_source_dir" "$octave_build_dir"
 tar -xJf "$octave_download" -C "$octave_source_dir" --strip-components=1
 
 python3 - "$octave_source_dir/configure.ac" "$octave_source_dir/configure" <<'PY'
+import os
 from pathlib import Path
 import sys
 
@@ -189,11 +190,13 @@ configure_ac = Path(sys.argv[1])
 configure = Path(sys.argv[2])
 
 def replace_once(path, old, new, description):
+    original_stat = path.stat()
     text = path.read_text(encoding="utf-8")
     count = text.count(old)
     if count != 1:
         raise SystemExit(f"{path}: expected one {description}, found {count}")
     path.write_text(text.replace(old, new), encoding="utf-8")
+    os.utime(path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
 
 replace_once(
     configure_ac,
@@ -299,6 +302,16 @@ esac''',
     "generated dynamic-loader fatal block",
 )
 PY
+
+if [[ "$octave_source_dir/configure.ac" -nt "$octave_source_dir/aclocal.m4" ]]; then
+  echo "Octave configure.ac rewrite unexpectedly made aclocal.m4 stale" >&2
+  exit 1
+fi
+if [[ "$octave_source_dir/aclocal.m4" -nt "$octave_source_dir/configure" ]]; then
+  echo "Octave configure rewrite unexpectedly made generated configure stale" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=autotools-release-mtimes pass\n'
 
 python3 - "$octave_source_dir/liboctave/util/f77-fcn.h" <<'PY'
 from pathlib import Path
