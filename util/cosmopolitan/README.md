@@ -143,6 +143,27 @@ performs real compression with no external `.oct` file. It also creates arbitrar
 diagnostic, preserving the boundary between explicitly registered functions and
 general module loading.
 
+Milestone 8 adds only the optional dependencies exercised by the headless
+numerical parity gate. FFTW 3.3.10 is linked as reduced static double and float
+libraries. HDF5 1.14.6 is reduced to its C core and uses zlib; its external
+plugin loader is disabled under Cosmopolitan and the resulting archive is
+audited for dynamic-loader references. Qhull 8.0.2 contributes only the
+reentrant static library plus the `convhulln` and `__delaunayn__` DLD objects;
+their public `convhull`, `delaunay`, and `delaunayn` wrappers are staged beside
+the APE with checksums. Voronoi remains outside the selected DLD registry.
+
+The URL closure uses static curl 8.23.0 and OpenSSL 3.0.22. Curl retains the
+FILE, HTTP, and FTP handlers and MIME support that Octave's core URL-transfer
+code references, while unrelated protocols and external helper libraries are
+disabled. OpenSSL is static with modules, DSO loading, engines, assembly, and
+autoloaded configuration disabled, and its Cosmopolitan entropy path calls
+`getrandom` directly. HTTPS qualification uses a generated local CA and server
+certificate carried with the artifact and sets `CURLOPT_CAINFO` explicitly on
+Linux, Windows, and Intel macOS. This avoids depending on host certificate
+stores while still exercising a real TLS handshake through Octave `urlread`.
+Readline/ncurses remain disabled because the current FEATool contract is
+headless and does not need interactive line editing.
+
 For configure and the final link, `FLIBS` is preseeded to the exact target
 `libf2c.a -lm` pair. This prevents Autoconf's generic Fortran-runtime discovery
 from injecting a host compiler runtime or host library search path into the

@@ -371,6 +371,34 @@ Acceptance criteria:
 - runtime tracing shows no unexpected native dependency outside the APE and
   intended host configuration/data files.
 
+The Milestone 8 implementation keeps that closure demand-driven. FFTW 3.3.10
+is built twice as static double- and single-precision libraries with threading,
+MPI, OpenMP, and Fortran disabled. HDF5 1.14.6 is reduced to the static C core,
+uses the already-qualified zlib, and disables its dynamic plugin path under
+Cosmopolitan so the dependency cannot reintroduce `dlopen`/`dlsym` references.
+Qhull 8.0.2 builds only the reentrant `qhullstatic_r` archive; only `convhulln`
+and `__delaunayn__` are selected for static DLD registration because those are
+the compiled entry points required by the current `convhull` and `delaunay`
+paths. The upstream `convhull.m`, `delaunay.m`, and `delaunayn.m` wrappers are
+staged beside the APE rather than installing Octave's full script tree.
+
+URL parity uses a static curl 8.23.0 build with the small protocol surface that
+Octave's core URL-transfer implementation actually references. HTTPS adds a
+static OpenSSL 3.0.22 build with modules, DSO loading, engines, assembly, and
+autoloaded configuration disabled; Cosmopolitan uses its direct `getrandom`
+API for OpenSSL entropy. The qualification artifact carries a local test CA and
+HTTPS server fixture, and `CURLOPT_CAINFO` provides explicit trust on every host
+instead of depending on a native certificate store. Readline/ncurses remain
+disabled because the headless FEATool path does not require interactive CLI
+editing.
+
+The integrated `cosmopolitan_numerical_runtime.m` gate is the Cosmopolitan
+counterpart of the Linux numerical expression: sparse solve, public `eigs`,
+`fft`, public `convhull`/`delaunay`, HDF5 save/load, `urlread(file://...)`, and
+JSON. Individual FFTW, HDF5, Qhull, file-URL, and HTTPS probes remain in the
+workflow as dependency-local diagnostics. Arbitrary `.oct` and MEX loading
+stay disabled and continue to be checked separately by the static-DLD probe.
+
 ## Milestone 9: FEATool bridge strategy
 
 Do not attempt to recreate general portable MEX loading. Instead, evaluate the
