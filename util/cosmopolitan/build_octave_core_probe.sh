@@ -39,6 +39,9 @@ hdf5_build_dir="$work_dir/hdf5-build"
 hdf5_prefix="$work_dir/hdf5-prefix"
 qhull_source_dir="$work_dir/qhull-source"
 qhull_build_dir="$work_dir/qhull-build"
+curl_source_dir="$work_dir/curl-source"
+curl_build_dir="$work_dir/curl-build"
+curl_prefix="$work_dir/curl-prefix"
 rapidjson_source_dir="$work_dir/rapidjson-source"
 fast_float_source_dir="$work_dir/fast-float-source"
 octave_source_dir="$work_dir/octave-source"
@@ -60,6 +63,7 @@ rm -rf "$download_dir" "$pcre_source_dir" \
   "$fftw_source_dir" "$fftw_double_build_dir" "$fftw_float_build_dir" \
   "$fftw_prefix" "$hdf5_source_dir" "$hdf5_build_dir" "$hdf5_prefix" \
   "$qhull_source_dir" "$qhull_build_dir" "$rapidjson_source_dir" \
+  "$curl_source_dir" "$curl_build_dir" "$curl_prefix" \
   "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
@@ -504,6 +508,83 @@ if [[ ! -f "$qhull_library" \
 fi
 if ! nm -g --defined-only "$qhull_library" | grep -Eq '[[:space:]]qh_qhull$'; then
   echo "Qhull static archive did not export qh_qhull" >&2
+  exit 1
+fi
+
+curl_lock_line="$(
+  awk -F '\t' '
+    $1 == "curl" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r curl_name curl_version curl_archive curl_sha256 curl_url <<<"$curl_lock_line"
+curl_download="$download_dir/$curl_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$curl_download" "$curl_url"
+printf '%s  %s\n' "$curl_sha256" "$curl_download" | sha256sum --check --strict
+mkdir -p "$curl_source_dir" "$curl_build_dir" "$curl_prefix"
+tar -xf "$curl_download" -C "$curl_source_dir" --strip-components=1
+printf 'OCTAVE_CORE_STAGE=curl-file-configure begin\n'
+cmake -S "$curl_source_dir" -B "$curl_build_dir" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$curl_prefix" \
+  -DCMAKE_INSTALL_LIBDIR=lib \
+  -DCMAKE_C_COMPILER="$compiler" \
+  -DBUILD_SHARED_LIBS=OFF \
+  -DBUILD_STATIC_LIBS=ON \
+  -DBUILD_CURL_EXE=OFF \
+  -DBUILD_EXAMPLES=OFF \
+  -DBUILD_TESTING=OFF \
+  -DBUILD_LIBCURL_DOCS=OFF \
+  -DBUILD_MISC_DOCS=OFF \
+  -DCURL_ENABLE_SSL=OFF \
+  -DCURL_ZLIB=ON \
+  -DZLIB_ROOT="$zlib_prefix" \
+  -DCURL_USE_LIBPSL=OFF \
+  -DCURL_USE_LIBSSH2=OFF \
+  -DCURL_USE_GSSAPI=OFF \
+  -DCURL_BROTLI=OFF \
+  -DCURL_ZSTD=OFF \
+  -DUSE_LIBIDN2=OFF \
+  -DUSE_NGHTTP2=OFF \
+  -DUSE_NGTCP2=OFF \
+  -DUSE_QUICHE=OFF \
+  -DCURL_DISABLE_FILE=OFF \
+  -DCURL_DISABLE_HTTP=OFF \
+  -DCURL_DISABLE_FTP=OFF \
+  -DCURL_DISABLE_IPFS=ON \
+  -DCURL_DISABLE_WEBSOCKETS=ON \
+  -DCURL_DISABLE_LDAP=ON \
+  -DCURL_DISABLE_LDAPS=ON \
+  -DCURL_DISABLE_RTSP=ON \
+  -DCURL_DISABLE_DICT=ON \
+  -DCURL_DISABLE_TELNET=ON \
+  -DCURL_DISABLE_TFTP=ON \
+  -DCURL_DISABLE_POP3=ON \
+  -DCURL_DISABLE_IMAP=ON \
+  -DCURL_DISABLE_SMTP=ON \
+  -DCURL_DISABLE_GOPHER=ON \
+  -DCURL_DISABLE_MQTT=ON \
+  -DCURL_CA_BUNDLE=none \
+  -DCURL_CA_PATH=none \
+  > "$evidence_dir/curl-file-configure.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/curl-file-configure.txt" >&2; exit 1; }
+printf 'OCTAVE_CORE_STAGE=curl-file-configure pass\n'
+printf 'OCTAVE_CORE_STAGE=curl-file-build begin\n'
+cmake --build "$curl_build_dir" --parallel "$jobs" \
+  > "$evidence_dir/curl-file-build.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/curl-file-build.txt" >&2; exit 1; }
+cmake --install "$curl_build_dir" \
+  > "$evidence_dir/curl-file-install.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/curl-file-install.txt" >&2; exit 1; }
+printf 'OCTAVE_CORE_STAGE=curl-file-build pass\n'
+curl_library="$curl_prefix/lib/libcurl.a"
+if [[ ! -f "$curl_library" || ! -f "$curl_prefix/include/curl/curl.h" ]]; then
+  echo "curl static integration payload was not produced" >&2
+  exit 1
+fi
+if nm -u "$curl_library" | grep -Eq '[[:space:]](dlopen|dlsym|dlclose|dlerror)$'; then
+  echo "curl static archive unexpectedly retains dynamic-loader references" >&2
+  nm -u "$curl_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
   exit 1
 fi
 
@@ -1781,13 +1862,13 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$hdf5_prefix/include:$qhull_source_dir/src:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$hdf5_prefix/lib:$qhull_build_dir:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$hdf5_prefix/include:$qhull_source_dir/src:$curl_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$hdf5_prefix/lib:$qhull_build_dir:$curl_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$hdf5_prefix/include -I$qhull_source_dir/src -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
-export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$hdf5_prefix/lib -L$qhull_build_dir -L$pcre_prefix/lib"
+export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$hdf5_prefix/include -I$qhull_source_dir/src -I$curl_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
+export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$hdf5_prefix/lib -L$qhull_build_dir -L$curl_prefix/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
@@ -1836,7 +1917,9 @@ configure_args=(
   "--with-fftw3f-libdir=$fftw_prefix/lib"
   --disable-fftw-threads
   --without-glpk
-  --without-curl
+  "--with-curl=$curl_library"
+  "--with-curl-includedir=$curl_prefix/include"
+  "--with-curl-libdir=$curl_prefix/lib"
   --without-sndfile
   --without-portaudio
   --without-magick
@@ -1885,11 +1968,11 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 )
 
 {
-  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|FFTW3_LIBS|FFTW3F_LIBS|HDF5_LIBS|QHULL_R_LIBS|QHULL_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
+  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|FFTW3_LIBS|FFTW3F_LIBS|HDF5_LIBS|QHULL_R_LIBS|QHULL_LIBS|CURL_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
-  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW|HAVE_HDF5|HAVE_QHULL)' \
+  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW|HAVE_HDF5|HAVE_QHULL|HAVE_CURL)' \
     "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
@@ -1944,6 +2027,10 @@ grep -Eq '^#define HAVE_QHULL[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable Qhull" >&2; exit 1; }
 grep -Fq "QHULL_LIBS = $qhull_library -lm" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified Qhull archive" >&2; exit 1; }
+grep -Eq '^#define HAVE_CURL[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable curl" >&2; exit 1; }
+grep -Fq "CURL_LIBS = $curl_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified curl archive" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__' "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo libinterp/dldfcn/convhulln_la-convhulln.lo libinterp/dldfcn/__delaunayn___la-__delaunayn__.lo,)' \
@@ -2223,6 +2310,16 @@ if ! printf '%s\n' "$qhull_output" | tr -d '\r' \
   exit 1
 fi
 
+curl_file_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  --eval 'fn=tempname(); fid=fopen(fn,"w"); assert(fid>=0); fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); assert(strcmp(strtrim(txt),"curl-ok")); disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")' 2>&1)"
+printf '%s\n' "$curl_file_output"
+if ! printf '%s\n' "$curl_file_output" | tr -d '\r' \
+    | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass'; then
+  echo "unexpected octave-cli curl file URL probe output" >&2
+  exit 1
+fi
+
 script_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -2288,6 +2385,9 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'qhull_version=%s\n' "$qhull_version"
   printf 'qhull_source_sha256=%s\n' "$qhull_sha256"
   printf 'qhull_library_sha256=%s\n' "$(sha256sum "$qhull_library" | awk '{print $1}')"
+  printf 'curl_version=%s\n' "$curl_version"
+  printf 'curl_source_sha256=%s\n' "$curl_sha256"
+  printf 'curl_library_sha256=%s\n' "$(sha256sum "$curl_library" | awk '{print $1}')"
   printf 'rapidjson_version=%s\n' "$rapidjson_version"
   printf 'rapidjson_source_sha256=%s\n' "$rapidjson_sha256"
   printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
@@ -2326,6 +2426,7 @@ printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-ru
 printf '%s\n' "$fftw_output" > "$evidence_dir/octave-linux-fftw-run.txt"
 printf '%s\n' "$hdf5_output" > "$evidence_dir/octave-linux-hdf5-run.txt"
 printf '%s\n' "$qhull_output" > "$evidence_dir/octave-linux-qhull-run.txt"
+printf '%s\n' "$curl_file_output" > "$evidence_dir/octave-linux-curl-file-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
 printf '%s\n' "$contract_output" > "$evidence_dir/octave-linux-runtime-contract.txt"
 printf '%s\n' "$static_dld_output" > "$evidence_dir/octave-linux-static-dld-run.txt"

@@ -576,6 +576,9 @@ jobs:
           run_probe "Octave Qhull" "OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); assert(rows(k)>=4); t=__delaunayn__(p); assert(rows(t)>=2); disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")'
+          run_probe "Octave curl file URL" "OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'fn=tempname(); fid=fopen(fn,"w"); assert(fid>=0); fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); assert(strcmp(strtrim(txt),"curl-ok")); disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")'
           (
             cd "$out"
             run_probe "Octave .m script" "OCTAVE_M_SCRIPT=pass" \
@@ -701,6 +704,12 @@ jobs:
           $qhullOutput | ForEach-Object { Write-Host $_ }
           if (-not ($qhullOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass' })) {
             throw "Unexpected Octave Qhull output: $($qhullOutput -join ' | ')"
+          }
+
+          $curlFileOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'fn=tempname(); fid=fopen(fn,"w"); assert(fid>=0); fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); assert(strcmp(strtrim(txt),"curl-ok")); disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")' 2>&1)
+          $curlFileOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($curlFileOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass' })) {
+            throw "Unexpected Octave curl file URL output: $($curlFileOutput -join ' | ')"
           }
 
           Set-Location -LiteralPath $out
