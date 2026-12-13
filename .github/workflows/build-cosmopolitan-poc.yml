@@ -570,6 +570,9 @@ jobs:
           run_probe "Octave FFTW" "OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); assert(norm(f-expected,Inf)<1e-12); fs=fft(single([1,2,3,4])); assert(norm(double(fs)-expected,Inf)<1e-5); disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")'
+          run_probe "Octave HDF5" "OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); assert(isequal(q,[8,1,6;3,5,7;4,9,2])); unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")'
           (
             cd "$out"
             run_probe "Octave .m script" "OCTAVE_M_SCRIPT=pass" \
@@ -683,6 +686,12 @@ jobs:
           $fftwOutput | ForEach-Object { Write-Host $_ }
           if (-not ($fftwOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass' })) {
             throw "Unexpected Octave FFTW output: $($fftwOutput -join ' | ')"
+          }
+
+          $hdf5Output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); assert(isequal(q,[8,1,6;3,5,7;4,9,2])); unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")' 2>&1)
+          $hdf5Output | ForEach-Object { Write-Host $_ }
+          if (-not ($hdf5Output | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass' })) {
+            throw "Unexpected Octave HDF5 output: $($hdf5Output -join ' | ')"
           }
 
           Set-Location -LiteralPath $out

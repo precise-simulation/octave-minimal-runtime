@@ -34,6 +34,9 @@ fftw_source_dir="$work_dir/fftw-source"
 fftw_double_build_dir="$work_dir/fftw-double-build"
 fftw_float_build_dir="$work_dir/fftw-float-build"
 fftw_prefix="$work_dir/fftw-prefix"
+hdf5_source_dir="$work_dir/hdf5-source"
+hdf5_build_dir="$work_dir/hdf5-build"
+hdf5_prefix="$work_dir/hdf5-prefix"
 rapidjson_source_dir="$work_dir/rapidjson-source"
 fast_float_source_dir="$work_dir/fast-float-source"
 octave_source_dir="$work_dir/octave-source"
@@ -41,7 +44,7 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk cp curl file find grep make python3 sha256sum tail tar tee timeout tr unzip wc; do
+for command_name in awk cp curl file find grep make nm python3 sha256sum tail tar tee timeout tr unzip wc; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -53,7 +56,8 @@ jobs=2
 rm -rf "$download_dir" "$pcre_source_dir" \
   "$pcre_build_dir" "$pcre_prefix" "$zlib_source_dir" "$zlib_prefix" \
   "$fftw_source_dir" "$fftw_double_build_dir" "$fftw_float_build_dir" \
-  "$fftw_prefix" "$rapidjson_source_dir" "$fast_float_source_dir" "$octave_source_dir" \
+  "$fftw_prefix" "$hdf5_source_dir" "$hdf5_build_dir" "$hdf5_prefix" \
+  "$rapidjson_source_dir" "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   rm -rf "$toolchain_dir"
@@ -341,6 +345,123 @@ fftwf_library="$fftw_prefix/lib/libfftw3f.a"
 if [[ ! -f "$fftw_library" || ! -f "$fftwf_library" \
     || ! -f "$fftw_prefix/include/fftw3.h" ]]; then
   echo "FFTW static integration payload was not produced" >&2
+  exit 1
+fi
+
+hdf5_lock_line="$(
+  awk -F '\t' '
+    $1 == "hdf5" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r hdf5_name hdf5_version hdf5_archive hdf5_sha256 hdf5_url <<<"$hdf5_lock_line"
+hdf5_download="$download_dir/$hdf5_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$hdf5_download" "$hdf5_url"
+printf '%s  %s\n' "$hdf5_sha256" "$hdf5_download" | sha256sum --check --strict
+mkdir -p "$hdf5_source_dir" "$hdf5_build_dir" "$hdf5_prefix"
+tar -xzf "$hdf5_download" -C "$hdf5_source_dir" --strip-components=1
+if [[ ! -x "$hdf5_source_dir/configure" ]]; then
+  echo "HDF5 source archive did not expose the expected configure script" >&2
+  exit 1
+fi
+
+# HDF5 compiles its dynamic plugin loader into libhdf5 even for static-only
+# builds.  The Cosmopolitan runtime deliberately has no arbitrary dynamic
+# loader, so make the plugin hooks inert while retaining built-in filters such
+# as zlib.  This also keeps HDF5 from reintroducing dlopen/dlsym references into
+# the otherwise loader-free APE.
+python3 - "$hdf5_source_dir/src/H5PLpkg.h" "$hdf5_source_dir/src/H5PLint.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = "#ifdef H5_HAVE_WIN32_API\n"
+new = r'''#if defined(__COSMOPOLITAN__)
+
+/* Cosmopolitan Octave is a static no-loader runtime. */
+#define H5PL_PATH_SEPARATOR     ":"
+#define H5PL_HANDLE             void *
+#define H5PL_OPEN_DLIB(S)       NULL
+#define H5PL_GET_LIB_FUNC(H, N) NULL
+#define H5PL_CLOSE_LIB(H)       ((void)0)
+#define H5PL_CLR_ERROR
+
+typedef H5PL_type_t (*H5PL_get_plugin_type_t)(void);
+typedef const void *(*H5PL_get_plugin_info_t)(void);
+
+#elif defined(H5_HAVE_WIN32_API)
+'''
+if text.count(old) != 1:
+    raise SystemExit(f"expected one HDF5 plugin platform branch, found {text.count(old)}")
+path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+path = Path(sys.argv[2])
+text = path.read_text(encoding="utf-8")
+mask_old = "static unsigned int H5PL_plugin_control_mask_g = H5PL_ALL_PLUGIN;"
+mask_new = r'''#if defined(__COSMOPOLITAN__)
+static unsigned int H5PL_plugin_control_mask_g = 0;
+#else
+static unsigned int H5PL_plugin_control_mask_g = H5PL_ALL_PLUGIN;
+#endif'''
+allow_old = "static bool H5PL_allow_plugins_g = true;"
+allow_new = r'''#if defined(__COSMOPOLITAN__)
+static bool H5PL_allow_plugins_g = false;
+#else
+static bool H5PL_allow_plugins_g = true;
+#endif'''
+for old, new, description in (
+    (mask_old, mask_new, "HDF5 plugin control mask"),
+    (allow_old, allow_new, "HDF5 plugin allow flag"),
+):
+    if text.count(old) != 1:
+        raise SystemExit(f"expected one {description}, found {text.count(old)}")
+    text = text.replace(old, new, 1)
+path.write_text(text, encoding="utf-8")
+PY
+printf 'OCTAVE_CORE_STAGE=hdf5-static-plugin-loader-disabled pass\n'
+(
+  cd "$hdf5_build_dir"
+  printf 'OCTAVE_CORE_STAGE=hdf5-configure begin\n'
+  CC="$compiler" CXX="$cxx_compiler" CFLAGS="-O2 -g0" \
+    CPPFLAGS="-I$zlib_prefix/include" LDFLAGS="-L$zlib_prefix/lib" \
+    "$hdf5_source_dir/configure" \
+      --prefix="$hdf5_prefix" \
+      --disable-shared \
+      --enable-static \
+      --disable-fortran \
+      --disable-cxx \
+      --disable-java \
+      --disable-hl \
+      --disable-tests \
+      --disable-tools \
+      --disable-threadsafe \
+      --disable-parallel \
+      --disable-subfiling-vfd \
+      --disable-direct-vfd \
+      --disable-mirror-vfd \
+      --disable-ros3-vfd \
+      --without-szlib \
+      --with-zlib="$zlib_prefix" \
+      --enable-deprecated-symbols \
+    > "$evidence_dir/hdf5-configure.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/hdf5-configure.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=hdf5-configure pass\n'
+  printf 'OCTAVE_CORE_STAGE=hdf5-build begin\n'
+  make -j"$jobs" > "$evidence_dir/hdf5-build.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/hdf5-build.txt" >&2; exit 1; }
+  make install > "$evidence_dir/hdf5-install.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/hdf5-install.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=hdf5-build pass\n'
+)
+hdf5_library="$hdf5_prefix/lib/libhdf5.a"
+if [[ ! -f "$hdf5_library" || ! -f "$hdf5_prefix/include/hdf5.h" ]]; then
+  echo "HDF5 static integration payload was not produced" >&2
+  exit 1
+fi
+if nm -u "$hdf5_library" | grep -Eq '[[:space:]](dlopen|dlsym|dlclose|dlerror)$'; then
+  echo "HDF5 static archive unexpectedly retains dynamic-loader references" >&2
+  nm -u "$hdf5_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
   exit 1
 fi
 
@@ -1586,13 +1707,13 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$hdf5_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$hdf5_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
-export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$pcre_prefix/lib"
+export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$hdf5_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
+export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$hdf5_prefix/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
@@ -1628,7 +1749,9 @@ configure_args=(
   "--with-z-includedir=$zlib_prefix/include"
   "--with-z-libdir=$zlib_prefix/lib"
   --without-bz2
-  --without-hdf5
+  "--with-hdf5=$hdf5_library"
+  "--with-hdf5-includedir=$hdf5_prefix/include"
+  "--with-hdf5-libdir=$hdf5_prefix/lib"
   "--with-fftw3=$fftw_library"
   "--with-fftw3-includedir=$fftw_prefix/include"
   "--with-fftw3-libdir=$fftw_prefix/lib"
@@ -1686,11 +1809,11 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 )
 
 {
-  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|FFTW3_LIBS|FFTW3F_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
+  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|FFTW3_LIBS|FFTW3F_LIBS|HDF5_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
-  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW)' \
+  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW|HAVE_HDF5)' \
     "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
@@ -1737,6 +1860,10 @@ grep -Fq "FFTW3_LIBS = $fftw_library" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified FFTW3 archive" >&2; exit 1; }
 grep -Fq "FFTW3F_LIBS = $fftwf_library" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified FFTW3F archive" >&2; exit 1; }
+grep -Eq '^#define HAVE_HDF5[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable HDF5" >&2; exit 1; }
+grep -Fq "HDF5_LIBS = $hdf5_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified HDF5 archive" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip' "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)' \
@@ -1972,6 +2099,16 @@ if ! printf '%s\n' "$fftw_output" | tr -d '\r' \
   exit 1
 fi
 
+hdf5_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); assert(isequal(q,[8,1,6;3,5,7;4,9,2])); unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")' 2>&1)"
+printf '%s\n' "$hdf5_output"
+if ! printf '%s\n' "$hdf5_output" | tr -d '\r' \
+    | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass'; then
+  echo "unexpected octave-cli HDF5 probe output" >&2
+  exit 1
+fi
+
 script_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -2031,6 +2168,9 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'fftw_source_sha256=%s\n' "$fftw_sha256"
   printf 'fftw_library_sha256=%s\n' "$(sha256sum "$fftw_library" | awk '{print $1}')"
   printf 'fftwf_library_sha256=%s\n' "$(sha256sum "$fftwf_library" | awk '{print $1}')"
+  printf 'hdf5_version=%s\n' "$hdf5_version"
+  printf 'hdf5_source_sha256=%s\n' "$hdf5_sha256"
+  printf 'hdf5_library_sha256=%s\n' "$(sha256sum "$hdf5_library" | awk '{print $1}')"
   printf 'rapidjson_version=%s\n' "$rapidjson_version"
   printf 'rapidjson_source_sha256=%s\n' "$rapidjson_sha256"
   printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
@@ -2067,6 +2207,7 @@ printf '%s\n' "$linux_output" > "$evidence_dir/octave-linux-run.txt"
 printf '%s\n' "$blas_output" > "$evidence_dir/octave-linux-blas-run.txt"
 printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-run.txt"
 printf '%s\n' "$fftw_output" > "$evidence_dir/octave-linux-fftw-run.txt"
+printf '%s\n' "$hdf5_output" > "$evidence_dir/octave-linux-hdf5-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
 printf '%s\n' "$contract_output" > "$evidence_dir/octave-linux-runtime-contract.txt"
 printf '%s\n' "$static_dld_output" > "$evidence_dir/octave-linux-static-dld-run.txt"
