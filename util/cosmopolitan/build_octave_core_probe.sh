@@ -30,6 +30,10 @@ pcre_build_dir="$work_dir/pcre2-build"
 pcre_prefix="$work_dir/pcre2-prefix"
 zlib_source_dir="$work_dir/zlib-source"
 zlib_prefix="$work_dir/zlib-prefix"
+fftw_source_dir="$work_dir/fftw-source"
+fftw_double_build_dir="$work_dir/fftw-double-build"
+fftw_float_build_dir="$work_dir/fftw-float-build"
+fftw_prefix="$work_dir/fftw-prefix"
 rapidjson_source_dir="$work_dir/rapidjson-source"
 fast_float_source_dir="$work_dir/fast-float-source"
 octave_source_dir="$work_dir/octave-source"
@@ -48,7 +52,8 @@ jobs=2
 
 rm -rf "$download_dir" "$pcre_source_dir" \
   "$pcre_build_dir" "$pcre_prefix" "$zlib_source_dir" "$zlib_prefix" \
-  "$rapidjson_source_dir" "$fast_float_source_dir" "$octave_source_dir" \
+  "$fftw_source_dir" "$fftw_double_build_dir" "$fftw_float_build_dir" \
+  "$fftw_prefix" "$rapidjson_source_dir" "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   rm -rf "$toolchain_dir"
@@ -282,6 +287,60 @@ tar -xzf "$zlib_download" -C "$zlib_source_dir" --strip-components=1
 zlib_library="$zlib_prefix/lib/libz.a"
 if [[ ! -f "$zlib_library" || ! -f "$zlib_prefix/include/zlib.h" ]]; then
   echo "zlib static integration payload was not produced" >&2
+  exit 1
+fi
+
+fftw_lock_line="$(
+  awk -F '\t' '
+    $1 == "fftw" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r fftw_name fftw_version fftw_archive fftw_sha256 fftw_url <<<"$fftw_lock_line"
+fftw_download="$download_dir/$fftw_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$fftw_download" "$fftw_url"
+printf '%s  %s\n' "$fftw_sha256" "$fftw_download" | sha256sum --check --strict
+mkdir -p "$fftw_source_dir" "$fftw_double_build_dir" "$fftw_float_build_dir" "$fftw_prefix"
+tar -xzf "$fftw_download" -C "$fftw_source_dir" --strip-components=1
+
+build_fftw_variant() {
+  local variant="$1"
+  local build_dir="$2"
+  shift 2
+  (
+    cd "$build_dir"
+    printf 'OCTAVE_CORE_STAGE=fftw-%s-configure begin\n' "$variant"
+    CC="$compiler" CFLAGS="-O2 -g0" \
+      "$fftw_source_dir/configure" \
+        --prefix="$fftw_prefix" \
+        --disable-shared \
+        --enable-static \
+        --disable-threads \
+        --disable-openmp \
+        --disable-mpi \
+        --disable-fortran \
+        --enable-sse2 \
+        "$@" \
+      > "$evidence_dir/fftw-$variant-configure.txt" 2>&1 \
+      || { tail -n 200 "$evidence_dir/fftw-$variant-configure.txt" >&2; exit 1; }
+    printf 'OCTAVE_CORE_STAGE=fftw-%s-configure pass\n' "$variant"
+    printf 'OCTAVE_CORE_STAGE=fftw-%s-build begin\n' "$variant"
+    make -j"$jobs" > "$evidence_dir/fftw-$variant-build.txt" 2>&1 \
+      || { tail -n 200 "$evidence_dir/fftw-$variant-build.txt" >&2; exit 1; }
+    make install > "$evidence_dir/fftw-$variant-install.txt" 2>&1 \
+      || { tail -n 200 "$evidence_dir/fftw-$variant-install.txt" >&2; exit 1; }
+    printf 'OCTAVE_CORE_STAGE=fftw-%s-build pass\n' "$variant"
+  )
+}
+
+build_fftw_variant double "$fftw_double_build_dir"
+build_fftw_variant float "$fftw_float_build_dir" --enable-float
+
+fftw_library="$fftw_prefix/lib/libfftw3.a"
+fftwf_library="$fftw_prefix/lib/libfftw3f.a"
+if [[ ! -f "$fftw_library" || ! -f "$fftwf_library" \
+    || ! -f "$fftw_prefix/include/fftw3.h" ]]; then
+  echo "FFTW static integration payload was not produced" >&2
   exit 1
 fi
 
@@ -1527,13 +1586,13 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
-export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$pcre_prefix/lib"
+export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
+export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
@@ -1570,8 +1629,13 @@ configure_args=(
   "--with-z-libdir=$zlib_prefix/lib"
   --without-bz2
   --without-hdf5
-  --without-fftw3
-  --without-fftw3f
+  "--with-fftw3=$fftw_library"
+  "--with-fftw3-includedir=$fftw_prefix/include"
+  "--with-fftw3-libdir=$fftw_prefix/lib"
+  "--with-fftw3f=$fftwf_library"
+  "--with-fftw3f-includedir=$fftw_prefix/include"
+  "--with-fftw3f-libdir=$fftw_prefix/lib"
+  --disable-fftw-threads
   --without-glpk
   --without-curl
   --without-sndfile
@@ -1622,11 +1686,11 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 )
 
 {
-  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
+  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|FFTW3_LIBS|FFTW3F_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
-  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK)' \
+  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW)' \
     "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
@@ -1663,6 +1727,16 @@ grep -Eq '^#define HAVE_ARPACK[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable ARPACK" >&2; exit 1; }
 grep -Fq "ARPACK_LIBS = $arpack_library" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified ARPACK archive" >&2; exit 1; }
+grep -Eq '^#define HAVE_FFTW3[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable FFTW3" >&2; exit 1; }
+grep -Eq '^#define HAVE_FFTW3F[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable FFTW3F" >&2; exit 1; }
+grep -Eq '^#define HAVE_FFTW[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable the combined FFTW backend" >&2; exit 1; }
+grep -Fq "FFTW3_LIBS = $fftw_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified FFTW3 archive" >&2; exit 1; }
+grep -Fq "FFTW3F_LIBS = $fftwf_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified FFTW3F archive" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip' "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)' \
@@ -1888,6 +1962,16 @@ if ! printf '%s\n' "$f2c_builtin_output" | tr -d '\r' | grep -qx '1'; then
   exit 1
 fi
 
+fftw_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); assert(norm(f-expected,Inf)<1e-12); fs=fft(single([1,2,3,4])); assert(norm(double(fs)-expected,Inf)<1e-5); disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")' 2>&1)"
+printf '%s\n' "$fftw_output"
+if ! printf '%s\n' "$fftw_output" | tr -d '\r' \
+    | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass'; then
+  echo "unexpected octave-cli FFTW probe output" >&2
+  exit 1
+fi
+
 script_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -1943,6 +2027,10 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'zlib_version=%s\n' "$zlib_version"
   printf 'zlib_source_sha256=%s\n' "$zlib_sha256"
   printf 'zlib_library_sha256=%s\n' "$(sha256sum "$zlib_library" | awk '{print $1}')"
+  printf 'fftw_version=%s\n' "$fftw_version"
+  printf 'fftw_source_sha256=%s\n' "$fftw_sha256"
+  printf 'fftw_library_sha256=%s\n' "$(sha256sum "$fftw_library" | awk '{print $1}')"
+  printf 'fftwf_library_sha256=%s\n' "$(sha256sum "$fftwf_library" | awk '{print $1}')"
   printf 'rapidjson_version=%s\n' "$rapidjson_version"
   printf 'rapidjson_source_sha256=%s\n' "$rapidjson_sha256"
   printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
@@ -1978,6 +2066,7 @@ file "$linked_executable" "$ape_executable" > "$evidence_dir/octave-file.txt"
 printf '%s\n' "$linux_output" > "$evidence_dir/octave-linux-run.txt"
 printf '%s\n' "$blas_output" > "$evidence_dir/octave-linux-blas-run.txt"
 printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-run.txt"
+printf '%s\n' "$fftw_output" > "$evidence_dir/octave-linux-fftw-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
 printf '%s\n' "$contract_output" > "$evidence_dir/octave-linux-runtime-contract.txt"
 printf '%s\n' "$static_dld_output" > "$evidence_dir/octave-linux-static-dld-run.txt"

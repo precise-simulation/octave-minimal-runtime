@@ -567,6 +567,9 @@ jobs:
           run_probe "Octave bundled-Fortran" "1" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)'
+          run_probe "Octave FFTW" "OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); assert(norm(f-expected,Inf)<1e-12); fs=fft(single([1,2,3,4])); assert(norm(double(fs)-expected,Inf)<1e-5); disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")'
           (
             cd "$out"
             run_probe "Octave .m script" "OCTAVE_M_SCRIPT=pass" \
@@ -674,6 +677,12 @@ jobs:
           $f2cOutput | ForEach-Object { Write-Host $_ }
           if (-not ($f2cOutput | Where-Object { ([string] $_).Trim() -eq '1' })) {
             throw "Unexpected Octave bundled-Fortran output: $($f2cOutput -join ' | ')"
+          }
+
+          $fftwOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); assert(norm(f-expected,Inf)<1e-12); fs=fft(single([1,2,3,4])); assert(norm(double(fs)-expected,Inf)<1e-5); disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")' 2>&1)
+          $fftwOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($fftwOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass' })) {
+            throw "Unexpected Octave FFTW output: $($fftwOutput -join ' | ')"
           }
 
           Set-Location -LiteralPath $out
