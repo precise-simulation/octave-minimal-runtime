@@ -319,6 +319,7 @@ jobs:
 
   run-arpack-windows:
     needs: arpack-probe
+    if: ${{ always() && needs.arpack-probe.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 10
 
@@ -472,18 +473,23 @@ jobs:
           script_checksum_file="$script.sha256"
           contract="$out/featool_runtime_contract.m"
           contract_checksum_file="$contract.sha256"
+          eigs_script="$out/eigs.m"
+          eigs_checksum_file="$eigs_script.sha256"
 
           expected="$(awk '{ print $1; exit }' "$checksum_file")"
           expected_script="$(awk '{ print $1; exit }' "$script_checksum_file")"
           expected_contract="$(awk '{ print $1; exit }' "$contract_checksum_file")"
+          expected_eigs="$(awk '{ print $1; exit }' "$eigs_checksum_file")"
           if command -v sha256sum >/dev/null 2>&1; then
             actual="$(sha256sum "$ape" | awk '{ print $1 }')"
             actual_script="$(sha256sum "$script" | awk '{ print $1 }')"
             actual_contract="$(sha256sum "$contract" | awk '{ print $1 }')"
+            actual_eigs="$(sha256sum "$eigs_script" | awk '{ print $1 }')"
           else
             actual="$(shasum -a 256 "$ape" | awk '{ print $1 }')"
             actual_script="$(shasum -a 256 "$script" | awk '{ print $1 }')"
             actual_contract="$(shasum -a 256 "$contract" | awk '{ print $1 }')"
+            actual_eigs="$(shasum -a 256 "$eigs_script" | awk '{ print $1 }')"
           fi
 
           if [[ "$actual" != "$expected" ]]; then
@@ -496,6 +502,10 @@ jobs:
           fi
           if [[ "$actual_contract" != "$expected_contract" ]]; then
             echo "Octave runtime contract SHA-256 mismatch: expected $expected_contract, got $actual_contract" >&2
+            exit 1
+          fi
+          if [[ "$actual_eigs" != "$expected_eigs" ]]; then
+            echo "Octave eigs.m SHA-256 mismatch: expected $expected_eigs, got $actual_eigs" >&2
             exit 1
           fi
 
@@ -596,6 +606,8 @@ jobs:
           $scriptChecksumFile = $script + '.sha256'
           $contract = Join-Path $out 'featool_runtime_contract.m'
           $contractChecksumFile = $contract + '.sha256'
+          $eigsScript = Join-Path $out 'eigs.m'
+          $eigsChecksumFile = $eigsScript + '.sha256'
           $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
           $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) {
@@ -612,6 +624,12 @@ jobs:
           $actualContract = (Get-FileHash -LiteralPath $contract -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualContract -ne $expectedContract) {
             throw "Octave runtime contract SHA-256 mismatch: expected $expectedContract, got $actualContract"
+          }
+
+          $expectedEigs = ((Get-Content -LiteralPath $eigsChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualEigs = (Get-FileHash -LiteralPath $eigsScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualEigs -ne $expectedEigs) {
+            throw "Octave eigs.m SHA-256 mismatch: expected $expectedEigs, got $actualEigs"
           }
 
           $env:OCTAVE_HOME = ''

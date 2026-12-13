@@ -1551,6 +1551,8 @@ script_probe="$output_dir/octave-m-script-probe.m"
 printf '%s\n' 'disp ("OCTAVE_M_SCRIPT=pass");' > "$script_probe"
 contract_probe="$output_dir/featool_runtime_contract.m"
 cp "$repo_root/test/featool_runtime_contract.m" "$contract_probe"
+eigs_script="$output_dir/eigs.m"
+cp "$octave_source_dir/scripts/sparse/eigs.m" "$eigs_script"
 
 linux_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
@@ -1607,6 +1609,7 @@ fi
 sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
 sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
+sha256sum "$eigs_script" > "$output_dir/eigs.m.sha256"
 
 {
   printf 'octave_version=%s\n' "$OCTAVE_VERSION"
@@ -1632,6 +1635,7 @@ sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'contract_probe_sha256=%s\n' "$(sha256sum "$contract_probe" | awk '{print $1}')"
+  printf 'eigs_script_sha256=%s\n' "$(sha256sum "$eigs_script" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'libcxx_gcc_forced_inline_fallback=disabled-for-static-build\n'
