@@ -571,6 +571,18 @@ if ! wait "$smoke_pid"; then
 fi
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke pass\n'
 
+printf 'OCTAVE_CORE_STAGE=octave-built-sources begin\n'
+if ! make -C "$octave_build_dir" -j"$jobs" -f Makefile -f - cosmo-built-sources \
+    > "$evidence_dir/octave-built-sources.txt" 2>&1 <<'MAKE'; then
+.PHONY: cosmo-built-sources
+cosmo-built-sources: $(BUILT_SOURCES)
+MAKE
+  tail -n 400 "$evidence_dir/octave-built-sources.txt" >&2
+  exit 1
+fi
+cat "$evidence_dir/octave-built-sources.txt"
+printf 'OCTAVE_CORE_STAGE=octave-built-sources pass\n'
+
 printf 'OCTAVE_CORE_STAGE=octave-build begin\n'
 if ! make -C "$octave_build_dir" -j"$jobs" src/octave-cli 2>&1 \
     | tee "$evidence_dir/octave-build.txt"; then

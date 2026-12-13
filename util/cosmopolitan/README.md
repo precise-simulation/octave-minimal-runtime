@@ -163,9 +163,14 @@ core build now uses a small generated F77 wrapper that resets `CC` to the pinned
 Cosmopolitan C compiler before executing the qualified `fort77` driver. Octave's
 normal `-O2` bundled-Fortran profile is retained.
 
-The core probe intentionally invokes only `make src/octave-cli`. It does not run
-Octave's top-level `all` or install targets because those still build the normal
-`.oct` DLD module set. File-based `.oct`/MEX loading remains unsupported; Octave
+The core probe intentionally avoids Octave's top-level `all` and install targets
+because those still build the normal `.oct` DLD module set. Automake only
+guarantees `BUILT_SOURCES` before the normal `all` target, so the probe first
+adds an in-memory make rule whose sole prerequisites are `$(BUILT_SOURCES)` and
+builds that prerequisite set. It then invokes `make src/octave-cli`. This
+generates `octave-config.h`, libgnu, parser headers, and the other normal build
+prerequisites without entering the DLD module set. File-based `.oct`/MEX loading
+remains unsupported; Octave
 already has a runtime error path for builds without a loader API.
 
 The runtime checks use `--no-init-file --no-site-file --no-init-path` with
