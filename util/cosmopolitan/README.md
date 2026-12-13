@@ -160,8 +160,10 @@ invokes the compiler command, while `fort77` uses `CC` to choose the C compiler
 for f2c's translated output. The result was recursive `fort77` invocation on
 the generated `.c` file until the hosted job was terminated with exit 143. The
 core build now uses a small generated F77 wrapper that resets `CC` to the pinned
-Cosmopolitan C compiler before executing the qualified `fort77` driver. Octave's
-normal `-O2` bundled-Fortran profile is retained.
+Cosmopolitan C compiler before executing the qualified `fort77` driver. That C
+backend also adds `-fcommon`, matching the tentative-definition semantics that
+f2c-generated COMMON blocks expect. Octave's normal `-O2` bundled-Fortran
+profile is retained.
 
 Octave's vendored gnulib also needs one Cosmopolitan platform recognition
 change. Cosmopolitan 5.0.0 provides `langinfo.h`, `NL_LOCALE_NAME`, and
@@ -179,6 +181,14 @@ empty for this fully static build. Hidden visibility and libc++'s ABI tag remain
 in place, while the pinned static libc++ archive supplies explicit
 instantiations. C, C++, and translated Fortran remain on the supported x86-only
 Cosmopolitan GCC wrappers at `-O2`.
+
+Two small Octave source adjustments are needed only when the normally separate
+libraries are folded into one static CLI. `oct-convn.h` defines `convert_enum`
+in a header without `inline`, so both `liboctave.a` and `liboctinterp.a` provide
+the same symbol at final link; the PoC marks that header function `inline`.
+Cosmopolitan 5.0.0 also lacks the `erfcf` symbol referenced by Octave's float
+wrapper, so that wrapper evaluates the available double `std::erfc` and casts
+the result back to `float`.
 
 The core probe intentionally avoids Octave's top-level `all` and install targets
 because those still build the normal `.oct` DLD module set. Automake only
