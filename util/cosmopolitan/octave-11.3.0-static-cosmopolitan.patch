@@ -76,17 +76,15 @@
 @@ -30,2 +30,6 @@
  #include <sys/types.h>
 +#if defined (__COSMOPOLITAN__)
-+#  include <sys/utsname.h>
++#  include "libc/dce.h"
 +#endif
 +
  #include <signal.h>
-@@ -193,3 +197,14 @@ octave_create_interrupt_watcher_thread (octave_sig_handler *handler)
+@@ -193,3 +197,12 @@ octave_create_interrupt_watcher_thread (octave_sig_handler *handler)
  {
  #if ! defined (__WIN32__)
 +#if defined (__COSMOPOLITAN__)
-+  struct utsname host_info;
-+
-+  if (uname (&host_info) == 0 && strcmp (host_info.sysname, "Darwin") == 0)
++  if (IsXnu ())
 +    {
 +      octave_unblock_async_signals ();
 +      octave_unused_parameter (handler);
