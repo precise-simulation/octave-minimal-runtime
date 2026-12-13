@@ -2163,9 +2163,9 @@ grep -Eq '^#define HAVE_CURL[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable curl" >&2; exit 1; }
 grep -Fq "CURL_LIBS = $curl_library $openssl_ssl_library $openssl_crypto_library $zlib_library -pthread" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified curl archive" >&2; exit 1; }
-grep -F 'LIBOCTINTERP_LINK_DEPS =' "$octave_build_dir/Makefile" | grep -Fq "$qhull_library -lm" \
+grep -Fq "LIBOCTINTERP_LINK_DEPS = $qhull_library -lm" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not propagate Qhull into liboctinterp link dependencies" >&2; exit 1; }
-grep -F 'OCTAVE_LINK_DEPS =' "$octave_build_dir/Makefile" | grep -Fq "$qhull_library -lm" \
+grep -Fq "OCTAVE_LINK_DEPS = $qhull_library -lm" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not propagate Qhull into final Octave link dependencies" >&2; exit 1; }
 grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__' "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
