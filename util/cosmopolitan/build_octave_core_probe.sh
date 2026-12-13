@@ -471,7 +471,7 @@ if [[ ! -f "$hdf5_library" || ! -f "$hdf5_prefix/include/hdf5.h" ]]; then
   echo "HDF5 static integration payload was not produced" >&2
   exit 1
 fi
-if nm -u "$hdf5_library" | grep -Eq '[[:space:]](dlopen|dlsym|dlclose|dlerror)$'; then
+if nm -u "$hdf5_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >/dev/null; then
   echo "HDF5 static archive unexpectedly retains dynamic-loader references" >&2
   nm -u "$hdf5_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
   exit 1
@@ -511,7 +511,7 @@ if [[ ! -f "$qhull_library" \
   echo "Qhull static integration payload was not produced" >&2
   exit 1
 fi
-if ! nm -g --defined-only "$qhull_library" | grep -Eq '[[:space:]]qh_qhull$'; then
+if ! nm -g --defined-only "$qhull_library" | grep -E '[[:space:]]qh_qhull$' >/dev/null; then
   echo "Qhull static archive did not export qh_qhull" >&2
   exit 1
 fi
@@ -603,7 +603,7 @@ if [[ ! -f "$openssl_ssl_library" || ! -f "$openssl_crypto_library" \
   exit 1
 fi
 if nm -u "$openssl_ssl_library" "$openssl_crypto_library" \
-    | grep -Eq '[[:space:]](dlopen|dlsym|dlclose|dlerror)$'; then
+    | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >/dev/null; then
   echo "OpenSSL static archives unexpectedly retain dynamic-loader references" >&2
   nm -u "$openssl_ssl_library" "$openssl_crypto_library" \
     | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
@@ -686,7 +686,7 @@ if [[ ! -f "$curl_library" || ! -f "$curl_prefix/include/curl/curl.h" ]]; then
   echo "curl static integration payload was not produced" >&2
   exit 1
 fi
-if nm -u "$curl_library" | grep -Eq '[[:space:]](dlopen|dlsym|dlclose|dlerror)$'; then
+if nm -u "$curl_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >/dev/null; then
   echo "curl static archive unexpectedly retains dynamic-loader references" >&2
   nm -u "$curl_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
   exit 1
@@ -2117,7 +2117,8 @@ grep -Fq "FLIBS = $libf2c -lm" "$octave_build_dir/Makefile" \
 grep -Eq '^X11_LIBS[[:space:]]*=[[:space:]]*$' "$octave_build_dir/Makefile" \
   || { echo "Octave configure unexpectedly retained X11 link dependencies" >&2; exit 1; }
 if grep -E '^(GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
-    "$octave_build_dir/Makefile" | grep -Eq '(^|[[:space:]])-L/usr|/usr/(lib|local)|\.so([[:space:]]|$)|-lX(11|ext)'; then
+    "$octave_build_dir/Makefile" \
+    | grep -E '(^|[[:space:]])-L/usr|/usr/(lib|local)|\.so([[:space:]]|$)|-lX(11|ext)' >/dev/null; then
   echo "Octave configure leaked host library paths into the static target link" >&2
   grep -E '^(GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
     "$octave_build_dir/Makefile" >&2
