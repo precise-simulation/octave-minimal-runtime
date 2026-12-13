@@ -140,8 +140,18 @@ through the generated `libtool --tag=F77` driver before starting the full core
 build. This makes a libtool/f2c integration failure a distinct CI boundary
 instead of burying it among hundreds of later compilation units. The smoke
 command streams its libtool output, emits a heartbeat every 20 seconds, and has
-an explicit three-minute timeout. Hosted runners previously terminated this
+an explicit 90-second timeout. Hosted runners previously terminated this
 otherwise silent step with exit 143 before it could produce a diagnostic.
+
+The hosted runner showed that translating `d1mach.f` with the qualified host
+`f2c` is fast, while compiling the translated C through Cosmopolitan's GCC can
+stall under the optimized `fort77` profile. The PoC therefore uses
+`-O0 -fnofast-math` for Octave's bundled Fortran sources while the C and C++
+interpreter remain at `-O2`. Before the libtool smoke test, the script now runs
+the `f2c` translation and Cosmopolitan C compilation as separate bounded steps
+and records both diagnostics. This keeps an optimizer/toolchain issue from
+appearing as an opaque Fortran-driver hang and is intentionally conservative
+until the static interpreter is proven to run.
 
 The core probe intentionally invokes only `make src/octave-cli`. It does not run
 Octave's top-level `all` or install targets because those still build the normal
