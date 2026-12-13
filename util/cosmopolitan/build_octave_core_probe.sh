@@ -2290,43 +2290,63 @@ cp "$octave_source_dir/scripts/geometry/delaunayn.m" "$delaunayn_script"
 numerical_parity_probe="$output_dir/cosmopolitan_numerical_runtime.m"
 cat > "$numerical_parity_probe" <<'M'
 function cosmopolitan_numerical_runtime ()
-  assert (strcmp (OCTAVE_VERSION, "11.3.0"));
+  if (! strcmp (OCTAVE_VERSION, "11.3.0"))
+    error ("unexpected Octave version");
+  endif
 
   A = sparse ([4, -1; -1, 4]);
   b = [1; 2];
   x = A \ b;
-  assert (norm (A * x - b) < 1e-12);
+  if (norm (A * x - b) >= 1e-12)
+    error ("sparse solve parity failed");
+  endif
 
   e = eigs (sparse (diag (1:5)), 1);
-  assert (abs (e - 5) < 1e-8);
+  if (abs (e - 5) >= 1e-8)
+    error ("eigs parity failed");
+  endif
 
   f = fft ([1, 2, 3, 4]);
-  assert (numel (f) == 4);
+  if (numel (f) != 4 || norm (f - [10, -2+2i, -2, -2-2i], Inf) >= 1e-12)
+    error ("FFT parity failed");
+  endif
 
   p = [0, 0; 1, 0; 0, 1; 1, 1];
   k = convhull (p(:,1), p(:,2));
-  assert (numel (k) >= 4);
+  if (numel (k) < 4)
+    error ("convhull parity failed");
+  endif
   t = delaunay (p(:,1), p(:,2));
-  assert (rows (t) >= 2);
+  if (rows (t) < 2)
+    error ("delaunay parity failed");
+  endif
 
   fn = [tempname(), ".h5"];
   q = [8, 1, 6; 3, 5, 7; 4, 9, 2];
   save ("-hdf5", fn, "q");
   clear q;
   load (fn);
-  assert (isequal (q, [8, 1, 6; 3, 5, 7; 4, 9, 2]));
+  if (norm (q - [8, 1, 6; 3, 5, 7; 4, 9, 2], Inf) != 0)
+    error ("HDF5 parity failed");
+  endif
   unlink (fn);
 
   fn = tempname ();
   fid = fopen (fn, "w");
-  assert (fid >= 0);
+  if (fid < 0)
+    error ("unable to create curl file URL probe input");
+  endif
   fputs (fid, "curl-ok");
   fclose (fid);
   txt = urlread (["file://" fn]);
   unlink (fn);
-  assert (strcmp (strtrim (txt), "curl-ok"));
+  if (! strcmp (txt, "curl-ok"))
+    error ("curl file URL parity failed");
+  endif
 
-  assert (! isempty (jsonencode (struct ("a", 1))));
+  if (isempty (jsonencode (struct ("a", 1))))
+    error ("JSON parity failed");
+  endif
   disp ("COSMOPOLITAN_NUMERICAL_RUNTIME=pass");
 endfunction
 M
@@ -2451,7 +2471,7 @@ import sys
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b"https-ok\n"
+        body = b"https-ok"
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(body)))
@@ -2505,7 +2525,7 @@ fi
 
 fftw_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
-  --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); assert(norm(f-expected,Inf)<1e-12); fs=fft(single([1,2,3,4])); assert(norm(double(fs)-expected,Inf)<1e-5); disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")' 2>&1)"
+  --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); if (norm(f-expected,Inf)>=1e-12); error("FFTW double probe failed"); endif; fs=fft(single([1,2,3,4])); if (norm(double(fs)-expected,Inf)>=1e-5); error("FFTW single probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")' 2>&1)"
 printf '%s\n' "$fftw_output"
 if ! printf '%s\n' "$fftw_output" | tr -d '\r' \
     | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass'; then
@@ -2515,7 +2535,7 @@ fi
 
 hdf5_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
-  --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); assert(isequal(q,[8,1,6;3,5,7;4,9,2])); unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")' 2>&1)"
+  --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error("HDF5 roundtrip probe failed"); endif; unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")' 2>&1)"
 printf '%s\n' "$hdf5_output"
 if ! printf '%s\n' "$hdf5_output" | tr -d '\r' \
     | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass'; then
@@ -2525,7 +2545,7 @@ fi
 
 qhull_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
-  --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); assert(rows(k)>=4); t=__delaunayn__(p); assert(rows(t)>=2); disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)"
+  --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error("Qhull hull probe failed"); endif; t=__delaunayn__(p); if (rows(t)<2); error("Qhull triangulation probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)"
 printf '%s\n' "$qhull_output"
 if ! printf '%s\n' "$qhull_output" | tr -d '\r' \
     | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass'; then
@@ -2535,7 +2555,7 @@ fi
 
 curl_file_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
-  --eval 'fn=tempname(); fid=fopen(fn,"w"); assert(fid>=0); fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); assert(strcmp(strtrim(txt),"curl-ok")); disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")' 2>&1)"
+  --eval 'fn=tempname(); fid=fopen(fn,"w"); if (fid<0); error("curl file probe input failed"); endif; fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); if (! strcmp(txt,"curl-ok")); error("curl file URL probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")' 2>&1)"
 printf '%s\n' "$curl_file_output"
 if ! printf '%s\n' "$curl_file_output" | tr -d '\r' \
     | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass'; then
@@ -2574,7 +2594,7 @@ set +e
 https_output="$(CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
-  --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)"
+  --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)"
 https_status=$?
 set -e
 printf '%s\n' "$https_output"
@@ -2591,7 +2611,7 @@ set +e
 CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
-  --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
+  --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
   > "$https_trace_file" 2>&1
 https_trace_status=$?
 set -e

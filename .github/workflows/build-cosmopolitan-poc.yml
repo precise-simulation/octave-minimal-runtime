@@ -611,16 +611,16 @@ jobs:
             --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)'
           run_probe "Octave FFTW" "OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
-            --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); assert(norm(f-expected,Inf)<1e-12); fs=fft(single([1,2,3,4])); assert(norm(double(fs)-expected,Inf)<1e-5); disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")'
+            --eval "expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); if (norm(f-expected,Inf)>=1e-12); error('FFTW double probe failed'); endif; fs=fft(single([1,2,3,4])); if (norm(double(fs)-expected,Inf)>=1e-5); error('FFTW single probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass')"
           run_probe "Octave HDF5" "OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
-            --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); assert(isequal(q,[8,1,6;3,5,7;4,9,2])); unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")'
+            --eval "fn=[tempname() '.h5']; q=[8,1,6;3,5,7;4,9,2]; save('-hdf5',fn,'q'); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error('HDF5 roundtrip probe failed'); endif; unlink(fn); disp('OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass')"
           run_probe "Octave Qhull" "OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
-            --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); assert(rows(k)>=4); t=__delaunayn__(p); assert(rows(t)>=2); disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")'
+            --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')"
           run_probe "Octave curl file URL" "OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
-            --eval 'fn=tempname(); fid=fopen(fn,"w"); assert(fid>=0); fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); assert(strcmp(strtrim(txt),"curl-ok")); disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")'
+            --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')"
 
           tls_dir="$out/tls-probe"
           tls_port_file="$RUNNER_TEMP/cosmopolitan-octave-tls-${{ matrix.target }}.port"
@@ -655,11 +655,11 @@ jobs:
           export CURLOPT_CAINFO="$tls_dir/ca.crt"
           run_probe "Octave curl HTTPS" "OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
-            --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')"
+            --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')"
           https_trace="$RUNNER_TEMP/cosmopolitan-octave-https-${{ matrix.target }}.trace"
           set +e
           "$ape" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
-            --eval "txt=urlread('https://localhost:$tls_port/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
+            --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
             > "$https_trace" 2>&1
           https_trace_status=$?
           set -e
@@ -843,25 +843,25 @@ jobs:
             throw "Unexpected Octave bundled-Fortran output: $($f2cOutput -join ' | ')"
           }
 
-          $fftwOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); assert(norm(f-expected,Inf)<1e-12); fs=fft(single([1,2,3,4])); assert(norm(double(fs)-expected,Inf)<1e-5); disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")' 2>&1)
+          $fftwOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); if (norm(f-expected,Inf)>=1e-12); error('FFTW double probe failed'); endif; fs=fft(single([1,2,3,4])); if (norm(double(fs)-expected,Inf)>=1e-5); error('FFTW single probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass')" 2>&1)
           $fftwOutput | ForEach-Object { Write-Host $_ }
           if (-not ($fftwOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass' })) {
             throw "Unexpected Octave FFTW output: $($fftwOutput -join ' | ')"
           }
 
-          $hdf5Output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); assert(isequal(q,[8,1,6;3,5,7;4,9,2])); unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")' 2>&1)
+          $hdf5Output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "fn=[tempname() '.h5']; q=[8,1,6;3,5,7;4,9,2]; save('-hdf5',fn,'q'); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error('HDF5 roundtrip probe failed'); endif; unlink(fn); disp('OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass')" 2>&1)
           $hdf5Output | ForEach-Object { Write-Host $_ }
           if (-not ($hdf5Output | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass' })) {
             throw "Unexpected Octave HDF5 output: $($hdf5Output -join ' | ')"
           }
 
-          $qhullOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); assert(rows(k)>=4); t=__delaunayn__(p); assert(rows(t)>=2); disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)
+          $qhullOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')" 2>&1)
           $qhullOutput | ForEach-Object { Write-Host $_ }
           if (-not ($qhullOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass' })) {
             throw "Unexpected Octave Qhull output: $($qhullOutput -join ' | ')"
           }
 
-          $curlFileOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'fn=tempname(); fid=fopen(fn,"w"); assert(fid>=0); fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); assert(strcmp(strtrim(txt),"curl-ok")); disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")' 2>&1)
+          $curlFileOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')" 2>&1)
           $curlFileOutput | ForEach-Object { Write-Host $_ }
           if (-not ($curlFileOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass' })) {
             throw "Unexpected Octave curl file URL output: $($curlFileOutput -join ' | ')"
@@ -902,14 +902,14 @@ jobs:
             }
             $tlsPort = (Get-Content -LiteralPath $tlsPortFile -Raw).Trim()
             $env:CURLOPT_CAINFO = $caCert.Replace('\', '/')
-            $httpsOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
+            $httpsOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
             $httpsOutput | ForEach-Object { Write-Host $_ }
             if (-not ($httpsOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
               throw "Unexpected Octave curl HTTPS output: $($httpsOutput -join ' | ')"
             }
 
             $httpsTraceFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-https-windows.trace'
-            $httpsTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); assert(strcmp(strtrim(txt),'https-ok')); disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
+            $httpsTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
             $httpsTraceOutput | Set-Content -LiteralPath $httpsTraceFile -Encoding utf8
             if (-not ($httpsTraceOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
               $httpsTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
