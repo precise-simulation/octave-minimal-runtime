@@ -25,6 +25,8 @@ mex_source=""
 curl_prefix=""
 fft_backend="fftw"
 jobs="${NUMBER_OF_PROCESSORS:-2}"
+stock_curl_la=""
+stock_curl_la_hidden=""
 if [[ "$jobs" =~ ^[0-9]+$ ]] && (( jobs > 4 )); then
   jobs=4
 fi
@@ -199,6 +201,10 @@ if [[ -n "$curl_prefix" ]]; then
     printf 'error: private libcurl pkg-config metadata is missing: %s\n' "$curl_prefix/lib/pkgconfig/libcurl.pc" >&2
     exit 1
   fi
+  if [[ ! -f "$curl_prefix/lib/libcurl.la" ]]; then
+    printf 'error: private libcurl libtool metadata is missing: %s\n' "$curl_prefix/lib/libcurl.la" >&2
+    exit 1
+  fi
   export PKG_CONFIG_PATH="$curl_prefix/lib/pkgconfig:$PKG_CONFIG_PATH"
   export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
   export CURL_CPPFLAGS="-I$curl_prefix/include"
@@ -210,6 +216,30 @@ if [[ -n "$curl_prefix" ]]; then
     printf 'error: pkg-config selected libcurl outside the private prefix: %s\n' "$curl_pkg_prefix" >&2
     exit 1
   fi
+
+  # Octave's generated libtool link adds GNULIB -L/mingw64/lib flags before
+  # CURL_LDFLAGS.  If the pinned sysroot's stock libcurl.la remains visible,
+  # libtool expands that archive before considering the private Schannel
+  # provider even though configure selected the private prefix.  This toolchain
+  # extraction is disposable, so hide only the stock curl libtool archive for
+  # the duration of the source build and restore it on every exit path.
+  stock_curl_la="/mingw64/lib/libcurl.la"
+  stock_curl_la_hidden="/mingw64/lib/libcurl.la.featool-stock"
+  if [[ ! -f "$stock_curl_la" ]]; then
+    printf 'error: pinned sysroot stock libcurl archive is missing: %s\n' "$stock_curl_la" >&2
+    exit 1
+  fi
+  if [[ -e "$stock_curl_la_hidden" ]]; then
+    printf 'error: stale hidden stock libcurl archive exists: %s\n' "$stock_curl_la_hidden" >&2
+    exit 1
+  fi
+  mv "$stock_curl_la" "$stock_curl_la_hidden"
+  restore_stock_curl_la() {
+    if [[ -n "$stock_curl_la_hidden" && -f "$stock_curl_la_hidden" ]]; then
+      mv "$stock_curl_la_hidden" "$stock_curl_la"
+    fi
+  }
+  trap restore_stock_curl_la EXIT
 fi
 
 configure_args=(
@@ -299,6 +329,10 @@ printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
   printf 'pkg_config=%s\n' "$(pkg-config --version)"
   printf 'python=%s\n' "$(python --version 2>&1)"
   printf 'perl=%s\n' "$(perl -e 'printf "%vd", $^V')"
+  if [[ -n "$curl_prefix" ]]; then
+    printf 'curl_libtool_provider=%s\n' "$curl_prefix/lib/libcurl.la"
+    printf 'stock_curl_libtool_archive_suppressed=%s\n' "$stock_curl_la"
+  fi
 } | tee "$build_dir/toolchain.txt"
 printf 'curl_prefix=%s\n' "${curl_prefix:-stock}"
 printf 'fft_backend=%s\n' "$fft_backend"
@@ -431,6 +465,27 @@ mkoctfile="$install_prefix/bin/mkoctfile.exe"
 if [[ ! -x "$octave_cli" || ! -x "$mkoctfile" ]]; then
   printf 'error: source build did not install octave-cli.exe and mkoctfile.exe below %s/bin\n' "$install_prefix" >&2
   exit 1
+fi
+
+if [[ -n "$curl_prefix" ]]; then
+  mapfile -t private_curl_dlls < <(find "$curl_prefix/bin" -maxdepth 1 -type f -iname 'libcurl*.dll' -print | sort)
+  if [[ ${#private_curl_dlls[@]} -ne 1 ]]; then
+    printf 'error: expected exactly one private libcurl DLL for import verification, found %d\n' "${#private_curl_dlls[@]}" >&2
+    exit 1
+  fi
+  expected_curl_dll="$(basename "${private_curl_dlls[0]}")"
+  mapfile -t installed_liboctave_dlls < <(find "$install_prefix/bin" -maxdepth 1 -type f -iname 'liboctave-*.dll' -print | sort)
+  if [[ ${#installed_liboctave_dlls[@]} -ne 1 ]]; then
+    printf 'error: expected exactly one installed liboctave DLL, found %d\n' "${#installed_liboctave_dlls[@]}" >&2
+    exit 1
+  fi
+  liboctave_imports="$(objdump -p "${installed_liboctave_dlls[0]}" | sed -n 's/^[[:space:]]*DLL Name:[[:space:]]*//p')"
+  if ! grep -Fxiq "$expected_curl_dll" <<<"$liboctave_imports"; then
+    printf 'error: installed liboctave does not import private Schannel provider %s\n' "$expected_curl_dll" >&2
+    printf '%s\n' "$liboctave_imports" >&2
+    exit 1
+  fi
+  printf 'liboctave_curl_import=%s\n' "$expected_curl_dll"
 fi
 
 probe_dir="$build_dir/qualification"
