@@ -323,6 +323,30 @@ Acceptance criteria:
   external `.oct` or MEX files;
 - no dynamic loader path is required for the registered functions.
 
+Workflow run `49118748645` completes Milestone 7 at commit `67a7466`. The
+reduced FEATool contract does not currently call any `libinterp/dldfcn`
+function, so this milestone qualifies the selective registration mechanism with
+`gzip` rather than pulling a deferred optional dependency forward. zlib was
+already part of the qualified core closure. The build links the existing
+`gzip.cc` object into `liboctinterp`, extends `mk-builtins.pl` with explicit
+`--dld-function=NAME` selection, and registers only `gzip` during symbol-table
+startup. `bzip2`, which shares the same source file, is explicitly checked to
+remain absent from the built-in registry.
+
+The identical 41,598,976-byte (39.672 MiB) APE has SHA-256
+`def239125bba8b69d4f9ec90ca9d4cb7f7eaca5ff963d31c461fbff43c3ef8b6`,
+an increase of 20,480 bytes (0.020 MiB) over the Milestone 6 checkpoint. Its
+checksummed static-DLD probe has SHA-256
+`65ed4b31599101c10a21e21eb547b2c8b81e41ab24c8767601345c625c1d642c`.
+`gzip` reports as a built-in and performs real compression without an external
+`.oct` file. The same probe also creates arbitrary `.oct` and MEX files and
+requires both calls to fail with Octave's explicit
+`support for dynamically loaded libraries was unavailable or disabled when
+liboctave was built` diagnostic. The static-DLD probe and the complete reduced
+FEATool runtime contract passed on Linux, Windows, and Intel macOS. Milestone 7
+is therefore **complete** without enabling a dynamic-loader API or broadening
+the optional dependency set.
+
 ## Milestone 8: optional dependency parity
 
 Add the remaining headless dependencies one at a time, with a functional test
@@ -458,13 +482,15 @@ versus 1.455e-11 natively, both comfortably below the probe's 1e-8 acceptance
 threshold.
 
 The maintenance surface is still concentrated rather than a broad Octave fork.
-The active source-rewrite stage touches 12 Octave source/configuration files:
+The active source-rewrite stage now touches 17 Octave source/configuration files:
 `configure.ac`, `m4/acinclude.m4`, generated `configure`, `f77-fcn.h`,
 `oct-convn.h`, `oct-specfun.h`, gnulib's locale-name helper, the signal
 helper, `interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and
-`toplev.cc`. The documented upstream Octave patch is 457 insertions and 35
-deletions across those 12 files; the Windows process portion accounts for 397
-insertions and 10 deletions across three files. The full experimental branch
+`toplev.cc`, plus `libinterp/module.mk`, `libinterp/dldfcn/module.mk`, generated
+`Makefile.in`, `libinterp/mk-builtins.pl`, and `defun-dld.h` for selective static
+DLD registration. The documented upstream Octave patch is 507 insertions and 43
+deletions across those 17 files; the Windows process portion still accounts for
+397 insertions and 10 deletions across three files. The full experimental branch
 also contains CI, documentation, contract tests, and dependency probes, so
 repository diff size is not a useful proxy for the upstream maintenance burden.
 
@@ -472,11 +498,11 @@ Build provenance is sufficient for this gate: the core artifact records exact
 Octave and Cosmopolitan versions/source hashes, PCRE2 10.49, zlib 1.3.2,
 RapidJSON 1.1.0, fast_float 9.0.0, compiler identities, and content hashes for
 OpenBLAS, ARPACK, libf2c, SuiteSparse_config, AMD, UMFPACK, the staged `eigs.m`,
-and the reduced contract. The current decision is therefore **go for Milestone
-7, statically registered Octave DLD functions**. The observed 2.3-2.8x
-sparse-solve slowdown remains a performance risk rather than an accepted
-production target; performance tuning can stay separate from the next
-functionality experiment.
+the reduced contract, and the static-DLD probe. The current decision is therefore
+**go for Milestone 8, optional dependency parity**, adding only dependencies
+required by concrete FEATool paths. The observed 2.3-2.8x sparse-solve slowdown
+remains a performance risk rather than an accepted production target;
+performance tuning can stay separate from the next functionality experiment.
 
 ## Reproducibility and evidence
 

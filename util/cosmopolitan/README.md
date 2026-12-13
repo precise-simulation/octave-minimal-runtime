@@ -355,5 +355,19 @@ identical Octave APE then reported `FEATOOL_CONTRACT:generalized-eigen=pass`
 and `FEATOOL_RUNTIME_CONTRACT=pass` on Linux, Windows, and Intel macOS. The
 staged upstream `eigs.m` has SHA-256
 `7c602e52ab69605db09d11f0fcd40012d2e8a149fcb4c4df1a0d4b5e8d808d37`.
-This completes the ARPACK milestone; the next planned functionality experiment
-is static registration of the DLD functions required by the FEATool contract.
+This completes the ARPACK milestone.
+
+The static-DLD checkpoint is qualified by workflow run `49118748645` at commit
+`67a7466`. The reduced FEATool contract has no current `libinterp/dldfcn`
+dependency, so `gzip` is used only to qualify the selective registration
+mechanism without adding a new optional library; zlib is already part of the
+core build. The same 41,598,976-byte (39.672 MiB) APE with SHA-256
+`def239125bba8b69d4f9ec90ca9d4cb7f7eaca5ff963d31c461fbff43c3ef8b6`
+reported `OCTAVE_STATIC_DLD:gzip=pass` and `FEATOOL_RUNTIME_CONTRACT=pass` on
+Linux, Windows, and Intel macOS. That is 20,480 bytes (0.020 MiB) larger than
+the Milestone 6 artifact. The static-DLD probe has SHA-256
+`65ed4b31599101c10a21e21eb547b2c8b81e41ab24c8767601345c625c1d642c`.
+It verifies that `gzip` is a built-in, performs real compression with no
+external `.oct`, keeps `bzip2` out of the registry, and rejects arbitrary `.oct`
+and MEX calls with the no-dynamic-loader diagnostic. This completes Milestone 7;
+the next functionality experiment is demand-driven optional dependency parity.
