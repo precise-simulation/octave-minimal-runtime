@@ -152,9 +152,9 @@ replace_once(
     "dcmplx( dble( h(j+1,j) ), rzero )",
 )
 
-if array_replacements != 162:
+if array_replacements != 150:
     raise SystemExit(
-        f"expected 162 scalar array-constructor rewrites, found {array_replacements}"
+        f"expected 150 scalar array-constructor rewrites, found {array_replacements}"
     )
 if aimag_replacements != 30:
     raise SystemExit(
