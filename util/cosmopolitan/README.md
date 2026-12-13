@@ -164,15 +164,18 @@ Cosmopolitan C compiler before executing the qualified `fort77` driver. That C
 backend also adds `-fcommon`, matching the tentative-definition semantics that
 f2c-generated COMMON blocks expect.
 
-The f2c path also uses `-R` for every Octave bundled-Fortran compilation.
+The f2c path also uses `-R` for every Octave bundled-Fortran translation.
 Without that option, f2c promotes Fortran REAL function returns to C `double`.
 That is incompatible with the C-built OpenBLAS ABI, where `sdot_` returns a
 `float`, and makes Octave abort its startup BLAS check before evaluating any
-user code. Before the long core build, the probe translates Octave's
-`blas-xtra/xsdot.f` and requires the generated declaration to be
-`extern real sdot_`; a promoted `doublereal` return fails immediately.
-Octave's normal `-O2` bundled-Fortran optimization profile is otherwise
-retained.
+user code. The generated `fort77` wrapper injects `-R` directly into f2c
+rather than adding it to `FFLAGS`: libtool assigns its own runtime-path meaning
+to a top-level `-R` during F77 link steps. Before the long core build, the probe
+translates Octave's `blas-xtra/xsdot.f` and requires the generated declaration
+to be `extern real sdot_`; a promoted `doublereal` return fails immediately.
+The libtool F77 compile smoke also verifies that the wrapper's actual f2c command
+contains `-R`. Octave's normal `-O2` bundled-Fortran optimization profile is
+otherwise retained.
 
 Octave's vendored gnulib also needs one Cosmopolitan platform recognition
 change. Cosmopolitan 5.0.0 provides `langinfo.h`, `NL_LOCALE_NAME`, and
