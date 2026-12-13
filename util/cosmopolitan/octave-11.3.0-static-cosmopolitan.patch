@@ -71,6 +71,30 @@
 @@ -307 +307 @@
 -inline float erfc (float x) { return std::erfcf (x); }
 +inline float erfc (float x) { return static_cast<float> (std::erfc (static_cast<double> (x))); }
+--- a/liboctave/wrappers/cxx-signal-helpers.cc
++++ b/liboctave/wrappers/cxx-signal-helpers.cc
+@@ -30,2 +30,6 @@
+ #include <sys/types.h>
++#if defined (__COSMOPOLITAN__)
++#  include <sys/utsname.h>
++#endif
++
+ #include <signal.h>
+@@ -193,3 +197,14 @@ octave_create_interrupt_watcher_thread (octave_sig_handler *handler)
+ {
+ #if ! defined (__WIN32__)
++#if defined (__COSMOPOLITAN__)
++  struct utsname host_info;
++
++  if (uname (&host_info) == 0 && strcmp (host_info.sysname, "Darwin") == 0)
++    {
++      octave_unblock_async_signals ();
++      octave_unused_parameter (handler);
++      return;
++    }
++#endif
++
+   pthread_t sighandler_thread_id;
 --- a/libinterp/corefcn/interpreter.cc
 +++ b/libinterp/corefcn/interpreter.cc
 @@ -94,2 +94,7 @@
