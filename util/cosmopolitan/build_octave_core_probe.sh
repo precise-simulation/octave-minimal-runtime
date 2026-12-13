@@ -563,12 +563,12 @@ main (void)
   return 0;
 }
 EOF
-"$compiler" -O2 -g0 -I"$hdf5_prefix/include" +  "$hdf5_smoke_source" "$hdf5_library" "$zlib_library" -lm +  -o "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke-build.txt" 2>&1 +  || { cat "$evidence_dir/hdf5-runtime-smoke-build.txt" >&2; exit 1; }
+"$compiler" -O2 -g0 -I"$hdf5_prefix/include" "$hdf5_smoke_source" "$hdf5_library" "$zlib_library" -lm -o "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke-build.txt" 2>&1 || { cat "$evidence_dir/hdf5-runtime-smoke-build.txt" >&2; exit 1; }
 if ! "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke.txt" 2>&1; then
   cat "$evidence_dir/hdf5-runtime-smoke.txt" >&2
   exit 1
 fi
-grep -Fqx 'HDF5_RUNTIME_SMOKE=pass' "$evidence_dir/hdf5-runtime-smoke.txt" +  || { cat "$evidence_dir/hdf5-runtime-smoke.txt" >&2; exit 1; }
+grep -Fqx 'HDF5_RUNTIME_SMOKE=pass' "$evidence_dir/hdf5-runtime-smoke.txt" || { cat "$evidence_dir/hdf5-runtime-smoke.txt" >&2; exit 1; }
 printf 'OCTAVE_CORE_STAGE=hdf5-runtime-smoke pass\n'
 
 qhull_lock_line="$(
