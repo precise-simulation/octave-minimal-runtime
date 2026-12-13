@@ -205,10 +205,12 @@ the result back to `float`.
 On macOS, Cosmopolitan 5.0.0 does not implement the `sigtimedwait` syscall path
 used by its `sigwait` wrapper. Octave normally starts a signal-watcher thread
 that waits with `sigwait`; on XNU that returns `ENOSYS` and Octave aborts at
-startup. The Cosmopolitan-only patch uses Cosmopolitan's `IsXnu()` runtime host
-detector and selects Octave's existing direct-handler mode there: the installed
-handlers remain active and the interpreter thread unblocks the asynchronous
-signal set. Other Cosmopolitan targets keep the normal signal-watcher thread.
+startup. The Cosmopolitan-only patch handles that result at the actual
+`sigwait` call: when it returns `ENOSYS`, the already-unblocked watcher thread
+waits with `pause()` instead. Cosmopolitan implements `pause()` on POSIX hosts
+with a blocking `select()`, so the installed Octave signal handlers remain
+active without requiring `sigtimedwait`. Targets where `sigwait` works keep
+Octave's normal watcher path.
 
 The core probe intentionally avoids Octave's top-level `all` and install targets
 because those still build the normal `.oct` DLD module set. Automake only
