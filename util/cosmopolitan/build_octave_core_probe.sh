@@ -113,7 +113,7 @@ printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
 chmod +x "$fort77_cc_wrapper"
 {
   printf '#!/usr/bin/env bash\n'
-  printf 'exec env CC=%q %q "$@"\n' "$fort77_cc_wrapper" "$fort77"
+  printf 'exec env CC=%q %q -R "$@"\n' "$fort77_cc_wrapper" "$fort77"
 } > "$fort77_wrapper"
 chmod +x "$fort77_wrapper"
 
@@ -512,7 +512,7 @@ export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/includ
 export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
-export FFLAGS="-O2 -R"
+export FFLAGS="-O2"
 export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include -I$fast_float_source_dir/include"
 export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
@@ -676,7 +676,7 @@ printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke pass\n'
 (
   cd "$octave_build_dir"
   timeout --signal=TERM --kill-after=10s 90s \
-    ./libtool --tag=F77 --mode=compile "$F77" -v -R -O2 -c \
+    ./libtool --tag=F77 --mode=compile "$F77" -v -O2 -c \
       -o cosmo-f77-smoke.lo "$smoke_source" \
     2>&1 | tee "$smoke_log"
 ) &
@@ -688,6 +688,11 @@ while kill -0 "$smoke_pid" 2>/dev/null; do
   fi
 done
 if ! wait "$smoke_pid"; then
+  cat "$smoke_log" >&2
+  exit 1
+fi
+if ! grep -Fq 'Running "f2c -R ' "$smoke_log"; then
+  echo "libtool F77 smoke did not inject f2c -R inside the fort77 wrapper" >&2
   cat "$smoke_log" >&2
   exit 1
 fi
