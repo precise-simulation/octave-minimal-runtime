@@ -232,6 +232,28 @@ hosts with a blocking `select()`, so the installed Octave signal handlers remain
 active without requiring `sigtimedwait`. Targets where `sigwait` works keep
 Octave's normal watcher path.
 
+On Windows, the same APE must not enter Octave's normal Unix `fork()` process
+path. The PoC detects the runtime host with `uname()` only inside
+`__COSMOPOLITAN__` builds and uses `posix_spawnp()` with
+`POSIX_SPAWN_USEVFORK` for both captured and uncaptured `system()` calls. The
+captured path reproduces Octave's pipe redirection and closes inherited procbuf
+descriptors in the child actions so EOF is not held open by unrelated streams.
+The Windows shell is launched as `cmd.exe /d /s /c call
+%OCTAVE_COSMO_COMMAND%`; the exact Octave command is carried in a private child
+environment variable because Cosmopolitan's Windows argv serialization rewrites
+embedded quotes when the command is passed naively as one `/c` argument. The
+runtime also leaves the native Windows exit code undecoded rather than applying
+POSIX `WIFEXITED`/`WEXITSTATUS` rules a second time.
+
+Cosmopolitan continues to expose POSIX-style paths such as `/C/...` and `:` path
+lists to Octave on Windows. `filesep()`, `pathsep()`, temp files, load paths, and
+ordinary file I/O therefore stay unchanged. Only commands crossing the Windows
+shell boundary translate drive-root path tokens from `/C/...` to `C:/...`.
+Using `call` intentionally adds one `cmd.exe` parse pass; the reduced FEATool
+contract covers quoted helper paths, arguments containing spaces, stdout capture,
+and exit-code propagation, but does not claim byte-for-byte equivalence for
+pathological caret/percent command syntax.
+
 The core probe intentionally avoids Octave's top-level `all` and install targets
 because those still build the normal `.oct` DLD module set. Automake only
 guarantees `BUILT_SOURCES` before the normal `all` target, so the probe first
