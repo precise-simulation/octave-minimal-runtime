@@ -28,13 +28,15 @@ toolchain_dir="${COSMOCC_TOOLCHAIN_DIR:-$work_dir/cosmocc}"
 pcre_source_dir="$work_dir/pcre2-source"
 pcre_build_dir="$work_dir/pcre2-build"
 pcre_prefix="$work_dir/pcre2-prefix"
+zlib_source_dir="$work_dir/zlib-source"
+zlib_prefix="$work_dir/zlib-prefix"
 fast_float_source_dir="$work_dir/fast-float-source"
 octave_source_dir="$work_dir/octave-source"
 octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk curl file find grep make python3 sha256sum tail tar tee timeout tr unzip wc; do
+for command_name in awk cp curl file find grep make python3 sha256sum tail tar tee timeout tr unzip wc; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -44,7 +46,8 @@ done
 jobs=2
 
 rm -rf "$download_dir" "$pcre_source_dir" \
-  "$pcre_build_dir" "$pcre_prefix" "$fast_float_source_dir" "$octave_source_dir" \
+  "$pcre_build_dir" "$pcre_prefix" "$zlib_source_dir" "$zlib_prefix" \
+  "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   rm -rf "$toolchain_dir"
@@ -68,14 +71,20 @@ cxx_compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-c++"
 objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
 openblas_library="${COSMO_OPENBLAS_LIBRARY:-}"
 f2c_root="${COSMO_F2C_ROOT:-}"
-if [[ -z "$openblas_library" || -z "$f2c_root" ]]; then
-  echo "COSMO_OPENBLAS_LIBRARY and COSMO_F2C_ROOT are required" >&2
+suitesparse_root="${COSMO_SUITESPARSE_ROOT:-}"
+if [[ -z "$openblas_library" || -z "$f2c_root" || -z "$suitesparse_root" ]]; then
+  echo "COSMO_OPENBLAS_LIBRARY, COSMO_F2C_ROOT, and COSMO_SUITESPARSE_ROOT are required" >&2
   exit 2
 fi
 fort77="$f2c_root/host-bin/fort77"
 host_f2c="$f2c_root/host-bin/f2c"
 libf2c="$f2c_root/target/lib/libf2c.a"
 libf2c_include="$f2c_root/target/include"
+suitesparse_include="$suitesparse_root/include"
+suitesparse_lib="$suitesparse_root/lib"
+suitesparse_config_library="$suitesparse_lib/libsuitesparseconfig.a"
+amd_library="$suitesparse_lib/libamd.a"
+umfpack_library="$suitesparse_lib/libumfpack.a"
 fort77_wrapper="$work_dir/cosmo-fort77"
 fort77_cc_wrapper="$work_dir/cosmo-f2c-cc"
 chmod +x "$fort77" "$host_f2c"
@@ -91,12 +100,19 @@ chmod +x "$fort77" "$host_f2c"
 
 for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
     "$openblas_library" "$fort77" "$host_f2c" "$libf2c" \
-    "$libf2c_include/f2c.h"; do
+    "$libf2c_include/f2c.h" "$suitesparse_root/SHA256SUMS" \
+    "$suitesparse_include/umfpack.h" "$suitesparse_include/amd.h" \
+    "$suitesparse_include/SuiteSparse_config.h" "$suitesparse_config_library" \
+    "$amd_library" "$umfpack_library"; do
   if [[ ! -e "$required_file" ]]; then
     echo "required Cosmopolitan/numerical artifact is missing: $required_file" >&2
     exit 1
   fi
 done
+(
+  cd "$suitesparse_root"
+  sha256sum --check --strict SHA256SUMS
+)
 printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
 
 # Libtool's F77 tag exports CC as the tagged compiler when it invokes the
@@ -205,6 +221,38 @@ export SOURCE_DATE_EPOCH=0
 pcre_library="$pcre_prefix/lib/libpcre2-8.a"
 if [[ ! -f "$pcre_library" ]]; then
   echo "PCRE2 static library was not produced: $pcre_library" >&2
+  exit 1
+fi
+
+zlib_lock_line="$(
+  awk -F '\t' '
+    $1 == "zlib" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r zlib_name zlib_version zlib_archive zlib_sha256 zlib_url <<<"$zlib_lock_line"
+zlib_download="$download_dir/$zlib_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$zlib_download" "$zlib_url"
+printf '%s  %s\n' "$zlib_sha256" "$zlib_download" | sha256sum --check --strict
+mkdir -p "$zlib_source_dir" "$zlib_prefix"
+tar -xzf "$zlib_download" -C "$zlib_source_dir" --strip-components=1
+(
+  cd "$zlib_source_dir"
+  printf 'OCTAVE_CORE_STAGE=zlib-configure begin\n'
+  CC="$compiler" CFLAGS="-O2" ./configure --static --prefix="$zlib_prefix" \
+    > "$evidence_dir/zlib-configure.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/zlib-configure.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=zlib-configure pass\n'
+  printf 'OCTAVE_CORE_STAGE=zlib-build begin\n'
+  make -j"$jobs" > "$evidence_dir/zlib-build.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/zlib-build.txt" >&2; exit 1; }
+  make install > "$evidence_dir/zlib-install.txt" 2>&1 \
+    || { tail -n 200 "$evidence_dir/zlib-install.txt" >&2; exit 1; }
+  printf 'OCTAVE_CORE_STAGE=zlib-build pass\n'
+)
+zlib_library="$zlib_prefix/lib/libz.a"
+if [[ ! -f "$zlib_library" || ! -f "$zlib_prefix/include/zlib.h" ]]; then
+  echo "zlib static integration payload was not produced" >&2
   exit 1
 fi
 
@@ -556,13 +604,13 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$pcre_prefix/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include -I$fast_float_source_dir/include"
-export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
+export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$pcre_prefix/include -I$fast_float_source_dir/include"
+export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
@@ -595,7 +643,9 @@ configure_args=(
   --without-opengl
   --without-fltk
   --without-qhull_r
-  --without-z
+  "--with-z=$zlib_library"
+  "--with-z-includedir=$zlib_prefix/include"
+  "--with-z-libdir=$zlib_prefix/lib"
   --without-bz2
   --without-hdf5
   --without-fftw3
@@ -609,15 +659,21 @@ configure_args=(
   --without-freetype
   --without-fontconfig
   --without-qrupdate
-  --without-suitesparseconfig
-  --without-amd
+  "--with-suitesparseconfig=$suitesparse_config_library"
+  "--with-suitesparseconfig-includedir=$suitesparse_include"
+  "--with-suitesparseconfig-libdir=$suitesparse_lib"
+  "--with-amd=$amd_library"
+  "--with-amd-includedir=$suitesparse_include"
+  "--with-amd-libdir=$suitesparse_lib"
   --without-camd
   --without-colamd
   --without-ccolamd
   --without-cholmod
   --without-spqr
   --without-cxsparse
-  --without-umfpack
+  "--with-umfpack=$umfpack_library"
+  "--with-umfpack-includedir=$suitesparse_include"
+  "--with-umfpack-libdir=$suitesparse_lib"
   --without-klu
   --without-sundials_nvecserial
   --without-sundials_ida
@@ -788,6 +844,8 @@ chmod +x "$ape_executable"
 
 script_probe="$output_dir/octave-m-script-probe.m"
 printf '%s\n' 'disp ("OCTAVE_M_SCRIPT=pass");' > "$script_probe"
+contract_probe="$output_dir/featool_runtime_contract.m"
+cp "$repo_root/test/featool_runtime_contract.m" "$contract_probe"
 
 linux_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
@@ -828,8 +886,22 @@ if ! printf '%s\n' "$script_output" | tr -d '\r' | grep -qx 'OCTAVE_M_SCRIPT=pas
   exit 1
 fi
 
+contract_output="$(
+  cd "$output_dir"
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    --no-init-path --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')" 2>&1
+)"
+printf '%s\n' "$contract_output"
+if ! printf '%s\n' "$contract_output" | tr -d '\r' \
+    | grep -qx 'FEATOOL_RUNTIME_CONTRACT=pass'; then
+  echo "unexpected reduced runtime contract output" >&2
+  exit 1
+fi
+
 sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
 sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
+sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
 
 {
   printf 'octave_version=%s\n' "$OCTAVE_VERSION"
@@ -839,12 +911,19 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'pcre2_version=%s\n' "$pcre_version"
   printf 'pcre2_source_sha256=%s\n' "$pcre_sha256"
   printf 'pcre2_library_sha256=%s\n' "$(sha256sum "$pcre_library" | awk '{print $1}')"
+  printf 'zlib_version=%s\n' "$zlib_version"
+  printf 'zlib_source_sha256=%s\n' "$zlib_sha256"
+  printf 'zlib_library_sha256=%s\n' "$(sha256sum "$zlib_library" | awk '{print $1}')"
   printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
   printf 'fast_float_source_sha256=%s\n' "$FAST_FLOAT_SHA256"
   printf 'openblas_library_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
   printf 'libf2c_sha256=%s\n' "$(sha256sum "$libf2c" | awk '{print $1}')"
+  printf 'suitesparse_config_sha256=%s\n' "$(sha256sum "$suitesparse_config_library" | awk '{print $1}')"
+  printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"
+  printf 'umfpack_sha256=%s\n' "$(sha256sum "$umfpack_library" | awk '{print $1}')"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
+  printf 'contract_probe_sha256=%s\n' "$(sha256sum "$contract_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'libcxx_gcc_forced_inline_fallback=disabled-for-static-build\n'
@@ -865,6 +944,7 @@ printf '%s\n' "$linux_output" > "$evidence_dir/octave-linux-run.txt"
 printf '%s\n' "$blas_output" > "$evidence_dir/octave-linux-blas-run.txt"
 printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
+printf '%s\n' "$contract_output" > "$evidence_dir/octave-linux-runtime-contract.txt"
 
 cat "$evidence_dir/octave-core-probe.txt"
 cat "$evidence_dir/octave-file.txt"

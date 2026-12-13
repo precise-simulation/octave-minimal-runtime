@@ -18,8 +18,11 @@ source_dir="$work_dir/suitesparse-source"
 build_dir="$work_dir/suitesparse-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
+integration_dir="$output_dir/integration/suitesparse"
+integration_include_dir="$integration_dir/include"
+integration_lib_dir="$integration_dir/lib"
 
-for command_name in awk cmake curl file find sha256sum tar; do
+for command_name in awk cmake cp curl file find sha256sum sort tar xargs; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -54,9 +57,9 @@ if [[ "$dependency_name" != suitesparse || "$dependency_version" != "$EXPECTED_S
   exit 1
 fi
 
-mkdir -p "$download_dir" "$output_dir" "$evidence_dir"
-rm -rf "$source_dir" "$build_dir"
-mkdir -p "$source_dir" "$build_dir"
+rm -rf "$source_dir" "$build_dir" "$integration_dir"
+mkdir -p "$download_dir" "$output_dir" "$evidence_dir" \
+  "$source_dir" "$build_dir" "$integration_include_dir" "$integration_lib_dir"
 
 suitesparse_archive="$download_dir/$dependency_archive"
 curl --fail --location --retry 5 --retry-all-errors --output "$suitesparse_archive" "$dependency_url"
@@ -103,6 +106,20 @@ for required_library in "$umfpack_library" "$amd_library" "$config_library"; do
   fi
 done
 
+cp "$umfpack_library" "$integration_lib_dir/libumfpack.a"
+cp "$amd_library" "$integration_lib_dir/libamd.a"
+cp "$config_library" "$integration_lib_dir/libsuitesparseconfig.a"
+cp "$source_dir/UMFPACK/Include/"*.h "$integration_include_dir/"
+cp "$source_dir/AMD/Include/"*.h "$integration_include_dir/"
+cp "$source_dir/SuiteSparse_config/"*.h "$integration_include_dir/"
+(
+  cd "$integration_dir"
+  find include lib -type f -print0 \
+    | sort -z \
+    | xargs -0 sha256sum > SHA256SUMS
+  sha256sum --check --strict SHA256SUMS
+)
+
 linked_executable="$work_dir/umfpack-probe.dbg"
 ape_executable="$output_dir/umfpack-probe.com"
 "$compiler" -Os -mtiny \
@@ -135,6 +152,7 @@ sha256sum "$ape_executable" > "$output_dir/umfpack-probe.com.sha256"
   printf 'suitesparse_config_sha256=%s\n' "$(sha256sum "$config_library" | awk '{print $1}')"
   printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"
   printf 'umfpack_sha256=%s\n' "$(sha256sum "$umfpack_library" | awk '{print $1}')"
+  printf 'integration_sha256s=%s\n' "$(sha256sum "$integration_dir/SHA256SUMS" | awk '{print $1}')"
   printf 'probe_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cmake=%s\n' "$(cmake --version | sed -n '1p')"
