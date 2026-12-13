@@ -163,6 +163,12 @@ core build now uses a small generated F77 wrapper that resets `CC` to the pinned
 Cosmopolitan C compiler before executing the qualified `fort77` driver. Octave's
 normal `-O2` bundled-Fortran profile is retained.
 
+Octave's vendored gnulib also needs one Cosmopolitan platform recognition
+change. Cosmopolitan 5.0.0 provides `langinfo.h`, `NL_LOCALE_NAME`, and
+`nl_langinfo_l`, but gnulib's locale-name implementation only selects that path
+for Linux/musl. The PoC extends the same branch to `__COSMOPOLITAN__`, avoiding
+gnulib's unsupported-platform `#error` without changing locale semantics.
+
 The core probe intentionally avoids Octave's top-level `all` and install targets
 because those still build the normal `.oct` DLD module set. Automake only
 guarantees `BUILT_SOURCES` before the normal `all` target, so the probe first

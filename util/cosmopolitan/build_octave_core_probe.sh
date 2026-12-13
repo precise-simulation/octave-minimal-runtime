@@ -341,6 +341,36 @@ if count != 1:
 path.write_text(text.replace(old, new), encoding="utf-8")
 PY
 
+python3 - "$octave_source_dir/libgnu/getlocalename_l-unsafe.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+
+old_include = '''#if (__GLIBC__ >= 2 && !defined __UCLIBC__) || (defined __linux__ && HAVE_LANGINFO_H) || defined __CYGWIN__
+# include <langinfo.h>
+#endif'''
+new_include = '''#if (__GLIBC__ >= 2 && !defined __UCLIBC__) || (defined __linux__ && HAVE_LANGINFO_H) || defined __CYGWIN__ || (defined __COSMOPOLITAN__ && HAVE_LANGINFO_H)
+# include <langinfo.h>
+#endif'''
+if text.count(old_include) != 1:
+    raise SystemExit("expected one gnulib langinfo include condition")
+text = text.replace(old_include, new_include)
+
+old_branch = '''#elif defined __linux__ && HAVE_LANGINFO_H && defined NL_LOCALE_NAME
+      /* musl libc */
+      const char *name = nl_langinfo_l (NL_LOCALE_NAME (category), locale);'''
+new_branch = '''#elif (defined __linux__ || defined __COSMOPOLITAN__) && HAVE_LANGINFO_H && defined NL_LOCALE_NAME
+      /* musl libc or Cosmopolitan Libc */
+      const char *name = nl_langinfo_l (NL_LOCALE_NAME (category), locale);'''
+if text.count(old_branch) != 1:
+    raise SystemExit("expected one gnulib NL_LOCALE_NAME branch")
+text = text.replace(old_branch, new_branch)
+
+path.write_text(text, encoding="utf-8")
+PY
+
 python3 - "$octave_source_dir/libinterp/corefcn/interpreter.cc" <<'PY'
 from pathlib import Path
 import sys

@@ -51,6 +51,16 @@
 @@ -276 +276 @@
 -#define F77_CHAR_ARG_LEN_TYPE long
 +#define F77_CHAR_ARG_LEN_TYPE int
+--- a/libgnu/getlocalename_l-unsafe.c
++++ b/libgnu/getlocalename_l-unsafe.c
+@@ -37 +37 @@
+-#if (__GLIBC__ >= 2 && !defined __UCLIBC__) || (defined __linux__ && HAVE_LANGINFO_H) || defined __CYGWIN__
++#if (__GLIBC__ >= 2 && !defined __UCLIBC__) || (defined __linux__ && HAVE_LANGINFO_H) || defined __CYGWIN__ || (defined __COSMOPOLITAN__ && HAVE_LANGINFO_H)
+@@ -474,2 +474,2 @@
+-#elif defined __linux__ && HAVE_LANGINFO_H && defined NL_LOCALE_NAME
+-      /* musl libc */
++#elif (defined __linux__ || defined __COSMOPOLITAN__) && HAVE_LANGINFO_H && defined NL_LOCALE_NAME
++      /* musl libc or Cosmopolitan Libc */
 --- a/libinterp/corefcn/interpreter.cc
 +++ b/libinterp/corefcn/interpreter.cc
 @@ -94,2 +94,7 @@
