@@ -52,7 +52,7 @@ permissions:
 
 env:
   OCTAVE_VERSION: '11.3.0'
-  OCTAVE_SOURCE_URL: https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz
+  OCTAVE_SOURCE_URL: https://ftp.gnu.org/gnu/octave/octave-11.3.0.tar.xz
   OCTAVE_SOURCE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
   TOOLCHAIN_URL: https://github.com/gnu-octave/octave/releases/download/release-11-3-0/octave-11.3.0-w64.7z
   TOOLCHAIN_SHA256: fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0
