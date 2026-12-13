@@ -140,18 +140,18 @@ through the generated `libtool --tag=F77` driver before starting the full core
 build. This makes a libtool/f2c integration failure a distinct CI boundary
 instead of burying it among hundreds of later compilation units. The smoke
 command streams its libtool output, emits a heartbeat every 20 seconds, and has
-an explicit 90-second timeout. Hosted runners previously terminated this
-otherwise silent step with exit 143 before it could produce a diagnostic.
+an explicit 90-second timeout. Before that libtool check, the script translates
+`d1mach.f` with the qualified host `f2c` and compiles the generated C directly
+with Cosmopolitan GCC under the same `-O2 -ffast-math` backend profile.
 
-The hosted runner showed that translating `d1mach.f` with the qualified host
-`f2c` is fast, while compiling the translated C through Cosmopolitan's GCC can
-stall under the optimized `fort77` profile. The PoC therefore uses
-`-O0 -fnofast-math` for Octave's bundled Fortran sources while the C and C++
-interpreter remain at `-O2`. Before the libtool smoke test, the script now runs
-the `f2c` translation and Cosmopolitan C compilation as separate bounded steps
-and records both diagnostics. This keeps an optimizer/toolchain issue from
-appearing as an opaque Fortran-driver hang and is intentionally conservative
-until the static interpreter is proven to run.
+That split probe exposed a libtool/fort77 interaction rather than an optimizer
+failure. Libtool's F77 tag exports `CC` as the tagged Fortran compiler when it
+invokes the compiler command, while `fort77` uses `CC` to choose the C compiler
+for f2c's translated output. The result was recursive `fort77` invocation on
+the generated `.c` file until the hosted job was terminated with exit 143. The
+core build now uses a small generated F77 wrapper that resets `CC` to the pinned
+Cosmopolitan C compiler before executing the qualified `fort77` driver. Octave's
+normal `-O2` bundled-Fortran profile is retained.
 
 The core probe intentionally invokes only `make src/octave-cli`. It does not run
 Octave's top-level `all` or install targets because those still build the normal
