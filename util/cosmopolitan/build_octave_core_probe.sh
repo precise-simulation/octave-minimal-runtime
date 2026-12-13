@@ -785,6 +785,43 @@ cosmopolitan_running_on_windows ()
   return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
 }
 
+static bool
+cosmopolitan_command_path_boundary (char ch)
+{
+  return ch == '"' || ch == 39 || ch == ' ' || ch == '\t'
+         || ch == '=' || ch == '(' || ch == '[' || ch == '{'
+         || ch == ';' || ch == ',' || ch == '&' || ch == '|'
+         || ch == '<' || ch == '>';
+}
+
+static std::string
+cosmopolitan_windows_command (const std::string& command)
+{
+  std::string result;
+  result.reserve (command.size () + 4);
+
+  for (std::size_t i = 0; i < command.size (); )
+    {
+      bool at_boundary
+        = (i == 0 || cosmopolitan_command_path_boundary (command[i-1]));
+
+      if (at_boundary && i + 2 < command.size ()
+          && command[i] == '/'
+          && command[i+1] >= 'A' && command[i+1] <= 'Z'
+          && command[i+2] == '/')
+        {
+          result.push_back (command[i+1]);
+          result.push_back (':');
+          result.push_back ('/');
+          i += 3;
+        }
+      else
+        result.push_back (command[i++]);
+    }
+
+  return result;
+}
+
 static std::vector<char *>
 cosmopolitan_command_environment (const char *command,
                                   std::vector<std::string>& storage)
@@ -799,7 +836,8 @@ cosmopolitan_command_environment (const char *command,
         storage.push_back (value);
     }
 
-  storage.push_back (command_prefix + command);
+  storage.push_back (command_prefix
+                     + cosmopolitan_windows_command (std::string (command)));
 
   std::vector<char *> environment;
   environment.reserve (storage.size () + 1);
@@ -997,6 +1035,43 @@ cosmopolitan_running_on_windows ()
   return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
 }
 
+static bool
+cosmopolitan_command_path_boundary (char ch)
+{
+  return ch == '"' || ch == 39 || ch == ' ' || ch == '\t'
+         || ch == '=' || ch == '(' || ch == '[' || ch == '{'
+         || ch == ';' || ch == ',' || ch == '&' || ch == '|'
+         || ch == '<' || ch == '>';
+}
+
+static std::string
+cosmopolitan_windows_command (const std::string& command)
+{
+  std::string result;
+  result.reserve (command.size () + 4);
+
+  for (std::size_t i = 0; i < command.size (); )
+    {
+      bool at_boundary
+        = (i == 0 || cosmopolitan_command_path_boundary (command[i-1]));
+
+      if (at_boundary && i + 2 < command.size ()
+          && command[i] == '/'
+          && command[i+1] >= 'A' && command[i+1] <= 'Z'
+          && command[i+2] == '/')
+        {
+          result.push_back (command[i+1]);
+          result.push_back (':');
+          result.push_back ('/');
+          i += 3;
+        }
+      else
+        result.push_back (command[i++]);
+    }
+
+  return result;
+}
+
 static std::vector<char *>
 cosmopolitan_command_environment (const std::string& command,
                                   std::vector<std::string>& storage)
@@ -1011,7 +1086,7 @@ cosmopolitan_command_environment (const std::string& command,
         storage.push_back (value);
     }
 
-  storage.push_back (command_prefix + command);
+  storage.push_back (command_prefix + cosmopolitan_windows_command (command));
 
   std::vector<char *> environment;
   environment.reserve (storage.size () + 1);
