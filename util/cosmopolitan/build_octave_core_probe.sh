@@ -368,7 +368,10 @@ hdf5_download="$download_dir/$hdf5_archive"
 curl --fail --location --retry 5 --retry-all-errors --output "$hdf5_download" "$hdf5_url"
 printf '%s  %s\n' "$hdf5_sha256" "$hdf5_download" | sha256sum --check --strict
 mkdir -p "$hdf5_source_dir" "$hdf5_build_dir" "$hdf5_prefix"
-tar -xzf "$hdf5_download" -C "$hdf5_source_dir" --strip-components=1
+# The HDF5 release archive is rooted at ./hdf5-VERSION/, so strip both the
+# leading dot component and the version directory to place configure at the
+# source root used below.
+tar -xzf "$hdf5_download" -C "$hdf5_source_dir" --strip-components=2
 if [[ ! -x "$hdf5_source_dir/configure" ]]; then
   echo "HDF5 source archive did not expose the expected configure script" >&2
   exit 1
