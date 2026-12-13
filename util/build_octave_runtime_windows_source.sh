@@ -144,12 +144,13 @@ require_generated_fresh libinterp/parse-tree/oct-parse.cc libinterp/parse-tree/o
 require_generated_fresh libinterp/parse-tree/oct-parse.h libinterp/parse-tree/oct-parse.yy
 require_generated_fresh libinterp/parse-tree/oct-gperf.h libinterp/parse-tree/octave.gperf
 
-# Octave 11.3 initializes every curl handle with CURLOPT_FTP_USE_EPSV even
-# when the linked libcurl was built without FTP.  curl 8.23 returns
-# CURLE_UNKNOWN_OPTION for that call when CURL_DISABLE_FTP is enabled, which
-# leaves Octave's transfer object permanently failed before FILE/HTTP/HTTPS
-# can run.  Guard the FTP-specific option using libcurl's runtime protocol list
-# for every source variant so all variants compile the same Octave source.
+# Octave 11.3 initializes every curl handle with FTP/SSH-specific options even
+# when the linked libcurl was built without those protocols.  curl 8.23 returns
+# CURLE_UNKNOWN_OPTION for CURLOPT_FTP_USE_EPSV, CURLOPT_POSTQUOTE and
+# CURLOPT_QUOTE when FTP and SSH are compiled out, which leaves Octave's
+# transfer object permanently failed before FILE/HTTP/HTTPS can run.  Guard
+# those protocol-specific options using libcurl's runtime protocol list for
+# every source variant so all variants compile the same Octave source.
 curl_transfer_source="$source_dir/liboctave/util/url-transfer.cc"
 curl_transfer_backup="$build_dir/url-transfer.cc.featool-original"
 cp -p "$curl_transfer_source" "$curl_transfer_backup"
@@ -170,26 +171,49 @@ new = """    // Don't use EPSV since connecting to sites that don't support it
     // case setting an FTP-only option returns CURLE_UNKNOWN_OPTION.
     curl_version_info_data *protocol_data = curl_version_info(CURLVERSION_NOW);
     bool have_ftp = false;
+    bool have_quote_protocol = false;
     if (protocol_data && protocol_data->protocols)
       for (const char * const *protocol = protocol_data->protocols;
            *protocol; protocol++)
-        if (std::string (*protocol) == "ftp")
-          {
+        {
+          std::string protocol_name (*protocol);
+          if (protocol_name == "ftp")
             have_ftp = true;
-            break;
-          }
+          if (protocol_name == "ftp" || protocol_name == "scp"
+              || protocol_name == "sftp")
+            have_quote_protocol = true;
+        }
 
     if (have_ftp)
       SETOPT (CURLOPT_FTP_USE_EPSV, false);
+"""
+old_quote = """    SETOPT (CURLOPT_POSTQUOTE, 0);
+    SETOPT (CURLOPT_QUOTE, 0);
+"""
+new_quote = """    if (have_quote_protocol)
+      {
+        SETOPT (CURLOPT_POSTQUOTE, 0);
+        SETOPT (CURLOPT_QUOTE, 0);
+      }
 """
 
 if new in text:
     if text.count(new) != 1:
         raise SystemExit("error: Octave curl FTP-option guard appears more than once")
 elif text.count(old) == 1:
-    path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+    text = text.replace(old, new, 1)
 else:
     raise SystemExit("error: pinned Octave curl initialization contract changed")
+
+if new_quote in text:
+    if text.count(new_quote) != 1:
+        raise SystemExit("error: Octave curl quote-option guard appears more than once")
+elif text.count(old_quote) == 1:
+    text = text.replace(old_quote, new_quote, 1)
+else:
+    raise SystemExit("error: pinned Octave curl quote initialization contract changed")
+
+path.write_text(text, encoding="utf-8", newline="\n")
 PY
 
 export SOURCE_DATE_EPOCH=1780272000
@@ -389,7 +413,7 @@ printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
     printf 'curl_libtool_provider=%s\n' "$curl_prefix/lib/libcurl.la"
     printf 'stock_curl_libtool_archive_suppressed=%s\n' "$stock_curl_la"
   fi
-  printf 'octave_curl_ftp_option_guard=protocol-list-v1\n'
+  printf 'octave_curl_protocol_option_guard=protocol-list-v2\n'
 } | tee "$build_dir/toolchain.txt"
 printf 'curl_prefix=%s\n' "${curl_prefix:-stock}"
 printf 'fft_backend=%s\n' "$fft_backend"
