@@ -86,7 +86,7 @@
 +      if (status)
          {
 +#if defined (__COSMOPOLITAN__)
-+          if (status == ENOSYS)
++          if (status == ENOSYS || (status == -1 && errno == ENOSYS))
 +            {
 +              while (1)
 +                pause ();
