@@ -34,7 +34,7 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk curl file find grep make python3 sha256sum tail tar tee timeout tr unzip; do
+for command_name in awk curl file find grep make python3 sha256sum tail tar tee timeout tr unzip wc; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -386,7 +386,7 @@ export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/includ
 export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
-export FFLAGS="-O2"
+export FFLAGS="-O0 -fnofast-math"
 export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include -I$fast_float_source_dir/include"
 export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
@@ -500,11 +500,36 @@ grep -Eq '^#define OCTAVE_HAVE_FAST_FLOAT[[:space:]]+1$' "$octave_build_dir/conf
 
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke begin\n'
 smoke_log="$evidence_dir/octave-libtool-f77-smoke.txt"
+smoke_source="$octave_source_dir/liboctave/util/d1mach.f"
+smoke_c="$work_dir/d1mach-f2c-smoke.c"
+smoke_object="$work_dir/d1mach-f2c-smoke.o"
+
+printf 'OCTAVE_CORE_STAGE=octave-f2c-translate-smoke begin\n'
+if ! timeout --signal=TERM --kill-after=5s 30s \
+    "$host_f2c" -Nn802 < "$smoke_source" > "$smoke_c" \
+    2> "$evidence_dir/octave-f2c-translate-smoke.txt"; then
+  cat "$evidence_dir/octave-f2c-translate-smoke.txt" >&2
+  exit 1
+fi
+cat "$evidence_dir/octave-f2c-translate-smoke.txt"
+printf 'OCTAVE_CORE_STAGE=octave-f2c-translate-smoke pass lines=%s bytes=%s\n' \
+  "$(wc -l < "$smoke_c")" "$(wc -c < "$smoke_c")"
+
+printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke begin\n'
+if ! timeout --signal=TERM --kill-after=5s 60s \
+    "$compiler" -O0 -I"$libf2c_include" -c "$smoke_c" -o "$smoke_object" \
+    > "$evidence_dir/octave-f2c-compile-smoke.txt" 2>&1; then
+  cat "$evidence_dir/octave-f2c-compile-smoke.txt" >&2
+  exit 1
+fi
+cat "$evidence_dir/octave-f2c-compile-smoke.txt"
+printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke pass\n'
+
 (
   cd "$octave_build_dir"
-  timeout --signal=TERM --kill-after=10s 180s \
-    ./libtool --tag=F77 --mode=compile "$fort77" -v -O2 -c \
-      -o cosmo-f77-smoke.lo "$octave_source_dir/liboctave/util/d1mach.f" \
+  timeout --signal=TERM --kill-after=10s 90s \
+    ./libtool --tag=F77 --mode=compile "$fort77" -v -O0 -fnofast-math -c \
+      -o cosmo-f77-smoke.lo "$smoke_source" \
     2>&1 | tee "$smoke_log"
 ) &
 smoke_pid=$!
@@ -610,6 +635,7 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'f77=%s\n' "$fort77"
+  printf 'fflags=%s\n' "$FFLAGS"
   printf 'flibs=%s\n' "$FLIBS"
   printf 'libtool_f77_pic_cache=%s\n' "$lt_cv_prog_compiler_pic_F77"
   printf 'libtool_f77_static_works_cache=%s\n' "$lt_cv_prog_compiler_static_works_F77"
