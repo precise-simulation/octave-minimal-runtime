@@ -477,21 +477,26 @@ jobs:
           contract_checksum_file="$contract.sha256"
           eigs_script="$out/eigs.m"
           eigs_checksum_file="$eigs_script.sha256"
+          static_dld_script="$out/octave-static-dld-probe.m"
+          static_dld_checksum_file="$static_dld_script.sha256"
 
           expected="$(awk '{ print $1; exit }' "$checksum_file")"
           expected_script="$(awk '{ print $1; exit }' "$script_checksum_file")"
           expected_contract="$(awk '{ print $1; exit }' "$contract_checksum_file")"
           expected_eigs="$(awk '{ print $1; exit }' "$eigs_checksum_file")"
+          expected_static_dld="$(awk '{ print $1; exit }' "$static_dld_checksum_file")"
           if command -v sha256sum >/dev/null 2>&1; then
             actual="$(sha256sum "$ape" | awk '{ print $1 }')"
             actual_script="$(sha256sum "$script" | awk '{ print $1 }')"
             actual_contract="$(sha256sum "$contract" | awk '{ print $1 }')"
             actual_eigs="$(sha256sum "$eigs_script" | awk '{ print $1 }')"
+            actual_static_dld="$(sha256sum "$static_dld_script" | awk '{ print $1 }')"
           else
             actual="$(shasum -a 256 "$ape" | awk '{ print $1 }')"
             actual_script="$(shasum -a 256 "$script" | awk '{ print $1 }')"
             actual_contract="$(shasum -a 256 "$contract" | awk '{ print $1 }')"
             actual_eigs="$(shasum -a 256 "$eigs_script" | awk '{ print $1 }')"
+            actual_static_dld="$(shasum -a 256 "$static_dld_script" | awk '{ print $1 }')"
           fi
 
           if [[ "$actual" != "$expected" ]]; then
@@ -508,6 +513,10 @@ jobs:
           fi
           if [[ "$actual_eigs" != "$expected_eigs" ]]; then
             echo "Octave eigs.m SHA-256 mismatch: expected $expected_eigs, got $actual_eigs" >&2
+            exit 1
+          fi
+          if [[ "$actual_static_dld" != "$expected_static_dld" ]]; then
+            echo "Octave static DLD probe SHA-256 mismatch: expected $expected_static_dld, got $actual_static_dld" >&2
             exit 1
           fi
 
@@ -566,6 +575,9 @@ jobs:
             run_probe "Octave reduced runtime contract" "FEATOOL_RUNTIME_CONTRACT=pass" \
               --quiet --no-history --no-init-file --no-site-file --no-init-path \
               --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')"
+            run_probe "Octave static DLD" "OCTAVE_STATIC_DLD:gzip=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              octave-static-dld-probe.m
           )
 
           target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
@@ -610,6 +622,8 @@ jobs:
           $contractChecksumFile = $contract + '.sha256'
           $eigsScript = Join-Path $out 'eigs.m'
           $eigsChecksumFile = $eigsScript + '.sha256'
+          $staticDldScript = Join-Path $out 'octave-static-dld-probe.m'
+          $staticDldChecksumFile = $staticDldScript + '.sha256'
           $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
           $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) {
@@ -632,6 +646,12 @@ jobs:
           $actualEigs = (Get-FileHash -LiteralPath $eigsScript -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualEigs -ne $expectedEigs) {
             throw "Octave eigs.m SHA-256 mismatch: expected $expectedEigs, got $actualEigs"
+          }
+
+          $expectedStaticDld = ((Get-Content -LiteralPath $staticDldChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualStaticDld = (Get-FileHash -LiteralPath $staticDldScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualStaticDld -ne $expectedStaticDld) {
+            throw "Octave static DLD probe SHA-256 mismatch: expected $expectedStaticDld, got $actualStaticDld"
           }
 
           $env:OCTAVE_HOME = ''
@@ -667,5 +687,11 @@ jobs:
           $contractOutput | ForEach-Object { Write-Host $_ }
           if (-not ($contractOutput | Where-Object { ([string] $_).Trim() -eq 'FEATOOL_RUNTIME_CONTRACT=pass' })) {
             throw "Unexpected reduced runtime contract output: $($contractOutput -join ' | ')"
+          }
+
+          $staticDldOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path 'octave-static-dld-probe.m' 2>&1)
+          $staticDldOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($staticDldOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_STATIC_DLD:gzip=pass' })) {
+            throw "Unexpected static DLD probe output: $($staticDldOutput -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"

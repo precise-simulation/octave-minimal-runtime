@@ -553,6 +553,237 @@ if [[ "$octave_source_dir/aclocal.m4" -nt "$octave_source_dir/configure" ]]; the
 fi
 printf 'OCTAVE_CORE_STAGE=autotools-release-mtimes pass\n'
 
+python3 - "$octave_source_dir/libinterp/module.mk" \
+    "$octave_source_dir/libinterp/dldfcn/module.mk" \
+    "$octave_source_dir/Makefile.in" \
+    "$octave_source_dir/libinterp/mk-builtins.pl" \
+    "$octave_source_dir/libinterp/corefcn/defun-dld.h" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+
+def replace_once(path, old, new, description, preserve_mtime=False):
+    original_stat = path.stat()
+    text = path.read_text(encoding="utf-8")
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"{path}: expected one {description}, found {count}")
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    if preserve_mtime:
+        os.utime(path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+
+module_path = Path(sys.argv[1])
+dld_module_path = Path(sys.argv[2])
+makefile_in_path = Path(sys.argv[3])
+mk_builtins_path = Path(sys.argv[4])
+defun_dld_path = Path(sys.argv[5])
+
+replace_once(
+    module_path,
+    '''DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
+LIBINTERP_DLDFCN_LIBADD =''',
+    '''STATIC_DLDFCN_BUILTINS = gzip
+STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),%reldir%/dldfcn/gzip_la-gzip.lo,)
+
+DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
+LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
+EXTRA_%canon_reldir%_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)''',
+    "static DLD liboctinterp integration block",
+    preserve_mtime=True,
+)
+
+replace_once(
+    module_path,
+    '''mkbuiltins_dld_opt =''',
+    '''mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)''',
+    "static DLD built-in generator options",
+    preserve_mtime=True,
+)
+
+replace_once(
+    dld_module_path,
+    '''%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)''',
+    '''%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)''',
+    "static gzip DLD compile mode",
+    preserve_mtime=True,
+)
+
+replace_once(
+    makefile_in_path,
+    '''libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)''',
+    '''libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)''',
+    "generated static gzip DLD compile mode",
+    preserve_mtime=True,
+)
+
+replace_once(
+    makefile_in_path,
+    '''DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
+LIBINTERP_DLDFCN_LIBADD = ''',
+    '''DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
+LIBINTERP_DLDFCN_LIBADD =\x20
+STATIC_DLDFCN_BUILTINS = gzip
+STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)
+LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
+EXTRA_libinterp_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)''',
+    "generated static DLD liboctinterp integration block",
+    preserve_mtime=True,
+)
+
+replace_once(
+    makefile_in_path,
+    '''mkbuiltins_dld_opt = ''',
+    '''mkbuiltins_dld_opt =\x20
+mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)''',
+    "generated static DLD built-in generator options",
+    preserve_mtime=True,
+)
+
+replace_once(
+    mk_builtins_path,
+    '''$make_header = 0;
+$make_source = 0;
+
+$have_options = 1;''',
+    '''$make_header = 0;
+$make_source = 0;
+%dld_functions = ();
+
+$have_options = 1;''',
+    "DLD selection state in built-in generator",
+)
+
+replace_once(
+    mk_builtins_path,
+    '''  elsif ($opt eq "--source")
+    {
+      die "mk-builtins.pl: only one of --header or --source may be specified" if ($make_header);
+
+      $make_source = 1;
+    }
+  else
+    {''',
+    '''  elsif ($opt eq "--source")
+    {
+      die "mk-builtins.pl: only one of --header or --source may be specified" if ($make_header);
+
+      $make_source = 1;
+    }
+  elsif ($opt =~ /^--dld-function=(.+)$/)
+    {
+      $dld_functions{$1} = 1;
+    }
+  else
+    {''',
+    "DLD selection option in built-in generator",
+)
+
+replace_once(
+    mk_builtins_path,
+    '''die "usage: mk-builtins.pl --header|--source SRCDIR -- f1 f2 ..." if (! @ARGV);''',
+    '''die "usage: mk-builtins.pl --header|--source [--dld-function=NAME ...] SRCDIR -- f1 f2 ..." if (! @ARGV);''',
+    "built-in generator usage text",
+)
+
+replace_once(
+    mk_builtins_path,
+    '''      if (/^[ \\t]*DEF(METHOD|UN)[ \\t]*\\( *([^ ,]*).*$/)
+      {
+        $name = "F$2";
+        $is_method = ($1 eq "METHOD");
+      }
+      elsif (/^[ \\t]*DEF(METHOD|UN)X[ \\t]*\\( *"[^"]*" *, *([^ ,]*).*$/)
+      {
+        $name = $2;
+        $is_method = ($1 eq "METHOD");
+      }''',
+    '''      if (/^[ \\t]*DEF(METHOD|UN)_DLD[ \\t]*\\( *([^ ,]*).*$/)
+      {
+        $name = "F$2" if (exists ($dld_functions{$2}));
+        $is_method = ($1 eq "METHOD");
+      }
+      elsif (/^[ \\t]*DEF(METHOD|UN)X_DLD[ \\t]*\\( *"([^"]*)" *, *([^ ,]*).*$/)
+      {
+        $name = $3 if (exists ($dld_functions{$2}));
+        $is_method = ($1 eq "METHOD");
+      }
+      elsif (/^[ \\t]*DEF(METHOD|UN)[ \\t]*\\( *([^ ,]*).*$/)
+      {
+        $name = "F$2";
+        $is_method = ($1 eq "METHOD");
+      }
+      elsif (/^[ \\t]*DEF(METHOD|UN)X[ \\t]*\\( *"[^"]*" *, *([^ ,]*).*$/)
+      {
+        $name = $2;
+        $is_method = ($1 eq "METHOD");
+      }''',
+    "DLD declarations in built-in generator",
+)
+
+replace_once(
+    mk_builtins_path,
+    '''      if ($line =~ /^ *DEF(METHOD|UN) *\\( *([^ ,]*) *,.*$/)
+      {
+        $type = "fun";
+        $fname = "F$2";
+        $name = "$2";
+      }
+      elsif ($line =~ /^ *DEF(METHOD|UN)X *\\( *"([^"]*)" *, *([^ ,]*) *,.*$/)
+      {
+        $type = "fun";
+        $fname = "$3";
+        $name = "$2";
+      }''',
+    '''      if ($line =~ /^ *DEF(METHOD|UN)_DLD *\\( *([^ ,]*) *,.*$/)
+      {
+        if (exists ($dld_functions{$2}))
+          {
+            $type = "fun";
+            $fname = "F$2";
+            $name = "$2";
+          }
+      }
+      elsif ($line =~ /^ *DEF(METHOD|UN)X_DLD *\\( *"([^"]*)" *, *([^ ,]*) *,.*$/)
+      {
+        if (exists ($dld_functions{$2}))
+          {
+            $type = "fun";
+            $fname = "$3";
+            $name = "$2";
+          }
+      }
+      elsif ($line =~ /^ *DEF(METHOD|UN) *\\( *([^ ,]*) *,.*$/)
+      {
+        $type = "fun";
+        $fname = "F$2";
+        $name = "$2";
+      }
+      elsif ($line =~ /^ *DEF(METHOD|UN)X *\\( *"([^"]*)" *, *([^ ,]*) *,.*$/)
+      {
+        $type = "fun";
+        $fname = "$3";
+        $name = "$2";
+      }''',
+    "DLD installers in built-in generator",
+)
+
+replace_once(
+    defun_dld_path,
+    '''#if defined (OCTAVE_USE_STATIC_DEFUN)''',
+    '''#if defined (OCTAVE_USE_STATIC_DEFUN) && ! defined (OCTAVE_STATIC_DLD_BUILTINS)''',
+    "selective static DLD visibility guard",
+)
+PY
+
+if [[ "$octave_source_dir/libinterp/module.mk" -nt "$octave_source_dir/Makefile.in" \
+    || "$octave_source_dir/libinterp/dldfcn/module.mk" -nt "$octave_source_dir/Makefile.in" ]]; then
+  echo "Octave static DLD rewrites unexpectedly made Makefile.in stale" >&2
+  exit 1
+fi
+printf 'OCTAVE_CORE_STAGE=static-dld-source-rewrite pass builtins=gzip\n'
+
 python3 - "$octave_source_dir/liboctave/util/f77-fcn.h" <<'PY'
 from pathlib import Path
 import sys
@@ -1432,6 +1663,11 @@ grep -Eq '^#define HAVE_ARPACK[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable ARPACK" >&2; exit 1; }
 grep -Fq "ARPACK_LIBS = $arpack_library" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified ARPACK archive" >&2; exit 1; }
+grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip' "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
+grep -Fq 'STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)' \
+  "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the static DLD object selection" >&2; exit 1; }
 
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke begin\n'
 smoke_log="$evidence_dir/octave-libtool-f77-smoke.txt"
@@ -1517,6 +1753,15 @@ MAKE
   exit 1
 fi
 cat "$evidence_dir/octave-built-sources.txt"
+grep -Fq 'Fgzip (' "$octave_build_dir/libinterp/builtin-defun-decls.h" \
+  || { echo "Octave built-in declarations did not include static gzip" >&2; exit 1; }
+grep -Fq 'new octave_builtin (Fgzip, "gzip"' "$octave_build_dir/libinterp/builtins.cc" \
+  || { echo "Octave built-in registry did not include static gzip" >&2; exit 1; }
+if grep -Fq 'Fbzip2 (' "$octave_build_dir/libinterp/builtin-defun-decls.h" \
+    || grep -Fq 'new octave_builtin (Fbzip2, "bzip2"' "$octave_build_dir/libinterp/builtins.cc"; then
+  echo "Octave static DLD registry unexpectedly included bzip2" >&2
+  exit 1
+fi
 printf 'OCTAVE_CORE_STAGE=octave-built-sources pass\n'
 
 printf 'OCTAVE_CORE_STAGE=octave-build begin\n'
@@ -1553,6 +1798,71 @@ contract_probe="$output_dir/featool_runtime_contract.m"
 cp "$repo_root/test/featool_runtime_contract.m" "$contract_probe"
 eigs_script="$output_dir/eigs.m"
 cp "$octave_source_dir/scripts/sparse/eigs.m" "$eigs_script"
+static_dld_probe="$output_dir/octave-static-dld-probe.m"
+cat > "$static_dld_probe" <<'M'
+if (exist ("gzip", "builtin") != 5)
+  error ("static gzip DLD function was not registered as a built-in");
+endif
+
+input_file = [tempname(), ".txt"];
+fid = fopen (input_file, "wb");
+if (fid < 0)
+  error ("unable to create static DLD gzip probe input");
+endif
+fwrite (fid, "cosmopolitan static dld probe");
+fclose (fid);
+
+compressed_files = gzip (input_file);
+if (numel (compressed_files) != 1 || exist (compressed_files{1}, "file") != 2)
+  error ("static gzip DLD function did not create its output");
+endif
+unlink (input_file);
+unlink (compressed_files{1});
+
+loader_dir = tempname();
+mkdir (loader_dir);
+loader_file = [loader_dir, "/cosmo_external_loader_probe.oct"];
+loader_mex_file = [loader_dir, "/cosmo_external_mex_probe.mex"];
+fid = fopen (loader_file, "wb");
+if (fid < 0)
+  error ("unable to create external module rejection probe");
+endif
+fwrite (fid, "not a shared library");
+fclose (fid);
+fid = fopen (loader_mex_file, "wb");
+if (fid < 0)
+  error ("unable to create external MEX rejection probe");
+endif
+fwrite (fid, "not a shared library");
+fclose (fid);
+addpath (loader_dir);
+
+oct_loader_rejected = false;
+try
+  cosmo_external_loader_probe ();
+catch err
+  oct_loader_rejected = ! isempty (strfind (err.message, ...
+    "support for dynamically loaded libraries was unavailable or disabled when liboctave was built"));
+end_try_catch
+
+mex_loader_rejected = false;
+try
+  cosmo_external_mex_probe ();
+catch err
+  mex_loader_rejected = ! isempty (strfind (err.message, ...
+    "support for dynamically loaded libraries was unavailable or disabled when liboctave was built"));
+end_try_catch
+
+rmpath (loader_dir);
+unlink (loader_file);
+unlink (loader_mex_file);
+rmdir (loader_dir);
+if (! oct_loader_rejected || ! mex_loader_rejected)
+  error ("external .oct/MEX loading did not fail with the static-build diagnostic");
+endif
+
+disp ("OCTAVE_STATIC_DLD:gzip=pass");
+M
 
 linux_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
@@ -1606,10 +1916,24 @@ if ! printf '%s\n' "$contract_output" | tr -d '\r' \
   exit 1
 fi
 
+static_dld_output="$(
+  cd "$output_dir"
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    --no-init-path octave-static-dld-probe.m 2>&1
+)"
+printf '%s\n' "$static_dld_output"
+if ! printf '%s\n' "$static_dld_output" | tr -d '\r' \
+    | grep -qx 'OCTAVE_STATIC_DLD:gzip=pass'; then
+  echo "unexpected static DLD runtime probe output" >&2
+  exit 1
+fi
+
 sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
 sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
 sha256sum "$eigs_script" > "$output_dir/eigs.m.sha256"
+sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
 
 {
   printf 'octave_version=%s\n' "$OCTAVE_VERSION"
@@ -1636,6 +1960,8 @@ sha256sum "$eigs_script" > "$output_dir/eigs.m.sha256"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'contract_probe_sha256=%s\n' "$(sha256sum "$contract_probe" | awk '{print $1}')"
   printf 'eigs_script_sha256=%s\n' "$(sha256sum "$eigs_script" | awk '{print $1}')"
+  printf 'static_dld_builtins=gzip\n'
+  printf 'static_dld_probe_sha256=%s\n' "$(sha256sum "$static_dld_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'libcxx_gcc_forced_inline_fallback=disabled-for-static-build\n'
@@ -1657,6 +1983,7 @@ printf '%s\n' "$blas_output" > "$evidence_dir/octave-linux-blas-run.txt"
 printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
 printf '%s\n' "$contract_output" > "$evidence_dir/octave-linux-runtime-contract.txt"
+printf '%s\n' "$static_dld_output" > "$evidence_dir/octave-linux-static-dld-run.txt"
 
 cat "$evidence_dir/octave-core-probe.txt"
 cat "$evidence_dir/octave-file.txt"

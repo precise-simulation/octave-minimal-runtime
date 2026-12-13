@@ -125,6 +125,24 @@ startup before even a builtin expression could run. In the no-loader case the
 patch calls the already statically linked setter directly; shared builds retain
 the upstream dynamic lookup path.
 
+The static build also has a selective DLD-registration path. Octave's built-in
+generator accepts explicit DLD function names, and only those names are emitted
+into the startup symbol-table registry. Their existing `libinterp/dldfcn`
+objects are linked directly into `liboctinterp`, while normal shared builds keep
+the upstream module behavior. Milestone 7 qualifies this mechanism with `gzip`:
+zlib is already part of the pinned core closure, so the registration path can be
+exercised without adding a deferred optional dependency. `bzip2`, although it
+shares `gzip.cc`, is deliberately not registered. The current reduced FEATool
+contract itself has no DLD dependency; Qhull-backed geometry, FFTW, SUNDIALS,
+audio, and other optional DLD families remain deferred until a concrete FEATool
+path requires them.
+
+The static-DLD probe verifies that `gzip` reports as an Octave built-in and
+performs real compression with no external `.oct` file. It also creates arbitrary
+`.oct` and MEX files and requires Octave to reject both with the no-dynamic-loader
+diagnostic, preserving the boundary between explicitly registered functions and
+general module loading.
+
 For configure and the final link, `FLIBS` is preseeded to the exact target
 `libf2c.a -lm` pair. This prevents Autoconf's generic Fortran-runtime discovery
 from injecting a host compiler runtime or host library search path into the

@@ -572,3 +572,84 @@
 +#if defined (__COSMOPOLITAN__)
 +        }
 +#endif
+--- a/libinterp/module.mk
++++ b/libinterp/module.mk
+@@ -123,0 +124,3 @@
++STATIC_DLDFCN_BUILTINS = gzip
++STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),%reldir%/dldfcn/gzip_la-gzip.lo,)
++
+@@ -125 +128,2 @@
+-LIBINTERP_DLDFCN_LIBADD =
++LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
++EXTRA_%canon_reldir%_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)
+@@ -216 +220 @@
+-mkbuiltins_dld_opt =
++mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)
+--- a/libinterp/dldfcn/module.mk
++++ b/libinterp/dldfcn/module.mk
+@@ -100 +100 @@
+-%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)
++%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -9235 +9235 @@
+-libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)
++libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -9243,0 +9244,4 @@
++STATIC_DLDFCN_BUILTINS = gzip
++STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)
++LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
++EXTRA_libinterp_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)
+@@ -9291,0 +9296 @@
++mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)
+--- a/libinterp/mk-builtins.pl
++++ b/libinterp/mk-builtins.pl
+@@ -29,0 +30 @@
++%dld_functions = ();
+@@ -47,0 +49,4 @@
++    }
++  elsif ($opt =~ /^--dld-function=(.+)$/)
++    {
++      $dld_functions{$1} = 1;
+@@ -58 +63 @@
+-die "usage: mk-builtins.pl --header|--source SRCDIR -- f1 f2 ..." if (! @ARGV);
++die "usage: mk-builtins.pl --header|--source [--dld-function=NAME ...] SRCDIR -- f1 f2 ..." if (! @ARGV);
+@@ -82 +87,11 @@
+-      if (/^[ \t]*DEF(METHOD|UN)[ \t]*\( *([^ ,]*).*$/)
++      if (/^[ \t]*DEF(METHOD|UN)_DLD[ \t]*\( *([^ ,]*).*$/)
++      {
++        $name = "F$2" if (exists ($dld_functions{$2}));
++        $is_method = ($1 eq "METHOD");
++      }
++      elsif (/^[ \t]*DEF(METHOD|UN)X_DLD[ \t]*\( *"([^"]*)" *, *([^ ,]*).*$/)
++      {
++        $name = $3 if (exists ($dld_functions{$2}));
++        $is_method = ($1 eq "METHOD");
++      }
++      elsif (/^[ \t]*DEF(METHOD|UN)[ \t]*\( *([^ ,]*).*$/)
+@@ -210 +225,19 @@
+-      if ($line =~ /^ *DEF(METHOD|UN) *\( *([^ ,]*) *,.*$/)
++      if ($line =~ /^ *DEF(METHOD|UN)_DLD *\( *([^ ,]*) *,.*$/)
++      {
++        if (exists ($dld_functions{$2}))
++          {
++            $type = "fun";
++            $fname = "F$2";
++            $name = "$2";
++          }
++      }
++      elsif ($line =~ /^ *DEF(METHOD|UN)X_DLD *\( *"([^"]*)" *, *([^ ,]*) *,.*$/)
++      {
++        if (exists ($dld_functions{$2}))
++          {
++            $type = "fun";
++            $fname = "$3";
++            $name = "$2";
++          }
++      }
++      elsif ($line =~ /^ *DEF(METHOD|UN) *\( *([^ ,]*) *,.*$/)
+--- a/libinterp/corefcn/defun-dld.h
++++ b/libinterp/corefcn/defun-dld.h
+@@ -139 +139 @@
+-#if defined (OCTAVE_USE_STATIC_DEFUN)
++#if defined (OCTAVE_USE_STATIC_DEFUN) && ! defined (OCTAVE_STATIC_DLD_BUILTINS)
