@@ -252,11 +252,110 @@ jobs:
           }
           Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
 
-  octave-core-probe:
+  arpack-probe:
     needs:
       - openblas-probe
       - f2c-probe
     if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '') && ((github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '') || (needs.openblas-probe.result == 'success' && needs.f2c-probe.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download qualified OpenBLAS build product
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/openblas
+
+      - name: Download qualified OpenBLAS build product from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/openblas
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
+
+      - name: Download qualified f2c build products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/f2c
+
+      - name: Download qualified f2c build products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/f2c
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
+
+      - name: Build and run f2c ARPACK probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-arpack-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-arpack-inputs/f2c/out/integration"
+          bash util/cosmopolitan/build_arpack_probe.sh "$RUNNER_TEMP/cosmopolitan-arpack"
+
+      - name: Upload ARPACK probe and build product
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-arpack
+          path: |
+            ${{ runner.temp }}/cosmopolitan-arpack/out/**
+            ${{ runner.temp }}/cosmopolitan-arpack/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-arpack-windows:
+    needs: arpack-probe
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built ARPACK probe
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-arpack
+
+      - name: Verify and run ARPACK probe on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-arpack'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'arpack-probe.com'
+          $checksumFile = $ape + '.sha256'
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "ARPACK probe SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_ARPACK=pass') {
+            throw "Unexpected ARPACK probe output: $($output -join ' | ')"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_ARPACK=pass sha256=$actual"
+
+  octave-core-probe:
+    needs:
+      - openblas-probe
+      - f2c-probe
+      - arpack-probe
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '') && needs.arpack-probe.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -299,11 +398,18 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.qualified_artifacts_run_id }}
 
+      - name: Download qualified ARPACK build product
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/arpack
+
       - name: Configure and build static Octave core
         shell: bash
         run: |
           set -euo pipefail
           export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_ARPACK_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-inputs/arpack/out/integration/lib/libarpack.a"
           export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-octave-inputs/f2c/out/integration"
           export COSMO_SUITESPARSE_ROOT="$RUNNER_TEMP/cosmopolitan-octave-inputs/openblas/out/integration/suitesparse"
           bash util/cosmopolitan/build_octave_core_probe.sh "$RUNNER_TEMP/cosmopolitan-octave-core"

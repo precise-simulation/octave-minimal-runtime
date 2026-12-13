@@ -71,10 +71,11 @@ compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
 cxx_compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-c++"
 objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
 openblas_library="${COSMO_OPENBLAS_LIBRARY:-}"
+arpack_library="${COSMO_ARPACK_LIBRARY:-}"
 f2c_root="${COSMO_F2C_ROOT:-}"
 suitesparse_root="${COSMO_SUITESPARSE_ROOT:-}"
-if [[ -z "$openblas_library" || -z "$f2c_root" || -z "$suitesparse_root" ]]; then
-  echo "COSMO_OPENBLAS_LIBRARY, COSMO_F2C_ROOT, and COSMO_SUITESPARSE_ROOT are required" >&2
+if [[ -z "$openblas_library" || -z "$arpack_library" || -z "$f2c_root" || -z "$suitesparse_root" ]]; then
+  echo "COSMO_OPENBLAS_LIBRARY, COSMO_ARPACK_LIBRARY, COSMO_F2C_ROOT, and COSMO_SUITESPARSE_ROOT are required" >&2
   exit 2
 fi
 fort77="$f2c_root/host-bin/fort77"
@@ -100,7 +101,7 @@ chmod +x "$fort77" "$host_f2c"
 )
 
 for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
-    "$openblas_library" "$fort77" "$host_f2c" "$libf2c" \
+    "$openblas_library" "$arpack_library" "$fort77" "$host_f2c" "$libf2c" \
     "$libf2c_include/f2c.h" "$suitesparse_root/SHA256SUMS" \
     "$suitesparse_include/umfpack.h" "$suitesparse_include/amd.h" \
     "$suitesparse_include/SuiteSparse_config.h" "$suitesparse_config_library" \
@@ -110,6 +111,10 @@ for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
     exit 1
   fi
 done
+(
+  cd "$(dirname "$arpack_library")"
+  sha256sum --check --strict "$(basename "$arpack_library").sha256"
+)
 (
   cd "$suitesparse_root"
   sha256sum --check --strict SHA256SUMS
@@ -362,13 +367,15 @@ printf '%s  %s\n' "$OCTAVE_SHA256" "$octave_download" | sha256sum --check --stri
 mkdir -p "$octave_source_dir" "$octave_build_dir"
 tar -xJf "$octave_download" -C "$octave_source_dir" --strip-components=1
 
-python3 - "$octave_source_dir/configure.ac" "$octave_source_dir/configure" <<'PY'
+python3 - "$octave_source_dir/configure.ac" "$octave_source_dir/configure" \
+    "$octave_source_dir/m4/acinclude.m4" <<'PY'
 import os
 from pathlib import Path
 import sys
 
 configure_ac = Path(sys.argv[1])
 configure = Path(sys.argv[2])
+acinclude = Path(sys.argv[3])
 
 def replace_once(path, old, new, description):
     original_stat = path.stat()
@@ -481,6 +488,20 @@ esac''',
   ;;
 esac''',
     "generated dynamic-loader fatal block",
+)
+
+replace_once(
+    acinclude,
+    "#define F77_CHAR_ARG_LEN_DECL , long",
+    "#define F77_CHAR_ARG_LEN_DECL , int",
+    "ARPACK configure f2c hidden CHARACTER length",
+)
+
+replace_once(
+    configure,
+    "#define F77_CHAR_ARG_LEN_DECL , long",
+    "#define F77_CHAR_ARG_LEN_DECL , int",
+    "generated ARPACK configure f2c hidden CHARACTER length",
 )
 
 replace_once(
@@ -1347,7 +1368,7 @@ configure_args=(
   --without-klu
   --without-sundials_nvecserial
   --without-sundials_ida
-  --without-arpack
+  "--with-arpack=$arpack_library"
   "--with-pcre2=$pcre_library"
   "--with-pcre2-includedir=$pcre_prefix/include"
   "--with-pcre2-libdir=$pcre_prefix/lib"
@@ -1370,11 +1391,11 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 )
 
 {
-  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
+  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
-  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK)' \
+  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK)' \
     "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
@@ -1407,6 +1428,10 @@ grep -Eq '^#define HAVE_AMD[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable AMD" >&2; exit 1; }
 grep -Eq '^#define HAVE_UMFPACK[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable UMFPACK" >&2; exit 1; }
+grep -Eq '^#define HAVE_ARPACK[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable ARPACK" >&2; exit 1; }
+grep -Fq "ARPACK_LIBS = $arpack_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified ARPACK archive" >&2; exit 1; }
 
 printf 'OCTAVE_CORE_STAGE=octave-libtool-f77-smoke begin\n'
 smoke_log="$evidence_dir/octave-libtool-f77-smoke.txt"
@@ -1599,6 +1624,7 @@ sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
   printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
   printf 'fast_float_source_sha256=%s\n' "$FAST_FLOAT_SHA256"
   printf 'openblas_library_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
+  printf 'arpack_library_sha256=%s\n' "$(sha256sum "$arpack_library" | awk '{print $1}')"
   printf 'libf2c_sha256=%s\n' "$(sha256sum "$libf2c" | awk '{print $1}')"
   printf 'suitesparse_config_sha256=%s\n' "$(sha256sum "$suitesparse_config_library" | awk '{print $1}')"
   printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"

@@ -30,6 +30,11 @@
 +AC_LANG(C++)
 +
  if test $ENABLE_64 = yes; then
+--- a/m4/acinclude.m4
++++ b/m4/acinclude.m4
+@@ -1065 +1065 @@
+-#define F77_CHAR_ARG_LEN_DECL , long
++#define F77_CHAR_ARG_LEN_DECL , int
 --- a/configure
 +++ b/configure
 @@ -36784,6 +36784,0 @@
@@ -64,6 +69,9 @@
 +ac_compiler_gnu=$ac_cv_cxx_compiler_gnu
 +
  if test $ENABLE_64 = yes; then
+@@ -108462 +108462 @@
+-#define F77_CHAR_ARG_LEN_DECL , long
++#define F77_CHAR_ARG_LEN_DECL , int
 --- a/liboctave/util/f77-fcn.h
 +++ b/liboctave/util/f77-fcn.h
 @@ -276 +276 @@
