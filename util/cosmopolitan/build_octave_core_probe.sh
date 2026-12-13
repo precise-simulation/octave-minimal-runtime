@@ -76,6 +76,7 @@ fort77="$f2c_root/host-bin/fort77"
 host_f2c="$f2c_root/host-bin/f2c"
 libf2c="$f2c_root/target/lib/libf2c.a"
 libf2c_include="$f2c_root/target/include"
+fort77_wrapper="$work_dir/cosmo-fort77"
 chmod +x "$fort77" "$host_f2c"
 
 (
@@ -96,6 +97,18 @@ for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
   fi
 done
 printf 'OCTAVE_CORE_STAGE=qualified-dependencies pass\n'
+
+# Libtool's F77 tag exports CC as the tagged compiler when it invokes the
+# compiler command.  fort77 also uses CC to select the C compiler for f2c's
+# translated output, so invoking fort77 directly through libtool makes it call
+# itself recursively on the generated C source.  Keep fort77 as the tagged F77
+# driver, but reset its C backend to the Cosmopolitan compiler at the wrapper
+# boundary.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'exec env CC=%q %q "$@"\n' "$compiler" "$fort77"
+} > "$fort77_wrapper"
+chmod +x "$fort77_wrapper"
 
 lock_line="$(
   awk -F '\t' '
@@ -380,13 +393,13 @@ PY
 export PATH="$f2c_root/host-bin:$PATH"
 export CC="$compiler"
 export CXX="$cxx_compiler"
-export F77="$fort77"
+export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
 export CPATH="$libf2c_include:$pcre_prefix/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
 export LIBRARY_PATH="$f2c_root/target/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
-export FFLAGS="-O0 -fnofast-math"
+export FFLAGS="-O2"
 export CPPFLAGS="-I$libf2c_include -I$pcre_prefix/include -I$fast_float_source_dir/include"
 export LDFLAGS="-L$f2c_root/target/lib -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
@@ -517,7 +530,7 @@ printf 'OCTAVE_CORE_STAGE=octave-f2c-translate-smoke pass lines=%s bytes=%s\n' \
 
 printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke begin\n'
 if ! timeout --signal=TERM --kill-after=5s 60s \
-    "$compiler" -O0 -I"$libf2c_include" -c "$smoke_c" -o "$smoke_object" \
+    "$compiler" -O2 -ffast-math -I"$libf2c_include" -c "$smoke_c" -o "$smoke_object" \
     > "$evidence_dir/octave-f2c-compile-smoke.txt" 2>&1; then
   cat "$evidence_dir/octave-f2c-compile-smoke.txt" >&2
   exit 1
@@ -528,7 +541,7 @@ printf 'OCTAVE_CORE_STAGE=octave-f2c-compile-smoke pass\n'
 (
   cd "$octave_build_dir"
   timeout --signal=TERM --kill-after=10s 90s \
-    ./libtool --tag=F77 --mode=compile "$fort77" -v -O0 -fnofast-math -c \
+    ./libtool --tag=F77 --mode=compile "$F77" -v -O2 -c \
       -o cosmo-f77-smoke.lo "$smoke_source" \
     2>&1 | tee "$smoke_log"
 ) &
@@ -634,7 +647,8 @@ sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
-  printf 'f77=%s\n' "$fort77"
+  printf 'f77=%s\n' "$F77"
+  printf 'fort77=%s\n' "$fort77"
   printf 'fflags=%s\n' "$FFLAGS"
   printf 'flibs=%s\n' "$FLIBS"
   printf 'libtool_f77_pic_cache=%s\n' "$lt_cv_prog_compiler_pic_F77"
