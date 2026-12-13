@@ -2287,6 +2287,19 @@ delaunayn_script="$output_dir/delaunayn.m"
 cp "$octave_source_dir/scripts/geometry/convhull.m" "$convhull_script"
 cp "$octave_source_dir/scripts/geometry/delaunay.m" "$delaunay_script"
 cp "$octave_source_dir/scripts/geometry/delaunayn.m" "$delaunayn_script"
+python3 - "$delaunayn_script" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+old = "  if (! isequal (T, 0))  # skip trivial simplex check if no simplexes"
+new = "  if (numel (T) != 1 || T != 0)  # skip trivial simplex check if no simplexes"
+if text.count(old) != 1:
+    raise SystemExit(f"expected one delaunayn isequal guard, found {text.count(old)}")
+path.write_text(text.replace(old, new, 1), encoding="utf-8")
+PY
+printf 'OCTAVE_CORE_STAGE=geometry-script-closure pass helpers=none\n'
 numerical_parity_probe="$output_dir/cosmopolitan_numerical_runtime.m"
 cat > "$numerical_parity_probe" <<'M'
 function cosmopolitan_numerical_runtime ()
