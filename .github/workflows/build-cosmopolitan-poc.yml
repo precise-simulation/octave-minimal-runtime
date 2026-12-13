@@ -8,6 +8,11 @@ on:
         required: false
         default: ''
         type: string
+      qualified_octave_core_run_id:
+        description: Optional prior run ID whose Octave core artifact already passed Linux qualification
+        required: false
+        default: ''
+        type: string
   push:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
@@ -111,7 +116,7 @@ jobs:
           retention-days: 7
 
   openblas-probe:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_artifacts_run_id == '' && inputs.qualified_octave_core_run_id == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -190,7 +195,7 @@ jobs:
           }
 
   f2c-probe:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_artifacts_run_id == '' && inputs.qualified_octave_core_run_id == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -251,7 +256,7 @@ jobs:
     needs:
       - openblas-probe
       - f2c-probe
-    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '') || (needs.openblas-probe.result == 'success' && needs.f2c-probe.result == 'success')) }}
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '') && ((github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '') || (needs.openblas-probe.result == 'success' && needs.f2c-probe.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -315,15 +320,28 @@ jobs:
 
   run-octave-core-windows:
     needs: octave-core-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '') || needs.octave-core-probe.result == 'success') }}
     runs-on: windows-2025
     timeout-minutes: 10
+    permissions:
+      actions: read
 
     steps:
       - name: Download Linux-built Octave core APE
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-x86_64-octave-core
           path: ${{ runner.temp }}/cosmopolitan-octave-core
+
+      - name: Download qualified Octave core APE from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
 
       - name: Verify and run Octave core on Windows
         shell: pwsh
