@@ -222,6 +222,9 @@ jobs:
               $manifest.fft_backend -ne '${{ matrix.fft_backend }}') {
             throw 'Source runtime manifest variant metadata is invalid'
           }
+          if ($manifest.toolchain_provenance -notcontains 'octave_curl_ftp_option_guard=protocol-list-v1') {
+            throw 'Source runtime is missing the Octave protocol-pruned curl compatibility guard'
+          }
           if ('${{ matrix.curl_mode }}' -eq 'schannel') {
             if ($manifest.curl_version -ne $env:CURL_VERSION -or
                 $manifest.curl_source_sha256 -ne $env:CURL_SHA256.ToLowerInvariant() -or
