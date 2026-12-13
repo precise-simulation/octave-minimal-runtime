@@ -66,12 +66,13 @@ translated, linked with `libf2c`, and executed as `f2c-probe.com`.
 
 `build_octave_core_probe.sh` is the first Milestone 2 build. The hosted workflow
 first qualifies OpenBLAS/C-LAPACK and f2c independently, then publishes the
-exact static library, host translator/driver, target `libf2c.a`, and `f2c.h` as
-artifacts. The Octave job consumes those build products instead of rebuilding
-them, bootstraps only the pinned Cosmopolitan compiler, builds repository-pinned
-PCRE2 10.49 as a static Unicode library, and configures the pinned Octave 11.3.0
-source with shared libraries, dynamic module loading, GUI support, and nearly
-all optional external libraries disabled. The accompanying
+exact static library, the qualified SuiteSparse_config/AMD/UMFPACK payload, host
+translator/driver, target `libf2c.a`, and `f2c.h` as artifacts. The Octave job
+consumes those build products instead of rebuilding them, bootstraps only the
+pinned Cosmopolitan compiler, builds repository-pinned PCRE2 10.49 and zlib as
+static libraries, stages the pinned RapidJSON headers, and configures the pinned
+Octave 11.3.0 source with shared libraries, dynamic module loading, GUI support,
+and unrelated optional external libraries disabled. The accompanying
 `octave-11.3.0-static-cosmopolitan.patch` documents the intended upstream
 source changes at this stage. The build script applies the same edits as exact
 source rewrites so an upstream source drift fails loudly instead of
@@ -112,6 +113,25 @@ target `libf2c.a -lm` pair, and neither dynamic-loader API macro may be defined.
 X11 is explicitly disabled and `X11_LIBS` must remain empty. The major aggregate
 link-dependency variables are also retained as evidence and rejected if they
 contain host `/usr` library paths, shared-library suffixes, or X11 libraries.
+
+The reduced build explicitly disables `qrupdate`. Octave 11.3's generated
+configure script normally relies on the qrupdate Fortran probe to restore its
+runtime Autoconf language state to C++ before the following SuiteSparse checks.
+When qrupdate is disabled, that conditional probe is skipped even though the
+generated SuiteSparse test programs still contain C++ `namespace` syntax; they
+would otherwise be compiled as `conftest.c` with the C driver and reported as
+missing libraries. The PoC restores the C++ configure language unconditionally
+before SuiteSparse and verifies SuiteSparse_config, AMD, and UMFPACK explicitly
+before starting the long core compile.
+
+The repository-pinned RapidJSON 1.1.0 headers need one compiler-compatibility
+adjustment for the current Cosmopolitan GCC. `GenericStringRef` has immutable
+`const` data members, but the 1.1.0 header still defines a copy-assignment
+operator that assigns those members. The core build converts that impossible
+definition into the private, non-defined assignment declaration used by patched
+RapidJSON packages, then compiles a small `rapidjson::Document` probe before
+starting Octave. Plain `jsonencode`/`jsondecode` are required by the reduced
+contract; RapidJSON's optional `PrettyWriter` support is not part of this gate.
 
 Cosmopolitan's C++ standard library currently does not provide floating-point
 `std::from_chars`, which Octave uses when it is available. The core probe pins

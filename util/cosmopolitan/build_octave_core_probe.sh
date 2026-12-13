@@ -297,6 +297,51 @@ if [[ ! -f "$rapidjson_source_dir/include/rapidjson/rapidjson.h" ]]; then
   exit 1
 fi
 
+# RapidJSON 1.1.0 defines GenericStringRef's copy-assignment operator inline
+# even though both data members are const.  Newer GCC diagnoses the assignment
+# to the const length member while parsing the template body.  Keep the pinned
+# source version, but apply the same semantic fix used by maintained packages:
+# make the already-invalid assignment operator a private declaration instead of
+# compiling an impossible definition.
+python3 - "$rapidjson_source_dir/include/rapidjson/document.h" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+
+public_assignment = """    GenericStringRef& operator=(const GenericStringRef& rhs) { s = rhs.s; length = rhs.length; }\n\n"""
+private_anchor = """    template<SizeType N>\n    GenericStringRef(CharType (&str)[N]) /* = delete */;\n"""
+private_assignment = """    template<SizeType N>\n    GenericStringRef(CharType (&str)[N]) /* = delete */;\n    //! Copy assignment operator not permitted - immutable type\n    GenericStringRef& operator=(const GenericStringRef& rhs) /* = delete */;\n"""
+
+if text.count(public_assignment) != 1:
+    raise SystemExit("expected one RapidJSON GenericStringRef assignment definition")
+if text.count(private_anchor) != 1:
+    raise SystemExit("expected one RapidJSON GenericStringRef private constructor anchor")
+
+text = text.replace(public_assignment, "", 1)
+text = text.replace(private_anchor, private_assignment, 1)
+path.write_text(text, encoding="utf-8")
+PY
+
+printf 'OCTAVE_CORE_STAGE=rapidjson-cxx-compile-smoke begin\n'
+rapidjson_smoke_source="$work_dir/rapidjson-compile-smoke.cc"
+rapidjson_smoke_object="$work_dir/rapidjson-compile-smoke.o"
+cat > "$rapidjson_smoke_source" <<'CPP'
+#include <rapidjson/document.h>
+
+int
+main ()
+{
+  rapidjson::Document document;
+  document.Parse ("{\"value\":1}");
+  return document.HasParseError () || ! document.HasMember ("value");
+}
+CPP
+"$cxx_compiler" -O2 -g0 -I"$rapidjson_source_dir/include" \
+  -c "$rapidjson_smoke_source" -o "$rapidjson_smoke_object"
+printf 'OCTAVE_CORE_STAGE=rapidjson-cxx-compile-smoke pass\n'
+
 printf 'OCTAVE_CORE_STAGE=fast-float-bootstrap begin\n'
 fast_float_download="$download_dir/$FAST_FLOAT_ARCHIVE"
 curl --fail --location --retry 5 --retry-all-errors \

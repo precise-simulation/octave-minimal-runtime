@@ -22,6 +22,14 @@
 +    else
 +      DL_API_MSG="disabled (static build)"
 +    fi
+@@ -2213,3 +2213,6 @@
+ LIBS="$save_LIBS"
+-
++## Keep SuiteSparse probes in the C++ language even when qrupdate is disabled.
++## The qrupdate Fortran probe normally restores this runtime language state.
++AC_LANG(C++)
++
+ if test $ENABLE_64 = yes; then
 --- a/configure
 +++ b/configure
 @@ -36784,6 +36784,0 @@
@@ -46,6 +54,16 @@
 +    else
 +      DL_API_MSG="disabled (static build)"
 +    fi
+@@ -104835,3 +104835,8 @@
+ LIBS="$save_LIBS"
+-
++ac_ext=cpp
++ac_cpp='$CXXCPP $CPPFLAGS'
++ac_compile='$CXX -c $CXXFLAGS $CPPFLAGS conftest.$ac_ext >&5'
++ac_link='$CXX -o conftest$ac_exeext $CXXFLAGS $CPPFLAGS $LDFLAGS conftest.$ac_ext $LIBS >&5'
++ac_compiler_gnu=$ac_cv_cxx_compiler_gnu
++
+ if test $ENABLE_64 = yes; then
 --- a/liboctave/util/f77-fcn.h
 +++ b/liboctave/util/f77-fcn.h
 @@ -276 +276 @@
