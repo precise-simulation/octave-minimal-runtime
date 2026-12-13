@@ -4,6 +4,7 @@ param(
     [string]$RuntimeRoot,
     [string]$ExpectedProfile = '',
     [string]$ExpectedVersion = '11.3.0',
+    [string]$ExpectedSourceDistribution = '',
     [string]$ArchivePath = '',
     [string]$SevenZip = '7z.exe',
     [string]$Zstd = 'zstd.exe'
@@ -23,11 +24,16 @@ function Assert-RuntimeTree([string]$Root, [string]$Profile) {
     }
 
     $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $SourceDistribution = if ($ExpectedSourceDistribution) {
+        $ExpectedSourceDistribution
+    } else {
+        "octave-$ExpectedVersion-w64"
+    }
     if ($Manifest.format_version -ne 1 -or
         $Manifest.artifact -ne 'featool-octave-runtime-win-x64' -or
         $Manifest.platform -ne 'win-x64' -or
         $Manifest.octave_version -ne $ExpectedVersion -or
-        $Manifest.source_distribution -ne "octave-$ExpectedVersion-w64") {
+        $Manifest.source_distribution -ne $SourceDistribution) {
         throw "Runtime manifest identity is invalid: $ManifestPath"
     }
     if ($Profile -and $Manifest.profile -ne $Profile) {

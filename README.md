@@ -72,6 +72,65 @@ for Qt. The builder removes Octave's generated bundled-package registry because
 its only cross-run difference is a wall-clock timestamp and all referenced
 bundled packages are already pruned from the runtime.
 
+### Experimental Windows source-build lane
+
+`.github/workflows/build-windows-source-runtime.yml` is the size-optimization
+lane below the stock-distribution pruning floor. It builds the pinned GNU Octave
+11.3.0 source archive (SHA-256
+`2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1`)
+with the separately pinned official Windows 11.3.0 distribution used as the
+MinGW/MSYS2 compiler and dependency sysroot. The source
+build disables Qt, FLTK, OpenGL, GraphicsMagick, FreeType/fontconfig, readline,
+Java, documentation, and the native optional families already absent from the
+qualified stock headless runtime. Runtime assembly rejects any resulting Qt,
+FLTK, GraphicsMagick, fontconfig, FreeType, GL2PS, readline, or native OpenGL
+dependency so the measured artifacts prove the cut at the PE-closure level.
+
+The workflow builds three independent headless variants so each optimization is
+measured against the previous step:
+
+- `stockcurl-fftw`: source-built headless Octave using the pinned sysroot curl
+  and FFTW libraries;
+- `schannel-fftw`: replaces that curl/TLS closure with curl 8.23.0 from
+  `util/manylinux-deps.lock`, built as a shared FILE/HTTP/HTTPS-only library
+  using Windows Schannel;
+- `schannel-nofftw`: additionally configures Octave with `--without-fftw3` and
+  `--without-fftw3f` as a diagnostic size experiment. Octave 11.3's configure
+  help still describes this as an FFTPACK fallback, but the release source
+  guards the public `fft`/`ifft` array methods with `HAVE_FFTW` and throws when
+  FFTW is disabled. This artifact therefore uses the separate
+  `headless-cli-featool-nohelp-nofftw-probe` profile and is not a compatible
+  FEATool runtime candidate.
+
+Every variant records its source/toolchain hashes, configure arguments, complete
+PE dependency graph, file hashes, payload size, and archive sizes. After all
+three builds complete, one comparison job measures the three artifacts
+sequentially on the same Windows runner. It records startup timing for all
+variants, runs the identical FFT workload for the two FFTW builds, and verifies
+the expected FFT-unavailable error for the diagnostic no-FFTW build. The two
+compatible FFTW archives are then verified through `setup-windows` and run
+`test/featool_runtime_contract.m` including the packaged MEX loader probe. A
+manual `qualify_featool` dispatch runs those same two candidates through the
+strict-isolation FEATool numerical, MEX, packaged Python, and Tk qualification as
+the canonical stock Windows builder through
+`util/qualify_octave_runtime_windows.ps1`, then uploads qualification evidence
+keyed by the exact runtime-manifest and runner-archive SHA-256 values.
+The compatible source-built candidates use the distinct
+`headless-cli-featool-nohelp` profile: assembly removes `doc-cache` and
+`built-in-docstrings`, preserving the stock help-enabled profile as the default
+while including the previously qualified ~2.8 MiB no-help reduction in this
+production-size experiment.
+Manual and reusable-workflow callers can also enable `verify_reproducibility`.
+Each matrix variant is then rebuilt from a fresh work root in a separate runner
+job, and its complete runtime manifest must be byte-identical to the first build.
+Keeping the repeat build in a separate job gives both source compilations their
+own GitHub Actions execution budget.
+
+This lane is experimental evidence for selecting the next Windows runtime
+profile. Its artifacts are not consumed by the release workflow until a variant
+has completed hosted size/performance comparison, repeat-build reproducibility,
+and the authenticated FEATool qualification gate.
+
 ## GitHub Releases
 
 Maintainer release and recovery procedures are in [`RELEASING.md`](RELEASING.md).
