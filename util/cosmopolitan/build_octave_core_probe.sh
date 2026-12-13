@@ -1755,10 +1755,7 @@ fi
 cat "$evidence_dir/octave-built-sources.txt"
 grep -Fq 'Fgzip (' "$octave_build_dir/libinterp/builtin-defun-decls.h" \
   || { echo "Octave built-in declarations did not include static gzip" >&2; exit 1; }
-grep -Fq 'new octave_builtin (Fgzip, "gzip"' "$octave_build_dir/libinterp/builtins.cc" \
-  || { echo "Octave built-in registry did not include static gzip" >&2; exit 1; }
-if grep -Fq 'Fbzip2 (' "$octave_build_dir/libinterp/builtin-defun-decls.h" \
-    || grep -Fq 'new octave_builtin (Fbzip2, "bzip2"' "$octave_build_dir/libinterp/builtins.cc"; then
+if grep -Fq 'Fbzip2 (' "$octave_build_dir/libinterp/builtin-defun-decls.h"; then
   echo "Octave static DLD registry unexpectedly included bzip2" >&2
   exit 1
 fi
@@ -1768,6 +1765,12 @@ printf 'OCTAVE_CORE_STAGE=octave-build begin\n'
 if ! make -C "$octave_build_dir" -j"$jobs" src/octave-cli 2>&1 \
     | tee "$evidence_dir/octave-build.txt"; then
   tail -n 400 "$evidence_dir/octave-build.txt" >&2
+  exit 1
+fi
+grep -Fq 'new octave_builtin (Fgzip, "gzip"' "$octave_build_dir/libinterp/builtins.cc" \
+  || { echo "Octave built-in registry did not include static gzip" >&2; exit 1; }
+if grep -Fq 'new octave_builtin (Fbzip2, "bzip2"' "$octave_build_dir/libinterp/builtins.cc"; then
+  echo "Octave static DLD registry unexpectedly included bzip2" >&2
   exit 1
 fi
 printf 'OCTAVE_CORE_STAGE=octave-build pass\n'
