@@ -37,6 +37,8 @@ fftw_prefix="$work_dir/fftw-prefix"
 hdf5_source_dir="$work_dir/hdf5-source"
 hdf5_build_dir="$work_dir/hdf5-build"
 hdf5_prefix="$work_dir/hdf5-prefix"
+qhull_source_dir="$work_dir/qhull-source"
+qhull_build_dir="$work_dir/qhull-build"
 rapidjson_source_dir="$work_dir/rapidjson-source"
 fast_float_source_dir="$work_dir/fast-float-source"
 octave_source_dir="$work_dir/octave-source"
@@ -44,7 +46,7 @@ octave_build_dir="$work_dir/octave-build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 
-for command_name in awk cp curl file find grep make nm python3 sha256sum tail tar tee timeout tr unzip wc; do
+for command_name in awk cmake cp curl file find grep make nm python3 sha256sum tail tar tee timeout tr unzip wc; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is missing: $command_name" >&2
     exit 1
@@ -57,7 +59,8 @@ rm -rf "$download_dir" "$pcre_source_dir" \
   "$pcre_build_dir" "$pcre_prefix" "$zlib_source_dir" "$zlib_prefix" \
   "$fftw_source_dir" "$fftw_double_build_dir" "$fftw_float_build_dir" \
   "$fftw_prefix" "$hdf5_source_dir" "$hdf5_build_dir" "$hdf5_prefix" \
-  "$rapidjson_source_dir" "$fast_float_source_dir" "$octave_source_dir" \
+  "$qhull_source_dir" "$qhull_build_dir" "$rapidjson_source_dir" \
+  "$fast_float_source_dir" "$octave_source_dir" \
   "$octave_build_dir" "$output_dir" "$evidence_dir"
 if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   rm -rf "$toolchain_dir"
@@ -465,6 +468,45 @@ if nm -u "$hdf5_library" | grep -Eq '[[:space:]](dlopen|dlsym|dlclose|dlerror)$'
   exit 1
 fi
 
+qhull_lock_line="$(
+  awk -F '\t' '
+    $1 == "qhull" { print; count += 1 }
+    END { if (count != 1) exit 1 }
+  ' "$lock_file"
+)"
+IFS=$'\t' read -r qhull_name qhull_version qhull_archive qhull_sha256 qhull_url <<<"$qhull_lock_line"
+qhull_download="$download_dir/$qhull_archive"
+curl --fail --location --retry 5 --retry-all-errors --output "$qhull_download" "$qhull_url"
+printf '%s  %s\n' "$qhull_sha256" "$qhull_download" | sha256sum --check --strict
+mkdir -p "$qhull_source_dir" "$qhull_build_dir"
+tar -xzf "$qhull_download" -C "$qhull_source_dir" --strip-components=1
+printf 'OCTAVE_CORE_STAGE=qhull-configure begin\n'
+cmake -S "$qhull_source_dir" -B "$qhull_build_dir" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER="$compiler" \
+  -DCMAKE_CXX_COMPILER="$cxx_compiler" \
+  -DBUILD_SHARED_LIBS=OFF \
+  -DBUILD_STATIC_LIBS=ON \
+  -DLINK_APPS_SHARED=OFF \
+  > "$evidence_dir/qhull-configure.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/qhull-configure.txt" >&2; exit 1; }
+printf 'OCTAVE_CORE_STAGE=qhull-configure pass\n'
+printf 'OCTAVE_CORE_STAGE=qhull-build begin\n'
+cmake --build "$qhull_build_dir" --target qhullstatic_r --parallel "$jobs" \
+  > "$evidence_dir/qhull-build.txt" 2>&1 \
+  || { tail -n 200 "$evidence_dir/qhull-build.txt" >&2; exit 1; }
+printf 'OCTAVE_CORE_STAGE=qhull-build pass\n'
+qhull_library="$qhull_build_dir/libqhullstatic_r.a"
+if [[ ! -f "$qhull_library" \
+    || ! -f "$qhull_source_dir/src/libqhull_r/libqhull_r.h" ]]; then
+  echo "Qhull static integration payload was not produced" >&2
+  exit 1
+fi
+if ! nm -g --defined-only "$qhull_library" | grep -Eq '[[:space:]]qh_qhull$'; then
+  echo "Qhull static archive did not export qh_qhull" >&2
+  exit 1
+fi
+
 rapidjson_lock_line="$(
   awk -F '\t' '
     $1 == "rapidjson" { print; count += 1 }
@@ -764,11 +806,11 @@ replace_once(
     module_path,
     '''DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
 LIBINTERP_DLDFCN_LIBADD =''',
-    '''STATIC_DLDFCN_BUILTINS = gzip
-STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),%reldir%/dldfcn/gzip_la-gzip.lo,)
+    '''STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__
+STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),%reldir%/dldfcn/gzip_la-gzip.lo %reldir%/dldfcn/convhulln_la-convhulln.lo %reldir%/dldfcn/__delaunayn___la-__delaunayn__.lo,)
 
 DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
-LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
+LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS) $(if $(filter no,$(SHARED_LIBS)),$(QHULL_LIBS),)
 EXTRA_%canon_reldir%_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)''',
     "static DLD liboctinterp integration block",
     preserve_mtime=True,
@@ -791,6 +833,22 @@ replace_once(
 )
 
 replace_once(
+    dld_module_path,
+    '''%canon_reldir%___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)''',
+    '''%canon_reldir%___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)''',
+    "static __delaunayn__ DLD compile mode",
+    preserve_mtime=True,
+)
+
+replace_once(
+    dld_module_path,
+    '''%canon_reldir%_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)''',
+    '''%canon_reldir%_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)''',
+    "static convhulln DLD compile mode",
+    preserve_mtime=True,
+)
+
+replace_once(
     makefile_in_path,
     '''libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)''',
     '''libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)''',
@@ -800,13 +858,29 @@ replace_once(
 
 replace_once(
     makefile_in_path,
+    '''libinterp_dldfcn___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)''',
+    '''libinterp_dldfcn___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)''',
+    "generated static __delaunayn__ DLD compile mode",
+    preserve_mtime=True,
+)
+
+replace_once(
+    makefile_in_path,
+    '''libinterp_dldfcn_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)''',
+    '''libinterp_dldfcn_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)''',
+    "generated static convhulln DLD compile mode",
+    preserve_mtime=True,
+)
+
+replace_once(
+    makefile_in_path,
     '''DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
 LIBINTERP_DLDFCN_LIBADD = ''',
     '''DLD_LIBOCTINTERP_LIBADD = $(OCT_LTLINK_DEPS)
 LIBINTERP_DLDFCN_LIBADD =\x20
-STATIC_DLDFCN_BUILTINS = gzip
-STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)
-LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS)
+STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__
+STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo libinterp/dldfcn/convhulln_la-convhulln.lo libinterp/dldfcn/__delaunayn___la-__delaunayn__.lo,)
+LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS) $(if $(filter no,$(SHARED_LIBS)),$(QHULL_LIBS),)
 EXTRA_libinterp_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)''',
     "generated static DLD liboctinterp integration block",
     preserve_mtime=True,
@@ -962,7 +1036,7 @@ if [[ "$octave_source_dir/libinterp/module.mk" -nt "$octave_source_dir/Makefile.
   echo "Octave static DLD rewrites unexpectedly made Makefile.in stale" >&2
   exit 1
 fi
-printf 'OCTAVE_CORE_STAGE=static-dld-source-rewrite pass builtins=gzip\n'
+printf 'OCTAVE_CORE_STAGE=static-dld-source-rewrite pass builtins=gzip,convhulln,__delaunayn__\n'
 
 python3 - "$octave_source_dir/liboctave/util/f77-fcn.h" <<'PY'
 from pathlib import Path
@@ -1707,13 +1781,13 @@ export CC="$compiler"
 export CXX="$cxx_compiler"
 export F77="$fort77_wrapper"
 export FLIBS="$libf2c -lm"
-export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$hdf5_prefix/include:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$hdf5_prefix/lib:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export CPATH="$libf2c_include:$suitesparse_include:$zlib_prefix/include:$fftw_prefix/include:$hdf5_prefix/include:$qhull_source_dir/src:$pcre_prefix/include:$rapidjson_source_dir/include:$fast_float_source_dir/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$f2c_root/target/lib:$suitesparse_lib:$zlib_prefix/lib:$fftw_prefix/lib:$hdf5_prefix/lib:$qhull_build_dir:$pcre_prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 export CFLAGS="-O2 -g0"
 export CXXFLAGS="-O2 -g0"
 export FFLAGS="-O2"
-export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$hdf5_prefix/include -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
-export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$hdf5_prefix/lib -L$pcre_prefix/lib"
+export CPPFLAGS="-I$libf2c_include -I$suitesparse_include -I$zlib_prefix/include -I$fftw_prefix/include -I$hdf5_prefix/include -I$qhull_source_dir/src -I$pcre_prefix/include -I$rapidjson_source_dir/include -I$fast_float_source_dir/include"
+export LDFLAGS="-L$f2c_root/target/lib -L$suitesparse_lib -L$zlib_prefix/lib -L$fftw_prefix/lib -L$hdf5_prefix/lib -L$qhull_build_dir -L$pcre_prefix/lib"
 export BLAS_LIBS="$openblas_library"
 export LAPACK_LIBS="$openblas_library"
 export OCTAVE_CLI_LTLDFLAGS="-all-static"
@@ -1744,7 +1818,9 @@ configure_args=(
   --without-x
   --without-opengl
   --without-fltk
-  --without-qhull_r
+  "--with-qhull_r=$qhull_library -lm"
+  "--with-qhull_r-includedir=$qhull_source_dir/src"
+  "--with-qhull_r-libdir=$qhull_build_dir"
   "--with-z=$zlib_library"
   "--with-z-includedir=$zlib_prefix/include"
   "--with-z-libdir=$zlib_prefix/lib"
@@ -1809,11 +1885,11 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
 )
 
 {
-  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|FFTW3_LIBS|FFTW3F_LIBS|HDF5_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
+  grep -E '^(SHARED_LIBS|STATIC_LIBS|FLIBS|ARPACK_LIBS|FFTW3_LIBS|FFTW3F_LIBS|HDF5_LIBS|QHULL_R_LIBS|QHULL_LIBS|DL_LIBS|X11_LIBS|GNULIB_LINK_DEPS|LIBOCTAVE_LINK_DEPS|LIBOCTINTERP_LINK_DEPS|OCTAVE_LINK_DEPS)[[:space:]]*=' \
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
-  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW|HAVE_HDF5)' \
+  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW|HAVE_HDF5|HAVE_QHULL)' \
     "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
@@ -1864,9 +1940,13 @@ grep -Eq '^#define HAVE_HDF5[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable HDF5" >&2; exit 1; }
 grep -Fq "HDF5_LIBS = $hdf5_library" "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the qualified HDF5 archive" >&2; exit 1; }
-grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip' "$octave_build_dir/Makefile" \
+grep -Eq '^#define HAVE_QHULL[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable Qhull" >&2; exit 1; }
+grep -Fq "QHULL_LIBS = $qhull_library -lm" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified Qhull archive" >&2; exit 1; }
+grep -Fq 'STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__' "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD built-in selection" >&2; exit 1; }
-grep -Fq 'STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo,)' \
+grep -Fq 'STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo libinterp/dldfcn/convhulln_la-convhulln.lo libinterp/dldfcn/__delaunayn___la-__delaunayn__.lo,)' \
   "$octave_build_dir/Makefile" \
   || { echo "Octave configure did not preserve the static DLD object selection" >&2; exit 1; }
 
@@ -1956,6 +2036,10 @@ fi
 cat "$evidence_dir/octave-built-sources.txt"
 grep -Fq 'Fgzip (' "$octave_build_dir/libinterp/builtin-defun-decls.h" \
   || { echo "Octave built-in declarations did not include static gzip" >&2; exit 1; }
+grep -Fq 'Fconvhulln (' "$octave_build_dir/libinterp/builtin-defun-decls.h" \
+  || { echo "Octave built-in declarations did not include static convhulln" >&2; exit 1; }
+grep -Fq 'F__delaunayn__ (' "$octave_build_dir/libinterp/builtin-defun-decls.h" \
+  || { echo "Octave built-in declarations did not include static __delaunayn__" >&2; exit 1; }
 if grep -Fq 'Fbzip2 (' "$octave_build_dir/libinterp/builtin-defun-decls.h"; then
   echo "Octave static DLD registry unexpectedly included bzip2" >&2
   exit 1
@@ -1970,6 +2054,10 @@ if ! make -C "$octave_build_dir" -j"$jobs" src/octave-cli 2>&1 \
 fi
 grep -Fq 'new octave_builtin (Fgzip, "gzip"' "$octave_build_dir/libinterp/builtins.cc" \
   || { echo "Octave built-in registry did not include static gzip" >&2; exit 1; }
+grep -Fq 'new octave_builtin (Fconvhulln, "convhulln"' "$octave_build_dir/libinterp/builtins.cc" \
+  || { echo "Octave built-in registry did not include static convhulln" >&2; exit 1; }
+grep -Fq 'new octave_builtin (F__delaunayn__, "__delaunayn__"' "$octave_build_dir/libinterp/builtins.cc" \
+  || { echo "Octave built-in registry did not include static __delaunayn__" >&2; exit 1; }
 if grep -Fq 'new octave_builtin (Fbzip2, "bzip2"' "$octave_build_dir/libinterp/builtins.cc"; then
   echo "Octave static DLD registry unexpectedly included bzip2" >&2
   exit 1
@@ -2006,6 +2094,22 @@ static_dld_probe="$output_dir/octave-static-dld-probe.m"
 cat > "$static_dld_probe" <<'M'
 if (exist ("gzip", "builtin") != 5)
   error ("static gzip DLD function was not registered as a built-in");
+endif
+if (exist ("convhulln", "builtin") != 5)
+  error ("static convhulln DLD function was not registered as a built-in");
+endif
+if (exist ("__delaunayn__", "builtin") != 5)
+  error ("static __delaunayn__ DLD function was not registered as a built-in");
+endif
+
+points = [0, 0; 1, 0; 0, 1; 1, 1];
+hull = convhulln (points);
+if (rows (hull) < 4)
+  error ("static convhulln DLD function returned an incomplete hull");
+endif
+triangles = __delaunayn__ (points);
+if (rows (triangles) < 2)
+  error ("static __delaunayn__ DLD function returned an incomplete triangulation");
 endif
 
 input_file = [tempname(), ".txt"];
@@ -2109,6 +2213,16 @@ if ! printf '%s\n' "$hdf5_output" | tr -d '\r' \
   exit 1
 fi
 
+qhull_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); assert(rows(k)>=4); t=__delaunayn__(p); assert(rows(t)>=2); disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)"
+printf '%s\n' "$qhull_output"
+if ! printf '%s\n' "$qhull_output" | tr -d '\r' \
+    | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass'; then
+  echo "unexpected octave-cli Qhull probe output" >&2
+  exit 1
+fi
+
 script_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -2171,6 +2285,9 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'hdf5_version=%s\n' "$hdf5_version"
   printf 'hdf5_source_sha256=%s\n' "$hdf5_sha256"
   printf 'hdf5_library_sha256=%s\n' "$(sha256sum "$hdf5_library" | awk '{print $1}')"
+  printf 'qhull_version=%s\n' "$qhull_version"
+  printf 'qhull_source_sha256=%s\n' "$qhull_sha256"
+  printf 'qhull_library_sha256=%s\n' "$(sha256sum "$qhull_library" | awk '{print $1}')"
   printf 'rapidjson_version=%s\n' "$rapidjson_version"
   printf 'rapidjson_source_sha256=%s\n' "$rapidjson_sha256"
   printf 'fast_float_version=%s\n' "$FAST_FLOAT_VERSION"
@@ -2185,7 +2302,7 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'contract_probe_sha256=%s\n' "$(sha256sum "$contract_probe" | awk '{print $1}')"
   printf 'eigs_script_sha256=%s\n' "$(sha256sum "$eigs_script" | awk '{print $1}')"
-  printf 'static_dld_builtins=gzip\n'
+  printf 'static_dld_builtins=gzip,convhulln,__delaunayn__\n'
   printf 'static_dld_probe_sha256=%s\n' "$(sha256sum "$static_dld_probe" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
@@ -2208,6 +2325,7 @@ printf '%s\n' "$blas_output" > "$evidence_dir/octave-linux-blas-run.txt"
 printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-run.txt"
 printf '%s\n' "$fftw_output" > "$evidence_dir/octave-linux-fftw-run.txt"
 printf '%s\n' "$hdf5_output" > "$evidence_dir/octave-linux-hdf5-run.txt"
+printf '%s\n' "$qhull_output" > "$evidence_dir/octave-linux-qhull-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
 printf '%s\n' "$contract_output" > "$evidence_dir/octave-linux-runtime-contract.txt"
 printf '%s\n' "$static_dld_output" > "$evidence_dir/octave-linux-static-dld-run.txt"

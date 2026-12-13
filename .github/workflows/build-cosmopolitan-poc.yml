@@ -573,6 +573,9 @@ jobs:
           run_probe "Octave HDF5" "OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); assert(isequal(q,[8,1,6;3,5,7;4,9,2])); unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")'
+          run_probe "Octave Qhull" "OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); assert(rows(k)>=4); t=__delaunayn__(p); assert(rows(t)>=2); disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")'
           (
             cd "$out"
             run_probe "Octave .m script" "OCTAVE_M_SCRIPT=pass" \
@@ -692,6 +695,12 @@ jobs:
           $hdf5Output | ForEach-Object { Write-Host $_ }
           if (-not ($hdf5Output | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass' })) {
             throw "Unexpected Octave HDF5 output: $($hdf5Output -join ' | ')"
+          }
+
+          $qhullOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); assert(rows(k)>=4); t=__delaunayn__(p); assert(rows(t)>=2); disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)
+          $qhullOutput | ForEach-Object { Write-Host $_ }
+          if (-not ($qhullOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass' })) {
+            throw "Unexpected Octave Qhull output: $($qhullOutput -join ' | ')"
           }
 
           Set-Location -LiteralPath $out
