@@ -1551,7 +1551,8 @@ PY
 
 python3 - "$octave_source_dir/libinterp/corefcn/oct-procbuf.cc" \
     "$octave_source_dir/liboctave/system/oct-sysdep.cc" \
-    "$octave_source_dir/libinterp/corefcn/toplev.cc" <<'PY'
+    "$octave_source_dir/libinterp/corefcn/toplev.cc" \
+    "$octave_source_dir/liboctave/wrappers/octave-popen2.c" <<'PY'
 from pathlib import Path
 import sys
 
@@ -1567,6 +1568,7 @@ def replace_once(path, old, new, description):
 procbuf_path = Path(sys.argv[1])
 sysdep_path = Path(sys.argv[2])
 toplev_path = Path(sys.argv[3])
+popen2_path = Path(sys.argv[4])
 
 replace_once(
     procbuf_path,
@@ -2001,6 +2003,128 @@ replace_once(
 
 #if defined (OCTAVE_USE_WINDOWS_API)''',
     "Cosmopolitan sysdep system path",
+)
+
+replace_once(
+    popen2_path,
+    '''#  include <sys/types.h>
+#  include <sys/wait.h>
+#  include <unistd.h>''',
+    '''#  include <sys/types.h>
+#  include <sys/wait.h>
+#  include <unistd.h>
+
+#  if defined (__COSMOPOLITAN__)
+#    include <spawn.h>
+#    include <sys/utsname.h>
+
+extern char **environ;
+#  endif''',
+    "Cosmopolitan popen2 include block",
+)
+
+replace_once(
+    popen2_path,
+    '''// Magic value used to indicate child failed back to parent process
+#define OCTAVE_CHILD_FAILURE 129''',
+    '''#if defined (__COSMOPOLITAN__)
+
+static bool
+cosmopolitan_running_on_windows (void)
+{
+  struct utsname info;
+
+  return (uname (&info) == 0 && strcmp (info.sysname, "Windows") == 0);
+}
+
+#endif
+
+// Magic value used to indicate child failed back to parent process
+#define OCTAVE_CHILD_FAILURE 129''',
+    "Cosmopolitan popen2 host helper insertion point",
+)
+
+replace_once(
+    popen2_path,
+    '''  pid = fork ();
+
+  if (pid == 0)''',
+    '''#if defined (__COSMOPOLITAN__)
+  if (cosmopolitan_running_on_windows ())
+    {
+      posix_spawn_file_actions_t actions;
+      posix_spawnattr_t attr;
+      bool actions_initialized = false;
+      bool attr_initialized = false;
+
+      int spawn_error = posix_spawn_file_actions_init (&actions);
+
+      if (spawn_error == 0)
+        actions_initialized = true;
+
+      if (spawn_error == 0)
+        {
+          spawn_error = posix_spawnattr_init (&attr);
+          if (spawn_error == 0)
+            attr_initialized = true;
+        }
+
+      if (spawn_error == 0)
+        spawn_error = posix_spawnattr_setflags (&attr, POSIX_SPAWN_USEVFORK);
+
+      if (spawn_error == 0)
+        spawn_error = posix_spawn_file_actions_addclose (&actions,
+                                                         child_stdin[1]);
+
+      if (spawn_error == 0)
+        spawn_error = posix_spawn_file_actions_addclose (&actions,
+                                                         child_stdout[0]);
+
+      if (spawn_error == 0 && child_stdin[0] != STDIN_FILENO)
+        {
+          spawn_error = posix_spawn_file_actions_adddup2 (&actions,
+                                                          child_stdin[0],
+                                                          STDIN_FILENO);
+          if (spawn_error == 0)
+            spawn_error = posix_spawn_file_actions_addclose (&actions,
+                                                             child_stdin[0]);
+        }
+
+      if (spawn_error == 0 && child_stdout[1] != STDOUT_FILENO)
+        {
+          spawn_error = posix_spawn_file_actions_adddup2 (&actions,
+                                                          child_stdout[1],
+                                                          STDOUT_FILENO);
+          if (spawn_error == 0)
+            spawn_error = posix_spawn_file_actions_addclose (&actions,
+                                                             child_stdout[1]);
+        }
+
+      if (spawn_error == 0)
+        spawn_error = posix_spawnp (&pid, cmd, &actions, &attr, args, environ);
+
+      if (attr_initialized)
+        posix_spawnattr_destroy (&attr);
+      if (actions_initialized)
+        posix_spawn_file_actions_destroy (&actions);
+
+      if (spawn_error != 0)
+        {
+          close (child_stdin[0]);
+          close (child_stdin[1]);
+          close (child_stdout[0]);
+          close (child_stdout[1]);
+          errno = spawn_error;
+          *errmsg = strerror (errno);
+          return -1;
+        }
+    }
+  else
+#endif
+    pid = fork ();
+
+  if (pid == 0)''',
+    "Cosmopolitan popen2 spawn path",
 )
 
 replace_once(

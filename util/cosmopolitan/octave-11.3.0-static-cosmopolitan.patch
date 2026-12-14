@@ -368,6 +368,104 @@
 +    }
 +#endif
 +
+--- a/liboctave/wrappers/octave-popen2.c
++++ b/liboctave/wrappers/octave-popen2.c
+@@ -54,0 +55,7 @@
++
++#  if defined (__COSMOPOLITAN__)
++#    include <spawn.h>
++#    include <sys/utsname.h>
++
++extern char **environ;
++#  endif
+@@ -182,0 +190,12 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
++#if defined (__COSMOPOLITAN__)
++
++static bool
++cosmopolitan_running_on_windows (void)
++{
++  struct utsname info;
++
++  return (uname (&info) == 0 && strcmp (info.sysname, "Windows") == 0);
++}
++
++#endif
++
+@@ -209 +228,73 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
+-  pid = fork ();
++#if defined (__COSMOPOLITAN__)
++  if (cosmopolitan_running_on_windows ())
++    {
++      posix_spawn_file_actions_t actions;
++      posix_spawnattr_t attr;
++      bool actions_initialized = false;
++      bool attr_initialized = false;
++
++      int spawn_error = posix_spawn_file_actions_init (&actions);
++
++      if (spawn_error == 0)
++        actions_initialized = true;
++
++      if (spawn_error == 0)
++        {
++          spawn_error = posix_spawnattr_init (&attr);
++          if (spawn_error == 0)
++            attr_initialized = true;
++        }
++
++      if (spawn_error == 0)
++        spawn_error = posix_spawnattr_setflags (&attr, POSIX_SPAWN_USEVFORK);
++
++      if (spawn_error == 0)
++        spawn_error = posix_spawn_file_actions_addclose (&actions,
++                                                         child_stdin[1]);
++
++      if (spawn_error == 0)
++        spawn_error = posix_spawn_file_actions_addclose (&actions,
++                                                         child_stdout[0]);
++
++      if (spawn_error == 0 && child_stdin[0] != STDIN_FILENO)
++        {
++          spawn_error = posix_spawn_file_actions_adddup2 (&actions,
++                                                          child_stdin[0],
++                                                          STDIN_FILENO);
++          if (spawn_error == 0)
++            spawn_error = posix_spawn_file_actions_addclose (&actions,
++                                                             child_stdin[0]);
++        }
++
++      if (spawn_error == 0 && child_stdout[1] != STDOUT_FILENO)
++        {
++          spawn_error = posix_spawn_file_actions_adddup2 (&actions,
++                                                          child_stdout[1],
++                                                          STDOUT_FILENO);
++          if (spawn_error == 0)
++            spawn_error = posix_spawn_file_actions_addclose (&actions,
++                                                             child_stdout[1]);
++        }
++
++      if (spawn_error == 0)
++        spawn_error = posix_spawnp (&pid, cmd, &actions, &attr, args, environ);
++
++      if (attr_initialized)
++        posix_spawnattr_destroy (&attr);
++      if (actions_initialized)
++        posix_spawn_file_actions_destroy (&actions);
++
++      if (spawn_error != 0)
++        {
++          close (child_stdin[0]);
++          close (child_stdin[1]);
++          close (child_stdout[0]);
++          close (child_stdout[1]);
++          errno = spawn_error;
++          *errmsg = strerror (errno);
++          return -1;
++        }
++    }
++  else
++#endif
++    pid = fork ();
 --- a/liboctave/system/oct-sysdep.cc
 +++ b/liboctave/system/oct-sysdep.cc
 @@ -29,0 +30 @@

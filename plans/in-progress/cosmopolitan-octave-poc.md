@@ -623,15 +623,15 @@ versus 1.455e-11 natively, both comfortably below the probe's 1e-8 acceptance
 threshold.
 
 The maintenance surface is still concentrated rather than a broad Octave fork.
-The active source-rewrite stage now touches 17 Octave source/configuration files:
+The active source-rewrite stage now touches 18 Octave source/configuration files:
 `configure.ac`, `m4/acinclude.m4`, generated `configure`, `f77-fcn.h`,
 `oct-convn.h`, `oct-specfun.h`, gnulib's locale-name helper, the signal
-helper, `interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and
+helper, `interpreter.cc`, `oct-procbuf.cc`, `octave-popen2.c`, `oct-sysdep.cc`, and
 `toplev.cc`, plus `libinterp/module.mk`, `libinterp/dldfcn/module.mk`, generated
 `Makefile.in`, `libinterp/mk-builtins.pl`, and `defun-dld.h` for selective static
-DLD registration. The documented upstream Octave patch is 517 insertions and 47
-deletions across those 17 files; the Windows process portion still accounts for
-397 insertions and 10 deletions across three files. The full experimental branch
+DLD registration. The documented upstream Octave patch is 609 insertions and 48
+deletions across those 18 files; the Windows process portion still accounts for
+489 insertions and 11 deletions across four files. The full experimental branch
 also contains CI, documentation, contract tests, and dependency probes, so
 repository diff size is not a useful proxy for the upstream maintenance burden.
 

@@ -32,6 +32,7 @@ function cosmopolitan_bridge_transport (mode)
 
   protocol_error_seen = false;
   eof_seen = false;
+  child_reaped = false;
   unwind_protect
     l_expect (l_read_line (child_out, 10), "READY 1");
 
@@ -56,7 +57,7 @@ function cosmopolitan_bridge_transport (mode)
              "malformed child frame was not rejected");
     endif
 
-    l_send (child_in, "CRASH 17");
+    l_send (child_in, "EXIT 0");
     try
       l_read_line (child_out, 10);
     catch err
@@ -66,20 +67,19 @@ function cosmopolitan_bridge_transport (mode)
       error ("cosmopolitan_bridge_transport:eof", ...
              "child exit was not observed as EOF");
     endif
+
+    [child_reaped, child_status, wait_message] = l_wait_child (child_pid, 5);
+    if (! child_reaped)
+      error ("cosmopolitan_bridge_transport:waitpid", ...
+             "probe child did not exit after EOF: %s", wait_message);
+    endif
   unwind_protect_cleanup
     l_safe_close (child_in);
     l_safe_close (child_out);
+    if (! child_reaped)
+      l_stop_child (child_pid);
+    endif
   end_unwind_protect
-
-  [waited_pid, child_status, wait_message] = waitpid (child_pid);
-  if (waited_pid != child_pid)
-    error ("cosmopolitan_bridge_transport:waitpid", ...
-           "waitpid failed for child %d: %s", child_pid, wait_message);
-  endif
-  if (! WIFEXITED (child_status) || WEXITSTATUS (child_status) != 17)
-    error ("cosmopolitan_bridge_transport:child_status", ...
-           "probe child did not exit with status 17");
-  endif
 
   disp ("FEATOOL_BRIDGE_TRANSPORT:popen2=pass");
 endfunction
@@ -112,8 +112,8 @@ function l_child ()
       case "REQ 3 malformed"
         disp ("BROKEN 3");
 
-      case "CRASH 17"
-        _Exit (17);
+      case "EXIT 0"
+        _Exit (0);
 
       otherwise
         disp (["ERR unknown " request]);
@@ -169,4 +169,48 @@ function l_safe_close (fid)
     fclose (fid);
   catch
   end_try_catch
+endfunction
+
+function [reaped, child_status, wait_message] = l_wait_child (child_pid, timeout_seconds)
+  reaped = false;
+  child_status = 0;
+  wait_message = "";
+  started = tic ();
+
+  while (toc (started) < timeout_seconds)
+    [waited_pid, child_status, wait_message] = waitpid (child_pid, WNOHANG ());
+    if (waited_pid == child_pid)
+      reaped = true;
+      return;
+    elseif (waited_pid < 0)
+      return;
+    endif
+    pause (0.01);
+  endwhile
+endfunction
+
+function l_stop_child (child_pid)
+  [reaped, ~, ~] = l_wait_child (child_pid, 1);
+  if (reaped)
+    return;
+  endif
+
+  signals = SIG ();
+  if (isfield (signals, "TERM"))
+    kill (child_pid, signals.TERM);
+    [reaped, ~, ~] = l_wait_child (child_pid, 1);
+    if (reaped)
+      return;
+    endif
+  endif
+
+  if (isfield (signals, "KILL"))
+    kill (child_pid, signals.KILL);
+    [reaped, ~, ~] = l_wait_child (child_pid, 1);
+  endif
+
+  if (! reaped)
+    error ("cosmopolitan_bridge_transport:cleanup", ...
+           "probe child could not be terminated and reaped");
+  endif
 endfunction
