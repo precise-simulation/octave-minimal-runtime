@@ -16,6 +16,7 @@ on:
   push:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
+      - test/cosmopolitan_bridge_transport.m
       - test/featool_runtime_contract.m
       - util/build_octave_runtime_linux.sh
       - util/manylinux-deps.lock
@@ -24,6 +25,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
+      - test/cosmopolitan_bridge_transport.m
       - test/featool_runtime_contract.m
       - util/build_octave_runtime_linux.sh
       - util/manylinux-deps.lock
@@ -481,6 +483,8 @@ jobs:
           script_checksum_file="$script.sha256"
           contract="$out/featool_runtime_contract.m"
           contract_checksum_file="$contract.sha256"
+          bridge_transport="$out/cosmopolitan_bridge_transport.m"
+          bridge_transport_checksum_file="$bridge_transport.sha256"
           eigs_script="$out/eigs.m"
           eigs_checksum_file="$eigs_script.sha256"
           convhull_script="$out/convhull.m"
@@ -497,6 +501,7 @@ jobs:
           expected="$(awk '{ print $1; exit }' "$checksum_file")"
           expected_script="$(awk '{ print $1; exit }' "$script_checksum_file")"
           expected_contract="$(awk '{ print $1; exit }' "$contract_checksum_file")"
+          expected_bridge_transport="$(awk '{ print $1; exit }' "$bridge_transport_checksum_file")"
           expected_eigs="$(awk '{ print $1; exit }' "$eigs_checksum_file")"
           expected_convhull="$(awk '{ print $1; exit }' "$convhull_checksum_file")"
           expected_delaunay="$(awk '{ print $1; exit }' "$delaunay_checksum_file")"
@@ -507,6 +512,7 @@ jobs:
             actual="$(sha256sum "$ape" | awk '{ print $1 }')"
             actual_script="$(sha256sum "$script" | awk '{ print $1 }')"
             actual_contract="$(sha256sum "$contract" | awk '{ print $1 }')"
+            actual_bridge_transport="$(sha256sum "$bridge_transport" | awk '{ print $1 }')"
             actual_eigs="$(sha256sum "$eigs_script" | awk '{ print $1 }')"
             actual_convhull="$(sha256sum "$convhull_script" | awk '{ print $1 }')"
             actual_delaunay="$(sha256sum "$delaunay_script" | awk '{ print $1 }')"
@@ -517,6 +523,7 @@ jobs:
             actual="$(shasum -a 256 "$ape" | awk '{ print $1 }')"
             actual_script="$(shasum -a 256 "$script" | awk '{ print $1 }')"
             actual_contract="$(shasum -a 256 "$contract" | awk '{ print $1 }')"
+            actual_bridge_transport="$(shasum -a 256 "$bridge_transport" | awk '{ print $1 }')"
             actual_eigs="$(shasum -a 256 "$eigs_script" | awk '{ print $1 }')"
             actual_convhull="$(shasum -a 256 "$convhull_script" | awk '{ print $1 }')"
             actual_delaunay="$(shasum -a 256 "$delaunay_script" | awk '{ print $1 }')"
@@ -535,6 +542,10 @@ jobs:
           fi
           if [[ "$actual_contract" != "$expected_contract" ]]; then
             echo "Octave runtime contract SHA-256 mismatch: expected $expected_contract, got $actual_contract" >&2
+            exit 1
+          fi
+          if [[ "$actual_bridge_transport" != "$expected_bridge_transport" ]]; then
+            echo "FEATool bridge transport SHA-256 mismatch: expected $expected_bridge_transport, got $actual_bridge_transport" >&2
             exit 1
           fi
           if [[ "$actual_eigs" != "$expected_eigs" ]]; then
@@ -691,6 +702,9 @@ jobs:
             run_probe "Octave .m script" "OCTAVE_M_SCRIPT=pass" \
               --quiet --no-history --no-init-file --no-site-file --no-init-path \
               octave-m-script-probe.m
+            run_probe "FEATool bridge transport" "FEATOOL_BRIDGE_TRANSPORT:popen2=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              --eval "addpath(pwd); cosmopolitan_bridge_transport()"
             run_probe "Octave numerical parity" "COSMOPOLITAN_NUMERICAL_RUNTIME=pass" \
               --quiet --no-history --no-init-file --no-site-file --no-init-path \
               --eval "addpath(pwd); cosmopolitan_numerical_runtime()"
@@ -760,6 +774,8 @@ jobs:
           $scriptChecksumFile = $script + '.sha256'
           $contract = Join-Path $out 'featool_runtime_contract.m'
           $contractChecksumFile = $contract + '.sha256'
+          $bridgeTransport = Join-Path $out 'cosmopolitan_bridge_transport.m'
+          $bridgeTransportChecksumFile = $bridgeTransport + '.sha256'
           $eigsScript = Join-Path $out 'eigs.m'
           $eigsChecksumFile = $eigsScript + '.sha256'
           $convhullScript = Join-Path $out 'convhull.m'
@@ -788,6 +804,12 @@ jobs:
           $actualContract = (Get-FileHash -LiteralPath $contract -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualContract -ne $expectedContract) {
             throw "Octave runtime contract SHA-256 mismatch: expected $expectedContract, got $actualContract"
+          }
+
+          $expectedBridgeTransport = ((Get-Content -LiteralPath $bridgeTransportChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualBridgeTransport = (Get-FileHash -LiteralPath $bridgeTransport -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualBridgeTransport -ne $expectedBridgeTransport) {
+            throw "FEATool bridge transport SHA-256 mismatch: expected $expectedBridgeTransport, got $actualBridgeTransport"
           }
 
           $expectedEigs = ((Get-Content -LiteralPath $eigsChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
@@ -975,6 +997,13 @@ jobs:
           $scriptOutput | ForEach-Object { Write-Host $_ }
           if ($scriptStatus -ne 0 -or -not ($scriptOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_M_SCRIPT=pass' })) {
             throw "Unexpected Octave .m script result (status $scriptStatus): $($scriptOutput -join ' | ')"
+          }
+
+          $bridgeTransportOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_bridge_transport()" 2>&1)
+          $bridgeTransportStatus = $LASTEXITCODE
+          $bridgeTransportOutput | ForEach-Object { Write-Host $_ }
+          if ($bridgeTransportStatus -ne 0 -or -not ($bridgeTransportOutput | Where-Object { ([string] $_).Trim() -eq 'FEATOOL_BRIDGE_TRANSPORT:popen2=pass' })) {
+            throw "Unexpected FEATool bridge transport result (status $bridgeTransportStatus): $($bridgeTransportOutput -join ' | ')"
           }
 
           $numericalParityOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1)

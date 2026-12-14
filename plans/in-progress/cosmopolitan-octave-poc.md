@@ -424,20 +424,110 @@ families. Milestone 8 is therefore **complete**.
 
 ## Milestone 9: FEATool bridge strategy
 
-Do not attempt to recreate general portable MEX loading. Instead, evaluate the
-specific bridge used by FEATool.
+Do not recreate general portable MEX loading. The Milestone 8 APE deliberately
+rejects arbitrary `.oct` and MEX files, and that boundary remains part of the
+runtime contract.
 
-Preferred options are:
+The FEATool integration was traced through the current FEATool, direct bridge,
+and PyRuntime implementations after Milestone 8 qualification. The relevant
+contract is much smaller than the general MEX API:
 
-1. convert the bridge to an Octave built-in compiled into the APE;
-2. statically link its implementation and register a uniquely named entry point
-   with an Octave-side adapter;
-3. if embedded CPython/Tk proves unsuitable under Cosmopolitan, keep that UI
-   integration outside the APE and define a process/RPC boundary.
+- all production calls to the native `bridge(...)` entry point are contained in
+  `featool/python/pyengine.m`; the other FEATool callers consume `pyengine`
+  lifecycle, call, progress, and runtime-query semantics rather than the MEX
+  filename or loader directly;
+- the current PyRuntime backend exposes only `init`, `uidlg`, `uidlg_fes`, and
+  `progress` on this path;
+- Python-to-FEATool callbacks are synchronous and enter one allowlisted host
+  target, `pyruntime_host_callback`, with either zero outputs or a two-output
+  request/reply result;
+- FEATool already treats bridge ownership and a failed first initialization as
+  process-lifetime state, so a replacement boundary does not need unload or
+  restart semantics inside one Octave process.
 
-Acceptance criteria for this milestone should be defined only after the basic
-numerical APE is working. General MEX compatibility is not required for POC
-success.
+The existing direct MEX cannot be linked into the APE unchanged. Its host side
+discovers and resolves the MEX/Matrix API from dynamically loaded providers and
+uses MEX lock/exit hooks. Its Python side discovers a staged shared CPython,
+loads it dynamically, resolves the `Py*` API at runtime, and depends on native
+extension loading. PyRuntime GUI startup then imports `_tkinter` and Tcl/Tk;
+the progress implementation additionally resolves Tk entry points from the
+active native Tk provider. Preserving that design in-process would therefore
+turn this milestone into a Cosmopolitan port of CPython, its extension loader,
+Tcl/Tk, `_tkinter`, and the host GUI backends rather than a FEATool bridge port.
+
+### Decision
+
+Keep the numerical Octave runtime inside the static APE and keep CPython/Tk in
+a host-native companion process. This is a FEATool-specific process boundary,
+not a revival of general MEX loading or the retired generic TCP/RTBridge path.
+The existing native MEX path remains the normal FEATool path on conventional
+MATLAB/Octave runtimes.
+
+The portable path should preserve these ownership rules:
+
+1. `pyengine` remains the FEATool-side owner and public compatibility seam. A
+   Cosmopolitan transport adapter is selected only for the portable runtime;
+   ordinary hosts continue to use `bridge.mex*`.
+2. One host-native companion is started lazily for one Octave process and owns
+   CPython, PyRuntime, and Tk for that process lifetime. `pyengine('stop')`
+   disables FEATool use without trying to unload/reinitialize Python, matching
+   the current lifecycle contract.
+3. Host-to-companion operations are limited to the current backend surface:
+   `init`, `uidlg`, `uidlg_fes`, and `progress`. The wire value contract is the
+   existing core bridge value subset used by those calls; this boundary does
+   not create an arbitrary Python execution or general RPC API.
+4. Companion-to-host calls are limited to synchronous
+   `pyruntime_host_callback` notifications/request-replies while one `pyengine`
+   call owns the callback context. Nested bridge calls remain rejected.
+5. The transport is local, inherited from the child process, and private to the
+   parent/child pair. Prefer framed stdin/stdout pipes if the APE can qualify a
+   persistent bidirectional child; do not use a listening TCP service merely to
+   reproduce the former runtime bridge.
+6. The portable APE continues to reject arbitrary `.oct`/MEX loading and must
+   not acquire a dependency on the companion's Python/Tk/native libraries.
+   Native-closure auditing for the companion is separate from the APE's static
+   dependency audit.
+
+### First executable slice
+
+Before changing FEATool or PyRuntime, qualify the transport primitive with the
+same x86-64 APE on Linux, Windows, and Intel macOS. The probe must start one
+child, exchange more than one framed request/reply over the same process, carry
+an unsolicited child-to-parent callback request between those replies, return
+the parent's response to the child, and detect child exit/protocol corruption
+without hanging. `system()` qualification from earlier milestones proves
+process creation but not this persistent two-way contract. Use Octave's
+existing bidirectional-process support if it works on all three hosts; otherwise
+add only the smallest dedicated static child-pipe primitive required by this
+FEATool transport.
+
+After that probe passes, implement the companion/adapter against the existing
+FEATool contract. Do not broaden the protocol to cover arbitrary MEX functions,
+general Python calls, background callbacks, or asynchronous dialogs.
+
+Acceptance criteria for the implemented bridge path are:
+
+- `pyengine('start')`, `check`, `stop`/re-enable, terminal failed-init behavior,
+  and runtime reporting preserve the current observable lifecycle;
+- one ordinary modal `pydlg` round trip succeeds through the companion and
+  returns the same normalized value shape as the direct bridge;
+- one zero-output callback and one two-output callback execute synchronously in
+  Octave while the dialog call owns the callback context;
+- progress begin/update/poll/end works without dispatching unrelated Tk events;
+- the FES `uidlg_fes` path can perform its existing synchronous host-eval/action
+  callback round trips;
+- companion loss or malformed framing fails the active call deterministically
+  and leaves the Python owner terminal/restart-required rather than silently
+  starting a second interpreter;
+- the existing static-DLD probe still rejects arbitrary `.oct` and MEX files,
+  and the numerical/TLS native-dependency trace gates remain unchanged for the
+  APE;
+- the exact portable APE and the matching host-native companion package are
+  identified independently in qualification evidence.
+
+This completes the Milestone 9 strategy decision. The remaining work is an
+implementation track beginning with the cross-host persistent-child transport
+probe; general MEX compatibility is not required for POC success.
 
 ## Milestone 10: AArch64 and one-file packaging
 

@@ -2419,6 +2419,8 @@ script_probe="$output_dir/octave-m-script-probe.m"
 printf '%s\n' 'disp ("OCTAVE_M_SCRIPT=pass");' > "$script_probe"
 contract_probe="$output_dir/featool_runtime_contract.m"
 cp "$repo_root/test/featool_runtime_contract.m" "$contract_probe"
+bridge_transport_probe="$output_dir/cosmopolitan_bridge_transport.m"
+cp "$repo_root/test/cosmopolitan_bridge_transport.m" "$bridge_transport_probe"
 eigs_script="$output_dir/eigs.m"
 cp "$octave_source_dir/scripts/sparse/eigs.m" "$eigs_script"
 convhull_script="$output_dir/convhull.m"
@@ -2800,6 +2802,19 @@ if ! printf '%s\n' "$script_output" | tr -d '\r' | grep -qx 'OCTAVE_M_SCRIPT=pas
   exit 1
 fi
 
+bridge_transport_output="$(
+  cd "$output_dir"
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    --no-init-path --eval "addpath(pwd); cosmopolitan_bridge_transport()" 2>&1
+)"
+printf '%s\n' "$bridge_transport_output"
+if ! printf '%s\n' "$bridge_transport_output" | tr -d '\r' \
+    | grep -qx 'FEATOOL_BRIDGE_TRANSPORT:popen2=pass'; then
+  echo "unexpected FEATool bridge transport probe output" >&2
+  exit 1
+fi
+
 numerical_parity_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -2868,6 +2883,7 @@ fi
 sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
 sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 sha256sum "$contract_probe" > "$output_dir/featool_runtime_contract.m.sha256"
+sha256sum "$bridge_transport_probe" > "$output_dir/cosmopolitan_bridge_transport.m.sha256"
 sha256sum "$eigs_script" > "$output_dir/eigs.m.sha256"
 sha256sum "$convhull_script" > "$output_dir/convhull.m.sha256"
 sha256sum "$delaunay_script" > "$output_dir/delaunay.m.sha256"

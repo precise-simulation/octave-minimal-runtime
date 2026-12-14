@@ -406,3 +406,33 @@ bundled native dependencies. The static-DLD probe has SHA-256
 `6a6a3fae4d058585ff606236ded85235e0211d970a9ac9db9c9370f35a742329`.
 Readline/ncurses remain disabled. This completes Milestone 8; the next
 functionality experiment is the FEATool bridge strategy.
+
+Milestone 9 selects a FEATool-specific host-native companion for the Python/Tk
+UI path. The existing FEATool contract makes this boundary narrow: direct
+`bridge(...)` calls and MEX identity checks are confined to `pyengine.m`, the
+PyRuntime backend used by FEATool exposes `init`, `uidlg`, `uidlg_fes`, and
+`progress`, and Python callbacks synchronously target only
+`pyruntime_host_callback`. The current MEX is not a viable static drop-in: it
+resolves the host MEX/Matrix API from loaded modules, dynamically loads and
+resolves a staged CPython shared runtime, and PyRuntime GUI operation in turn
+depends on `_tkinter`/Tcl/Tk native loading.
+
+The portable design therefore keeps the numerical Octave runtime in the APE
+and moves CPython, PyRuntime, and Tk into one lazily started host-native child
+owned for the Octave process lifetime. Conventional MATLAB/Octave deployments
+keep the existing direct MEX path. The portable protocol is restricted to the
+current FEATool backend operations and the one synchronous callback target; it
+does not restore arbitrary MEX loading or the retired generic TCP/RTBridge
+service. The APE must continue to pass the existing arbitrary `.oct`/MEX
+rejection and native-dependency trace gates.
+
+The first implementation slice is a cross-host persistent-child transport
+probe using the exact same x86-64 APE on Linux, Windows, and Intel macOS. It
+must prove multiple framed request/replies on one child process plus one
+child-to-parent callback request and reply, with deterministic EOF/protocol
+failure handling. Existing `system()` coverage proves child creation only. The
+preferred transport is inherited stdin/stdout pipes if Octave's existing
+bidirectional-process support qualifies on all three hosts; otherwise the APE
+should gain only the smallest dedicated static child-pipe primitive needed for
+this FEATool boundary. The complete decision and bridge-path acceptance
+criteria are recorded in `plans/in-progress/cosmopolitan-octave-poc.md`.

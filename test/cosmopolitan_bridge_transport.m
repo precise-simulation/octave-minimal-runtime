@@ -1,0 +1,172 @@
+function cosmopolitan_bridge_transport (mode)
+  if (nargin < 1)
+    mode = "parent";
+  endif
+
+  if (strcmp (mode, "child"))
+    l_child ();
+    return;
+  elseif (! strcmp (mode, "parent"))
+    error ("cosmopolitan_bridge_transport:mode", "unknown transport probe mode");
+  endif
+
+  executable = program_invocation_name ();
+  if (isempty (executable))
+    error ("cosmopolitan_bridge_transport:executable", ...
+           "Octave did not report its invocation path");
+  endif
+
+  probe_dir = fileparts (mfilename ("fullpath"));
+  escaped_probe_dir = strrep (probe_dir, "'", "''");
+  child_eval = sprintf ( ...
+    "addpath('%s'); cosmopolitan_bridge_transport('child')", ...
+    escaped_probe_dir);
+  child_args = {"--quiet", "--no-history", "--no-init-file", ...
+                "--no-site-file", "--no-init-path", "--eval", child_eval};
+
+  [child_in, child_out, child_pid] = popen2 (executable, child_args);
+  if (child_pid < 0)
+    error ("cosmopolitan_bridge_transport:popen2", ...
+           "popen2 could not start the probe child");
+  endif
+
+  protocol_error_seen = false;
+  eof_seen = false;
+  unwind_protect
+    l_expect (l_read_line (child_out, 10), "READY 1");
+
+    l_send (child_in, "REQ 1 alpha");
+    l_expect (l_read_line (child_out, 10), "RES 1 alpha");
+
+    l_send (child_in, "REQ 2 callback");
+    l_expect (l_read_line (child_out, 10), "CALL 7 ping");
+    l_send (child_in, "CALLRES 7 pong");
+    l_expect (l_read_line (child_out, 10), "RES 2 callback-ok");
+
+    l_send (child_in, "REQ 3 malformed");
+    malformed = l_read_line (child_out, 10);
+    try
+      l_expect (malformed, "RES 3 impossible");
+    catch err
+      protocol_error_seen = strcmp (err.identifier, ...
+                                    "cosmopolitan_bridge_transport:protocol");
+    end_try_catch
+    if (! protocol_error_seen)
+      error ("cosmopolitan_bridge_transport:protocol", ...
+             "malformed child frame was not rejected");
+    endif
+
+    l_send (child_in, "CRASH 17");
+    try
+      l_read_line (child_out, 10);
+    catch err
+      eof_seen = strcmp (err.identifier, "cosmopolitan_bridge_transport:eof");
+    end_try_catch
+    if (! eof_seen)
+      error ("cosmopolitan_bridge_transport:eof", ...
+             "child exit was not observed as EOF");
+    endif
+  unwind_protect_cleanup
+    l_safe_close (child_in);
+    l_safe_close (child_out);
+  end_unwind_protect
+
+  [waited_pid, child_status, wait_message] = waitpid (child_pid);
+  if (waited_pid != child_pid)
+    error ("cosmopolitan_bridge_transport:waitpid", ...
+           "waitpid failed for child %d: %s", child_pid, wait_message);
+  endif
+  if (! WIFEXITED (child_status) || WEXITSTATUS (child_status) != 17)
+    error ("cosmopolitan_bridge_transport:child_status", ...
+           "probe child did not exit with status 17");
+  endif
+
+  disp ("FEATOOL_BRIDGE_TRANSPORT:popen2=pass");
+endfunction
+
+function l_child ()
+  disp ("READY 1");
+  fflush (stdout);
+
+  while (true)
+    request = fgetl (stdin);
+    if (! ischar (request))
+      return;
+    endif
+
+    switch (request)
+      case "REQ 1 alpha"
+        disp ("RES 1 alpha");
+
+      case "REQ 2 callback"
+        disp ("CALL 7 ping");
+        fflush (stdout);
+        callback_reply = fgetl (stdin);
+        if (! ischar (callback_reply) || ! strcmp (callback_reply, "CALLRES 7 pong"))
+          disp ("ERR 2 callback-reply");
+          fflush (stdout);
+          return;
+        endif
+        disp ("RES 2 callback-ok");
+
+      case "REQ 3 malformed"
+        disp ("BROKEN 3");
+
+      case "CRASH 17"
+        _Exit (17);
+
+      otherwise
+        disp (["ERR unknown " request]);
+    endswitch
+    fflush (stdout);
+  endwhile
+endfunction
+
+function l_send (fid, line)
+  status = fputs (fid, [line "\n"]);
+  if (status < 0 || fflush (fid) != 0)
+    error ("cosmopolitan_bridge_transport:write", ...
+           "could not write a transport frame");
+  endif
+endfunction
+
+function line = l_read_line (fid, timeout_seconds)
+  started = tic ();
+  eagain = errno ("EAGAIN");
+  while (toc (started) < timeout_seconds)
+    line = fgetl (fid);
+    if (ischar (line))
+      return;
+    endif
+    if (feof (fid))
+      error ("cosmopolitan_bridge_transport:eof", ...
+             "transport child closed its output stream");
+    endif
+    if (errno () == eagain)
+      fclear (fid);
+      pause (0.01);
+      continue;
+    endif
+    error ("cosmopolitan_bridge_transport:read", ...
+           "could not read a transport frame");
+  endwhile
+  error ("cosmopolitan_bridge_transport:timeout", ...
+         "timed out waiting for a transport frame");
+endfunction
+
+function l_expect (actual, expected)
+  if (! strcmp (actual, expected))
+    error ("cosmopolitan_bridge_transport:protocol", ...
+           "expected transport frame '%s', got '%s'", expected, actual);
+  endif
+endfunction
+
+function l_safe_close (fid)
+  if (fid < 0)
+    return;
+  endif
+  try
+    fclose (fid);
+  catch
+  end_try_catch
+endfunction
