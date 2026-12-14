@@ -793,6 +793,25 @@ slice is the exact built-in marker `__featool_cosmopolitan_runtime__()` returnin
 `featool-cosmopolitan-1`, followed by the frozen framed companion protocol and
 the `pyengine` transport split described above.
 
+The marker and stripped-FEATool support closure are now qualified as well.
+Marker run `49259121915` passed Windows, Linux, and Intel macOS with the exact
+`featool-cosmopolitan-1` value. Strict support-artifact run `49290884502`, at
+commit `7f31d3c5e`, then required the support directory to contain exactly
+`SHA256SUMS` plus the seven approved scripts, with exactly seven named checksum
+entries and no unmanifested file, directory, link, or special entry. The
+Linux and Intel-macOS logs both emitted
+`FEATOOL_OCTAVE_SUPPORT_ARTIFACT=pass files=7`; Windows passed the equivalent
+PowerShell directory and manifest checks before continuing. All three hosts
+also emitted the exact runtime-marker and `FEATOOL_BRIDGE_TRANSPORT:popen2=pass`
+sentinels. The qualified `octave-cli.com` SHA-256 is
+`df6020dcd0e519620eb12f65a5273160028400f38fa18d64774ab145a8205721`,
+and the seven-file `SHA256SUMS` SHA-256 is
+`d3a3d366f969390ab57b2d4f07f03351d8706525cf5bc31f4a90b6b03bf51b3c`.
+Attempt 1 had only a transient ibiblio f2c download outage; the failed-job
+rerun passed without a code change. This closes the Cosmopolitan-side support
+gate for Milestone 9; the remaining path is the private cp314 companion package
+and exact-APE FEATool adapter integration on the required native hosts.
+
 ## Milestone 10: AArch64 and one-file packaging
 
 Only after x86-64 Linux+Windows functionality is stable, run the same x86-64
