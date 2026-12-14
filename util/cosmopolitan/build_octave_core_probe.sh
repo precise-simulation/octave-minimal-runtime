@@ -2507,7 +2507,7 @@ hull = convhulln (points);
 if (rows (hull) < 4)
   error ("static convhulln DLD function returned an incomplete hull");
 endif
-triangles = __delaunayn__ (points);
+triangles = __delaunayn__ (points, "Qt Qbb Qc Qz");
 if (rows (triangles) < 2)
   error ("static __delaunayn__ DLD function returned an incomplete triangulation");
 endif
@@ -2685,7 +2685,7 @@ fi
 
 qhull_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
   "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
-  --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error("Qhull hull probe failed"); endif; t=__delaunayn__(p); if (rows(t)<2); error("Qhull triangulation probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)"
+  --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error("Qhull hull probe failed"); endif; t=__delaunayn__(p,"Qt Qbb Qc Qz"); if (rows(t)<2); error("Qhull triangulation probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)"
 printf '%s\n' "$qhull_output"
 if ! printf '%s\n' "$qhull_output" | tr -d '\r' \
     | grep -qx 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass'; then

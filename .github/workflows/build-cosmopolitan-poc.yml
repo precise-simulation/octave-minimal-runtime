@@ -617,7 +617,7 @@ jobs:
             --eval "fn=[tempname() '.h5']; q=[8,1,6;3,5,7;4,9,2]; save('-hdf5',fn,'q'); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error('HDF5 roundtrip probe failed'); endif; unlink(fn); disp('OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass')"
           run_probe "Octave Qhull" "OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
-            --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')"
+            --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p,'Qt Qbb Qc Qz'); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')"
           run_probe "Octave curl file URL" "OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')"
@@ -855,7 +855,7 @@ jobs:
             throw "Unexpected Octave HDF5 output: $($hdf5Output -join ' | ')"
           }
 
-          $qhullOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')" 2>&1)
+          $qhullOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p,'Qt Qbb Qc Qz'); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')" 2>&1)
           $qhullOutput | ForEach-Object { Write-Host $_ }
           if (-not ($qhullOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass' })) {
             throw "Unexpected Octave Qhull output: $($qhullOutput -join ' | ')"
