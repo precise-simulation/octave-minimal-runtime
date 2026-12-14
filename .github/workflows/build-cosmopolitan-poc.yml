@@ -497,6 +497,9 @@ jobs:
           numerical_parity_checksum_file="$numerical_parity_script.sha256"
           static_dld_script="$out/octave-static-dld-probe.m"
           static_dld_checksum_file="$static_dld_script.sha256"
+          support_dir="$out/octave-support"
+          support_manifest="$support_dir/SHA256SUMS"
+          support_manifest_checksum_file="$out/octave-support.SHA256SUMS.sha256"
 
           expected="$(awk '{ print $1; exit }' "$checksum_file")"
           expected_script="$(awk '{ print $1; exit }' "$script_checksum_file")"
@@ -508,6 +511,7 @@ jobs:
           expected_delaunayn="$(awk '{ print $1; exit }' "$delaunayn_checksum_file")"
           expected_numerical_parity="$(awk '{ print $1; exit }' "$numerical_parity_checksum_file")"
           expected_static_dld="$(awk '{ print $1; exit }' "$static_dld_checksum_file")"
+          expected_support_manifest="$(awk '{ print $1; exit }' "$support_manifest_checksum_file")"
           if command -v sha256sum >/dev/null 2>&1; then
             actual="$(sha256sum "$ape" | awk '{ print $1 }')"
             actual_script="$(sha256sum "$script" | awk '{ print $1 }')"
@@ -519,6 +523,7 @@ jobs:
             actual_delaunayn="$(sha256sum "$delaunayn_script" | awk '{ print $1 }')"
             actual_numerical_parity="$(sha256sum "$numerical_parity_script" | awk '{ print $1 }')"
             actual_static_dld="$(sha256sum "$static_dld_script" | awk '{ print $1 }')"
+            actual_support_manifest="$(sha256sum "$support_manifest" | awk '{ print $1 }')"
           else
             actual="$(shasum -a 256 "$ape" | awk '{ print $1 }')"
             actual_script="$(shasum -a 256 "$script" | awk '{ print $1 }')"
@@ -530,6 +535,7 @@ jobs:
             actual_delaunayn="$(shasum -a 256 "$delaunayn_script" | awk '{ print $1 }')"
             actual_numerical_parity="$(shasum -a 256 "$numerical_parity_script" | awk '{ print $1 }')"
             actual_static_dld="$(shasum -a 256 "$static_dld_script" | awk '{ print $1 }')"
+            actual_support_manifest="$(shasum -a 256 "$support_manifest" | awk '{ print $1 }')"
           fi
 
           if [[ "$actual" != "$expected" ]]; then
@@ -572,6 +578,18 @@ jobs:
             echo "Octave static DLD probe SHA-256 mismatch: expected $expected_static_dld, got $actual_static_dld" >&2
             exit 1
           fi
+          if [[ "$actual_support_manifest" != "$expected_support_manifest" ]]; then
+            echo "Octave support manifest SHA-256 mismatch: expected $expected_support_manifest, got $actual_support_manifest" >&2
+            exit 1
+          fi
+          (
+            cd "$support_dir"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum --check --strict SHA256SUMS
+            else
+              shasum -a 256 --check SHA256SUMS
+            fi
+          )
 
           chmod +x "$ape"
           export OCTAVE_HOME=
@@ -636,6 +654,9 @@ jobs:
           run_probe "Octave curl file URL" "OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')"
+          run_probe "FEATool appdata runtime" "FEATOOL_APPDATA_RUNTIME=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "addpath('$support_dir'); if (! isequal(struct('x',41),struct('x',41))); error('isequal failed'); endif; setappdata(0,'featool_probe__',struct('x',41)); if (! isappdata(0,'featool_probe__')); error('isappdata failed'); endif; q=getappdata(0,'featool_probe__'); if (q.x != 41); error('getappdata failed'); endif; rmappdata(0,'featool_probe__'); if (isappdata(0,'featool_probe__')); error('rmappdata failed'); endif; disp('FEATOOL_APPDATA_RUNTIME=pass')"
 
           tls_dir="$out/tls-probe"
           (
@@ -792,6 +813,9 @@ jobs:
           $numericalParityChecksumFile = $numericalParityScript + '.sha256'
           $staticDldScript = Join-Path $out 'octave-static-dld-probe.m'
           $staticDldChecksumFile = $staticDldScript + '.sha256'
+          $supportDir = Join-Path $out 'octave-support'
+          $supportManifest = Join-Path $supportDir 'SHA256SUMS'
+          $supportManifestChecksumFile = Join-Path $out 'octave-support.SHA256SUMS.sha256'
           $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
           $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $expected) {
@@ -850,6 +874,31 @@ jobs:
           $actualStaticDld = (Get-FileHash -LiteralPath $staticDldScript -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actualStaticDld -ne $expectedStaticDld) {
             throw "Octave static DLD probe SHA-256 mismatch: expected $expectedStaticDld, got $actualStaticDld"
+          }
+          $expectedSupportManifest = ((Get-Content -LiteralPath $supportManifestChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualSupportManifest = (Get-FileHash -LiteralPath $supportManifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSupportManifest -ne $expectedSupportManifest) {
+            throw "Octave support manifest SHA-256 mismatch: expected $expectedSupportManifest, got $actualSupportManifest"
+          }
+          $supportExpected = @{}
+          foreach ($line in Get-Content -LiteralPath $supportManifest) {
+            if ($line -notmatch '^([0-9a-fA-F]{64})  (setappdata[.]m|getappdata[.]m|isappdata[.]m|rmappdata[.]m|isprop[.]m|isequal[.]m|fieldnames[.]m)$') {
+              throw "Unexpected Octave support checksum entry: $line"
+            }
+            if ($supportExpected.ContainsKey($Matches[2])) {
+              throw "Duplicate Octave support checksum entry: $($Matches[2])"
+            }
+            $supportExpected[$Matches[2]] = $Matches[1].ToLowerInvariant()
+          }
+          if ($supportExpected.Count -ne 7) {
+            throw "Octave support checksum manifest contained $($supportExpected.Count) entries, expected 7"
+          }
+          foreach ($entry in $supportExpected.GetEnumerator()) {
+            $supportPath = Join-Path $supportDir $entry.Key
+            $supportActual = (Get-FileHash -LiteralPath $supportPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($supportActual -ne $entry.Value) {
+              throw "Octave support SHA-256 mismatch for $($entry.Key)"
+            }
           }
 
           $env:OCTAVE_HOME = ''
@@ -910,6 +959,17 @@ jobs:
           $curlFileOutput | ForEach-Object { Write-Host $_ }
           if ($curlFileStatus -ne 0 -or -not ($curlFileOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass' })) {
             throw "Unexpected Octave curl file URL result (status $curlFileStatus): $($curlFileOutput -join ' | ')"
+          }
+
+          $supportForOctave = $supportDir.Replace('\', '/')
+          if ($supportForOctave -match '^([A-Za-z]):/(.*)$') {
+            $supportForOctave = '/' + $Matches[1] + '/' + $Matches[2]
+          }
+          $appdataOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath('$supportForOctave'); if (! isequal(struct('x',41),struct('x',41))); error('isequal failed'); endif; setappdata(0,'featool_probe__',struct('x',41)); if (! isappdata(0,'featool_probe__')); error('isappdata failed'); endif; q=getappdata(0,'featool_probe__'); if (q.x != 41); error('getappdata failed'); endif; rmappdata(0,'featool_probe__'); if (isappdata(0,'featool_probe__')); error('rmappdata failed'); endif; disp('FEATOOL_APPDATA_RUNTIME=pass')" 2>&1)
+          $appdataStatus = $LASTEXITCODE
+          $appdataOutput | ForEach-Object { Write-Host $_ }
+          if ($appdataStatus -ne 0 -or -not ($appdataOutput | Where-Object { ([string] $_).Trim() -eq 'FEATOOL_APPDATA_RUNTIME=pass' })) {
+            throw "Unexpected FEATool appdata runtime result (status $appdataStatus): $($appdataOutput -join ' | ')"
           }
 
           $tlsDir = Join-Path $out 'tls-probe'

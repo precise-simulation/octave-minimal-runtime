@@ -2616,6 +2616,19 @@ delaunayn_script="$output_dir/delaunayn.m"
 cp "$octave_source_dir/scripts/geometry/convhull.m" "$convhull_script"
 cp "$octave_source_dir/scripts/geometry/delaunay.m" "$delaunay_script"
 cp "$octave_source_dir/scripts/geometry/delaunayn.m" "$delaunayn_script"
+octave_support_dir="$output_dir/octave-support"
+mkdir -p "$octave_support_dir"
+cp "$octave_source_dir/scripts/gui/setappdata.m" "$octave_support_dir/setappdata.m"
+cp "$octave_source_dir/scripts/gui/getappdata.m" "$octave_support_dir/getappdata.m"
+cp "$octave_source_dir/scripts/gui/isappdata.m" "$octave_support_dir/isappdata.m"
+cp "$octave_source_dir/scripts/gui/rmappdata.m" "$octave_support_dir/rmappdata.m"
+cp "$octave_source_dir/scripts/plot/util/isprop.m" "$octave_support_dir/isprop.m"
+cp "$octave_source_dir/scripts/general/isequal.m" "$octave_support_dir/isequal.m"
+cp "$octave_source_dir/scripts/miscellaneous/fieldnames.m" "$octave_support_dir/fieldnames.m"
+(
+  cd "$octave_support_dir"
+  sha256sum setappdata.m getappdata.m isappdata.m rmappdata.m isprop.m isequal.m fieldnames.m > SHA256SUMS
+)
 python3 - "$delaunayn_script" <<'PY'
 from pathlib import Path
 import sys
@@ -2629,6 +2642,7 @@ if text.count(old) != 1:
 path.write_text(text.replace(old, new, 1), encoding="utf-8")
 PY
 printf 'OCTAVE_CORE_STAGE=geometry-script-closure pass helpers=none\n'
+printf 'OCTAVE_CORE_STAGE=appdata-script-closure pass scripts=7\n'
 numerical_parity_probe="$output_dir/cosmopolitan_numerical_runtime.m"
 cat > "$numerical_parity_probe" <<'M'
 function cosmopolitan_numerical_runtime ()
@@ -3017,6 +3031,19 @@ if ! printf '%s\n' "$bridge_transport_output" | tr -d '\r' \
   exit 1
 fi
 
+appdata_output="$(
+  cd "$output_dir"
+  OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    --no-init-path --eval "addpath('octave-support'); if (! isequal(struct('x',41),struct('x',41))); error('isequal failed'); endif; setappdata(0,'featool_probe__',struct('x',41)); if (! isappdata(0,'featool_probe__')); error('isappdata failed'); endif; q=getappdata(0,'featool_probe__'); if (q.x != 41); error('getappdata failed'); endif; rmappdata(0,'featool_probe__'); if (isappdata(0,'featool_probe__')); error('rmappdata failed'); endif; disp('FEATOOL_APPDATA_RUNTIME=pass')" 2>&1
+)"
+printf '%s\n' "$appdata_output"
+if ! printf '%s\n' "$appdata_output" | tr -d '\r' \
+    | grep -qx 'FEATOOL_APPDATA_RUNTIME=pass'; then
+  echo "unexpected FEATool appdata runtime probe output" >&2
+  exit 1
+fi
+
 numerical_parity_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -3092,6 +3119,7 @@ sha256sum "$delaunay_script" > "$output_dir/delaunay.m.sha256"
 sha256sum "$delaunayn_script" > "$output_dir/delaunayn.m.sha256"
 sha256sum "$numerical_parity_probe" > "$output_dir/cosmopolitan_numerical_runtime.m.sha256"
 sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
+sha256sum "$octave_support_dir/SHA256SUMS" > "$output_dir/octave-support.SHA256SUMS.sha256"
 
 {
   printf 'octave_version=%s\n' "$OCTAVE_VERSION"
@@ -3141,6 +3169,7 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'numerical_parity_probe_sha256=%s\n' "$(sha256sum "$numerical_parity_probe" | awk '{print $1}')"
   printf 'static_dld_builtins=gzip,convhulln,__delaunayn__\n'
   printf 'static_dld_probe_sha256=%s\n' "$(sha256sum "$static_dld_probe" | awk '{print $1}')"
+  printf 'appdata_support_manifest_sha256=%s\n' "$(sha256sum "$octave_support_dir/SHA256SUMS" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cxx_compiler=%s\n' "$($cxx_compiler --version | sed -n '1p')"
   printf 'libcxx_gcc_forced_inline_fallback=disabled-for-static-build\n'
@@ -3163,6 +3192,7 @@ printf '%s\n' "$f2c_builtin_output" > "$evidence_dir/octave-linux-f2c-builtin-ru
 printf '%s\n' "$fftw_output" > "$evidence_dir/octave-linux-fftw-run.txt"
 printf '%s\n' "$hdf5_output" > "$evidence_dir/octave-linux-hdf5-run.txt"
 printf '%s\n' "$qhull_output" > "$evidence_dir/octave-linux-qhull-run.txt"
+printf '%s\n' "$appdata_output" > "$evidence_dir/octave-linux-appdata-run.txt"
 printf '%s\n' "$curl_file_output" > "$evidence_dir/octave-linux-curl-file-run.txt"
 printf '%s\n' "$runtime_marker_output" > "$evidence_dir/octave-linux-featool-runtime-marker-run.txt"
 printf '%s\n' "$https_output" > "$evidence_dir/octave-linux-curl-https-run.txt"
