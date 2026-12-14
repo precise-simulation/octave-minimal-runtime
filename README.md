@@ -1,7 +1,6 @@
-# Minimal GNU Octave runtime for FEATool
+# Minimal GNU Octave runtime
 
-This repository builds application-private GNU Octave runtimes used by the
-FEATool source deployment path. The qualified Windows runtime is derived from
+This repository builds standalone minimal GNU Octave runtimes. The qualified Windows runtime is derived from
 the official GNU Octave 11.3.0 Windows x64 distribution. The Linux runtime is
 built from the pinned GNU Octave 11.3.0 source release and is being qualified as
 a relocatable x86-64/glibc artifact. Both paths remove compiler, development,
@@ -9,10 +8,10 @@ documentation, and GUI content that is not needed by their runtime profile.
 
 The Windows build produces two profiles:
 
-- `headless-cli-featool`: 1,192 files and 94,434,682 payload bytes
+- `headless-cli-minimal`: 1,192 files and 94,434,682 payload bytes
   (about 90.0 MiB), launched with
   `mingw64\bin\octave-cli.exe --no-window-system`;
-- `featool-qt-graphics`: 1,609 files and 177,278,605 payload bytes
+- `qt-graphics`: 1,609 files and 177,278,605 payload bytes
   (about 169.1 MiB), adding the Qt runtime and plugins needed for native
   Octave figures and waitbars.
 
@@ -33,12 +32,12 @@ dependency contract is reviewed. `fftw.oct` and `gzip.oct` remain packaged and
 are exercised under the isolated runtime `PATH` in CI.
 The Linux and macOS workflows build both profiles from source. The Qt profile
 adds native Octave figures and waitbars. On Linux and macOS, use
-`bin/featool-octave-qt` to launch with graphics or `bin/featool-octave` for
+`bin/octave-runtime-qt` to launch with graphics or `bin/octave-runtime` for
 headless execution.
 
-The detailed qualification history, packaging contract, and remaining FEATool
+The detailed qualification history, packaging contract, and remaining runtime
 integration work are recorded in
-[`plans/in-progress/stripped-octave-runtime-featool.md`](plans/in-progress/stripped-octave-runtime-featool.md).
+[`plans/in-progress/stripped-octave-runtime.md`](plans/in-progress/stripped-octave-runtime.md).
 
 ## GitHub Actions
 
@@ -100,8 +99,8 @@ measured against the previous step:
   guards the public `fft`/`ifft` array methods with `HAVE_FFTW`, so the runner
   must observe Octave's explicit FFTW-unavailable error. This artifact records
   `fft_requested_backend=fftpack` and the unavailable public FFT contract under
-  the separate `headless-cli-featool-nohelp-fftpack-probe` profile and is not a
-  compatible FEATool runtime candidate.
+  the separate `headless-cli-minimal-nohelp-fftpack-probe` profile and is not a
+  compatible promoted runtime candidate.
 
 Every variant records its source/toolchain hashes, configure arguments, complete
 PE dependency graph, file hashes, payload size, and archive sizes. After all
@@ -111,12 +110,12 @@ variants, runs the identical FFT workload for the two FFTW builds, and verifies
 the documented FFTPACK fallback is unavailable in the pinned 11.3.0 build. The
 two compatible FFTW archives are then verified through `setup-windows` and run
 the source-independent minimal qualification suite in
-`test/featool_runtime_contract.m`, including the packaged MEX loader probe. The
+`test/octave_runtime_contract.m`, including the packaged MEX loader probe. The
 workflow records qualification evidence keyed by the exact runtime-manifest and
 runner-archive SHA-256 values and, when repeat-build verification is requested,
 binds that evidence to the matching reproducibility and comparison records.
 The compatible source-built candidates use the distinct
-`headless-cli-featool-nohelp` profile: assembly removes `doc-cache` and
+`headless-cli-minimal-nohelp` profile: assembly removes `doc-cache` and
 `built-in-docstrings`, preserving the stock help-enabled profile as the default
 while including the previously qualified ~2.8 MiB no-help reduction in this
 production-size experiment.
@@ -181,7 +180,7 @@ creates or resumes a matching draft, uploads only missing assets, rejects
 same-name assets with different bytes, verifies the complete asset set, attaches
 `release-metadata.json`, and publishes the draft. A rerun can resume an
 interrupted upload from the original run's artifacts.
-Archive names use `featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`.
+Archive names use `octave-minimal-runtime-<platform>-<arch>-<profile>.tar.gz`.
 Every archive has a matching SHA-256 file.
 
 The release workflow also publishes runner-oriented zstd archives for every
@@ -229,15 +228,15 @@ GitHub-hosted runner target. The macOS action supports macOS 15 or newer on
 `arm64` and `x86_64`; the qualified hosted targets are `macos-15` and
 `macos-15-intel`.
 
-The runner setup workflows also execute `test/featool_runtime_contract.m`
+The runner setup workflows also execute `test/octave_runtime_contract.m`
 through the installed `octave-cli` shim. This self-contained compatibility
-suite does not use FEATool source; it exercises the sparse assembly/solver,
+suite does not use product source; it exercises the sparse assembly/solver,
 generalized eigen, transient and nonlinear solve, MAT-v7 persistence, JSON/file publication,
 temporary path/environment/diary handling, external-process, and shim-isolation
-behaviors that FEATool relies on. The same contract runs against freshly built
+behaviors required by the runtime contract. The same contract runs against freshly built
 headless runner archives in the platform build workflows. Freshly built runner
 archives must also load a packaged qualification MEX through the installed shim;
-this keeps the MEX-loader check independent of FEATool source and downstream
+this keeps the MEX-loader check independent of product source and downstream
 compiler availability. Runner contract jobs invoke Octave from an unrelated
 temporary working directory so the setup path cannot rely on the repository or
 runtime installation being the current directory.
@@ -378,7 +377,7 @@ signing. The runtime is then
 tested from an isolated environment with sparse linear algebra, ARPACK, FFTW,
 HDF5, Qhull geometry, JSON, and both MEX and `.oct` modules compiled by the
 packaged `mkoctfile`.
-The deterministic `featool-octave-runtime-macos-arm64-headless.tar.gz` archive is
+The deterministic `octave-minimal-runtime-macos-arm64-headless.tar.gz` archive is
 extracted to a different absolute path and verified again. Hosted qualification
 also removes `/opt/homebrew` from the filesystem while rerunning the numerical
 and packaged-MEX probes. The Qt profile also opens a plot and a waitbar with
@@ -466,10 +465,10 @@ the expensive build matrix.
 
 ## Minimal Windows qualification suite
 
-Windows runtime promotion does not depend on a private FEATool checkout or an
-authenticated FEATool/PyRuntime bundle. The hosted build installs the exact
-runner archive through `setup-windows` and executes
-`test/featool_runtime_contract.m` from a hostile working directory with hostile
+Windows runtime promotion is standalone and does not fetch or require any
+application checkout, private qualification bundle, or packaged Python runtime.
+The hosted build installs the exact runner archive through `setup-windows` and executes
+`test/octave_runtime_contract.m` from a hostile working directory with hostile
 Octave init-file overrides. The suite exercises the Octave behaviors needed by
 the stripped runtime: sparse stationary and transient solves, generalized
 eigenproblems, nonlinear Newton solves, model persistence, runner state/error
@@ -487,23 +486,10 @@ alone.
 
 ## Builder interface
 
-`util/build_octave_runtime.ps1` helps implement the hosted stock-distribution
-workflow. Its FEATool/PyRuntime switches remain available for local product
-integration diagnostics, but they are not the source-runtime promotion gate. An
-integration-diagnostic invocation is:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
-  -OctaveRoot 'C:\path\to\Octave-11.3.0' `
-  -Destination "$env:TEMP\featool-octave-runtime" `
-  -FeatoolRoot 'C:\path\to\qualification-bundle' `
-  -Validate -ValidatePackagedPyRuntime -StrictIsolation
-```
-
-`-ValidatePackagedPyRuntime` requires FEATool's composed runtime under
-`featool/bin/pyrt/win-x64` and verifies that FEATool selects that exact package.
-`-PyRuntimeSource` remains available for source-development diagnostics and is
-mutually exclusive with packaged-runtime validation.
+`util/build_octave_runtime.ps1` implements the hosted stock-distribution
+runtime builder. It accepts GNU Octave inputs and runtime profile options only;
+it has no application-source, private-bundle, or packaged-Python integration
+path.
 
 The generated tree can be checked independently with
 `util/verify_octave_runtime.ps1`. Pass `-ArchivePath` to test and extract a
@@ -526,11 +512,9 @@ and the deterministic `.tar.gz` at 65,130,749 bytes, reductions of 3,533,070
 raw bytes and 1,486,247 compressed bytes from the qualified `f7d4775`
 baseline.
 
-## Release inputs still external to this repository
+## Scope boundary
 
-The standalone Octave artifact is fully built and verified on GitHub runners.
-Final FEATool application packaging still requires the production-composed
-PyRuntime, external geometry/mesh/solver helpers, final launcher and relocatable
-application assembly, and the release's approved corresponding-source/compliance
-material. Those are application release inputs rather than prerequisites for
-producing or promoting the standalone Octave runtime artifacts.
+This repository builds and publishes standalone GNU Octave runtime artifacts.
+Application source code, application-specific Python runtimes, proprietary
+helpers, and product installers are not inputs to this build and are not
+included in its release artifacts.

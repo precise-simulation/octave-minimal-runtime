@@ -3,7 +3,7 @@
   "octave_version": "11.3.0",
   "variant": "schannel-fftw",
   "build_kind": "source",
-  "profile": "headless-cli-featool-nohelp",
+  "profile": "headless-cli-minimal-nohelp",
   "curl_mode": "schannel",
   "fft_backend": "fftw",
   "octave_source_sha256": "2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1",
@@ -20,7 +20,7 @@
   "initial_selection_basis": {
     "workflow_run_id": "49198395311",
     "workflow_sha": "0d1d26a7bb38c1a9a37b33b32bf36c225267bf1d",
-    "qualification_suite": "test/featool_runtime_contract.m",
+    "qualification_suite": "test/octave_runtime_contract.m",
     "reproducibility_checked": true
   }
 }

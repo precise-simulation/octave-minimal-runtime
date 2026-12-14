@@ -1,7 +1,7 @@
-function featool_runtime_contract()
-%FEATOOL_RUNTIME_CONTRACT Exercise Octave behaviors required by FEATool.
+function octave_runtime_contract()
+%OCTAVE_RUNTIME_CONTRACT Exercise required standalone Octave runtime behaviors.
 %
-% This suite intentionally does not depend on FEATool source.  It provides a
+% This suite intentionally does not depend on application source.  It provides a
 % small behavioral contract for the stripped runtime and runner shims so that
 % missing core functionality is detected before the full product integration
 % qualification runs.
@@ -31,20 +31,20 @@ function featool_runtime_contract()
     try
       feval(tests{i});
     catch error_info
-      fprintf(2, 'FEATOOL_CONTRACT:%s=fail\n', names{i});
+      fprintf(2, 'OCTAVE_RUNTIME_CONTRACT:%s=fail\n', names{i});
       rethrow(error_info);
     end
-    fprintf('FEATOOL_CONTRACT:%s=pass\n', names{i});
+    fprintf('OCTAVE_RUNTIME_CONTRACT:%s=pass\n', names{i});
   end
 
-  if strcmp(getenv('FEATOOL_EXPECT_PACKAGED_MEX'), '1')
+  if strcmp(getenv('OCTAVE_RUNTIME_EXPECT_PACKAGED_MEX'), '1')
     test_packaged_mex();
-    fprintf('FEATOOL_CONTRACT:packaged-mex=pass\n');
+    fprintf('OCTAVE_RUNTIME_CONTRACT:packaged-mex=pass\n');
   else
-    fprintf('FEATOOL_CONTRACT:packaged-mex=skip\n');
+    fprintf('OCTAVE_RUNTIME_CONTRACT:packaged-mex=skip\n');
   end
 
-  fprintf('FEATOOL_RUNTIME_CONTRACT=pass\n');
+  fprintf('OCTAVE_RUNTIME_CONTRACT=pass\n');
 end
 
 function test_runner_cleanup_on_error()
@@ -52,7 +52,7 @@ function test_runner_cleanup_on_error()
   original_path = path();
   original_system_path = getenv('PATH');
   original_figure_visibility = get(0, 'defaultfigurevisible');
-  env_name = 'FEATOOL_RUNTIME_CONTRACT_FAILURE_STATE';
+  env_name = 'OCTAVE_RUNTIME_CONTRACT_FAILURE_STATE';
   original_env = getenv(env_name);
   warning_id = 'Octave:shadowed-function';
   original_warning = warning('query', warning_id);
@@ -66,7 +66,7 @@ function test_runner_cleanup_on_error()
       original_env, warning_id, original_warning.state);
   catch error_info
     saw_expected_error = strcmp(error_info.identifier, ...
-                                'featool:contract:intentionalFailure');
+                                'octave-runtime:contract:intentionalFailure');
   end
 
   assert(saw_expected_error);
@@ -106,22 +106,22 @@ function mutate_runner_state_and_fail(work_dir, original_pwd, original_path, ...
     warning('off', warning_id);
   end
   diary(fullfile(work_dir, 'failure diary.log'));
-  fprintf('FEATOOL_FAILURE_DIARY_SENTINEL\n');
-  error('featool:contract:intentionalFailure', ...
+  fprintf('OCTAVE_RUNTIME_FAILURE_DIARY_SENTINEL\n');
+  error('octave-runtime:contract:intentionalFailure', ...
         'intentional runner cleanup contract failure');
 
   clear cleanup_state;
 end
 
 function test_packaged_mex()
-  runtime_root = getenv('FEATOOL_OCTAVE_RUNTIME');
+  runtime_root = getenv('OCTAVE_MINIMAL_RUNTIME');
   assert(~isempty(runtime_root));
 
   if ispc()
     qualification_dir = fullfile(runtime_root, 'mingw64', 'share', ...
-                                 'featool', 'qualification');
+                                 'octave-minimal-runtime', 'qualification');
   else
-    qualification_dir = fullfile(runtime_root, 'share', 'featool', ...
+    qualification_dir = fullfile(runtime_root, 'share', 'octave-minimal-runtime', ...
                                  'qualification');
   end
   mex_file = fullfile(qualification_dir, 'octave_runtime_mex_probe.mex');
@@ -264,7 +264,7 @@ function test_runner_primitives()
   original_path = path();
   original_system_path = getenv('PATH');
   original_figure_visibility = get(0, 'defaultfigurevisible');
-  env_name = 'FEATOOL_RUNTIME_CONTRACT_STATE';
+  env_name = 'OCTAVE_RUNTIME_CONTRACT_STATE';
   original_env = getenv(env_name);
   warning_id = 'Octave:shadowed-function';
   original_warning = warning('query', warning_id);
@@ -289,22 +289,22 @@ function test_runner_primitives()
     warning('off', warning_id);
   end
 
-  probe_file = fullfile(work_dir, 'featool_contract_path_probe.m');
+  probe_file = fullfile(work_dir, 'octave_runtime_contract_path_probe.m');
   fid = fopen(probe_file, 'w');
   assert(fid >= 0);
-  fprintf(fid, 'function value = featool_contract_path_probe()\n');
+  fprintf(fid, 'function value = octave_runtime_contract_path_probe()\n');
   fprintf(fid, '  value = ''path-ok'';\n');
   fprintf(fid, 'end\n');
   fclose(fid);
   addpath(work_dir, '-begin');
-  assert(strcmp(featool_contract_path_probe(), 'path-ok'));
+  assert(strcmp(octave_runtime_contract_path_probe(), 'path-ok'));
 
   diary_file = fullfile(work_dir, 'runner diary.log');
   diary(diary_file);
-  fprintf('FEATOOL_DIARY_SENTINEL\n');
+  fprintf('OCTAVE_RUNTIME_DIARY_SENTINEL\n');
   diary('off');
   diary_text = fileread(diary_file);
-  assert(~isempty(strfind(diary_text, 'FEATOOL_DIARY_SENTINEL')));
+  assert(~isempty(strfind(diary_text, 'OCTAVE_RUNTIME_DIARY_SENTINEL')));
 
   report = struct();
   report.run_id = 'runner-contract';
@@ -322,7 +322,7 @@ function test_runner_primitives()
   assert(decoded.counts.passed == 2);
   assert(decoded.counts.failed == 0);
 
-  clear('featool_contract_path_probe');
+  clear('octave_runtime_contract_path_probe');
   clear cleanup_state;
 
   assert(strcmp(pwd(), original_pwd));
@@ -333,7 +333,7 @@ function test_runner_primitives()
   restored_warning = warning('query', warning_id);
   assert(strcmp(restored_warning.state, original_warning.state));
 
-  if strcmp(getenv('FEATOOL_EXPECT_LD_LIBRARY_PATH_ISOLATION'), '1')
+  if strcmp(getenv('OCTAVE_RUNTIME_EXPECT_LD_LIBRARY_PATH_ISOLATION'), '1')
     assert(isunix() && ~ismac());
     assert(isempty(getenv('LD_LIBRARY_PATH')));
   end
@@ -352,7 +352,7 @@ function test_external_process()
     assert(fid >= 0);
     fprintf(fid, '@echo off\r\n');
     fprintf(fid, 'if "%%~1"=="fail" exit /b 7\r\n');
-    fprintf(fid, 'echo FEATOOL_HELPER_OK:%%~1\r\n');
+    fprintf(fid, 'echo OCTAVE_RUNTIME_HELPER_OK:%%~1\r\n');
     fprintf(fid, 'exit /b 0\r\n');
     fclose(fid);
     success_command = sprintf('cmd /d /s /c ""%s" "%s""', helper, argument);
@@ -363,7 +363,7 @@ function test_external_process()
     assert(fid >= 0);
     fprintf(fid, '#!/bin/sh\n');
     fprintf(fid, 'if [ "$1" = "fail" ]; then exit 7; fi\n');
-    fprintf(fid, 'printf "FEATOOL_HELPER_OK:%%s\\n" "$1"\n');
+    fprintf(fid, 'printf "OCTAVE_RUNTIME_HELPER_OK:%%s\\n" "$1"\n');
     fclose(fid);
     success_command = sprintf('/bin/sh "%s" "%s"', helper, argument);
     failure_command = sprintf('/bin/sh "%s" "fail"', helper);
@@ -371,7 +371,7 @@ function test_external_process()
 
   [status, output] = system(success_command);
   assert(status == 0);
-  assert(~isempty(strfind(output, ['FEATOOL_HELPER_OK:', argument])));
+  assert(~isempty(strfind(output, ['OCTAVE_RUNTIME_HELPER_OK:', argument])));
 
   [status, ~] = system(failure_command);
   assert(status ~= 0);
@@ -409,7 +409,7 @@ function [x, stiffness, mass, load_vector] = assemble_line_problem(element_count
 end
 
 function work_dir = make_temp_dir()
-  work_dir = [tempname(), ' featool contract'];
+  work_dir = [tempname(), ' application contract'];
   [created, message] = mkdir(work_dir);
   assert(created, message);
 end

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROFILE="headless-cli-featool"
-CONFIGURED_PREFIX="/private/tmp/featool-octave"
+PROFILE="headless-cli-minimal"
+CONFIGURED_PREFIX="/private/tmp/octave-runtime"
 
 usage() {
   cat <<'EOF'
@@ -45,7 +45,7 @@ while [[ $# -gt 0 ]]; do
     --openblas-provenance-file) openblas_provenance_file="$2"; shift 2 ;;
     --deployment-target) deployment_target="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
-    --graphics-support) graphics_support=1; PROFILE="featool-qt-graphics"; shift ;;
+    --graphics-support) graphics_support=1; PROFILE="qt-graphics"; shift ;;
     --validate) validate=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -243,7 +243,7 @@ strip -x "$probe_dir/octave_runtime_mex_probe.mex"
 cp -a "$CONFIGURED_PREFIX/." "$destination/"
 rm -rf "$CONFIGURED_PREFIX"
 
-qualification_dir="$destination/share/featool/qualification"
+qualification_dir="$destination/share/octave-minimal-runtime/qualification"
 mkdir -p "$qualification_dir"
 cp "$probe_dir/octave_runtime_mex_probe.c" "$qualification_dir/octave_runtime_mex_probe.c"
 cp "$probe_dir/octave_runtime_mex_probe.mex" "$qualification_dir/octave_runtime_mex_probe.mex"
@@ -269,7 +269,7 @@ else
     -exec rm -rf {} +
 fi
 
-mkoctfile_real_dir="$destination/libexec/featool"
+mkoctfile_real_dir="$destination/libexec/octave-minimal-runtime"
 mkoctfile_wrapper="$destination/bin/mkoctfile-$OCTAVE_VERSION"
 mkdir -p "$mkoctfile_real_dir"
 test -x "$mkoctfile_wrapper"
@@ -308,7 +308,7 @@ export CC CXX CXXLD CXXFLAGS F77 CPPFLAGS LDFLAGS
 export BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS FLIBS
 export OCT_LINK_OPTS OCT_LINK_DEPS OCTAVE_LINK_OPTS
 
-exec "$runtime_root/libexec/featool/mkoctfile-@OCTAVE_VERSION@.real" "$@"
+exec "$runtime_root/libexec/octave-minimal-runtime/mkoctfile-@OCTAVE_VERSION@.real" "$@"
 EOF
 python3 - "$mkoctfile_wrapper" "$deployment_target" "$OCTAVE_VERSION" <<'PY'
 from pathlib import Path
@@ -340,7 +340,7 @@ script_dir="$(CDPATH= cd -P -- "${launcher_path%/*}" && pwd)"
 runtime_root="$(CDPATH= cd -P -- "$script_dir/.." && pwd)"
 export OCTAVE_HOME="$runtime_root"
 export OCTAVE_EXEC_HOME="$runtime_root"
-exec "$runtime_root/libexec/featool/octave-config-@OCTAVE_VERSION@.real" "$@"
+exec "$runtime_root/libexec/octave-minimal-runtime/octave-config-@OCTAVE_VERSION@.real" "$@"
 EOF
 python3 - "$octave_config_wrapper" "$OCTAVE_VERSION" <<'PY'
 from pathlib import Path
@@ -384,7 +384,7 @@ if [[ -f "$source_dir/COPYING" ]]; then
   cp "$source_dir/COPYING" "$destination/licenses/GNU-Octave-COPYING"
 fi
 
-cat > "$destination/bin/featool-octave" <<'EOF'
+cat > "$destination/bin/octave-runtime" <<'EOF'
 #!/bin/sh
 set -eu
 case "$0" in
@@ -398,15 +398,15 @@ export OCTAVE_EXEC_HOME="$runtime_root"
 export PATH="$runtime_root/bin:/usr/bin:/bin"
 unset OCTAVE_PATH OCTAVE_SITE_INITFILE OCTAVE_VERSION_INITFILE
 unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_INSERT_LIBRARIES
-if [ "${0##*/}" = featool-octave-qt ]; then
+if [ "${0##*/}" = octave-runtime-qt ]; then
   unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
   exec "$runtime_root/bin/octave" --no-gui --no-init-all "$@"
 fi
 exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
 EOF
-chmod 0755 "$destination/bin/featool-octave"
+chmod 0755 "$destination/bin/octave-runtime"
 if [[ "$graphics_support" -eq 1 ]]; then
-  ln -s featool-octave "$destination/bin/featool-octave-qt"
+  ln -s octave-runtime "$destination/bin/octave-runtime-qt"
 fi
 
 private_dependency_args=(

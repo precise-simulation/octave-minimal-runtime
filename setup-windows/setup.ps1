@@ -37,9 +37,9 @@ if ($downloadBaseUrl) {
     $baseUrl = "https://github.com/$repository/releases/$releasePath"
 }
 
-$downloadDir = Join-Path $env:RUNNER_TEMP 'featool-octave-download'
-$runtimeRoot = Join-Path $env:RUNNER_TEMP 'featool-octave-runtime'
-$shimDir = Join-Path $env:RUNNER_TEMP 'featool-octave-bin'
+$downloadDir = Join-Path $env:RUNNER_TEMP 'octave-runtime-download'
+$runtimeRoot = Join-Path $env:RUNNER_TEMP 'octave-minimal-runtime'
+$shimDir = Join-Path $env:RUNNER_TEMP 'octave-runtime-bin'
 foreach ($path in @($downloadDir, $runtimeRoot, $shimDir)) {
     if (Test-Path -LiteralPath $path) {
         Remove-Item -LiteralPath $path -Recurse -Force
@@ -96,8 +96,8 @@ function Confirm-Asset([string]$AssetName) {
     return $actualSha256
 }
 
-$runnerAsset = 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
-$standardAsset = 'featool-octave-runtime-win-x64-headless.tar.gz'
+$runnerAsset = 'octave-minimal-runtime-win-x64-headless-runner.tar.zst'
+$standardAsset = 'octave-minimal-runtime-win-x64-headless.tar.gz'
 $runnerArchive = Join-Path $downloadDir $runnerAsset
 $zstd = Get-Command zstd.exe -ErrorAction SilentlyContinue
 $tar = Get-Command tar.exe -ErrorAction Stop
@@ -105,7 +105,7 @@ $tar = Get-Command tar.exe -ErrorAction Stop
 if ($zstd -and (Test-ReceiveAsset $runnerAsset $runnerArchive)) {
     $asset = $runnerAsset
     $actualSha256 = Confirm-Asset $asset
-    $tarPath = Join-Path $downloadDir 'featool-octave-runtime.tar'
+    $tarPath = Join-Path $downloadDir 'octave-minimal-runtime.tar'
     & $zstd.Source -q -d -f $runnerArchive -o $tarPath
     if ($LASTEXITCODE -ne 0) {
         throw "zstd extraction failed with exit code $LASTEXITCODE"
@@ -138,18 +138,18 @@ if (-not (Test-Path -LiteralPath $octaveCli -PathType Leaf) -or -not (Test-Path 
 $shim = @'
 @echo off
 setlocal
-set "OCTAVE_HOME=%FEATOOL_OCTAVE_RUNTIME%\mingw64"
-set "OCTAVE_EXEC_HOME=%FEATOOL_OCTAVE_RUNTIME%\mingw64"
-set "PATH=%FEATOOL_OCTAVE_RUNTIME%\mingw64\bin;%PATH%"
+set "OCTAVE_HOME=%OCTAVE_MINIMAL_RUNTIME%\mingw64"
+set "OCTAVE_EXEC_HOME=%OCTAVE_MINIMAL_RUNTIME%\mingw64"
+set "PATH=%OCTAVE_MINIMAL_RUNTIME%\mingw64\bin;%PATH%"
 set "OCTAVE_SITE_INITFILE="
 set "OCTAVE_VERSION_INITFILE="
-"%FEATOOL_OCTAVE_RUNTIME%\mingw64\bin\octave-cli.exe" --no-window-system --no-init-all %*
+"%OCTAVE_MINIMAL_RUNTIME%\mingw64\bin\octave-cli.exe" --no-window-system --no-init-all %*
 exit /b %ERRORLEVEL%
 '@
 Set-Content -LiteralPath (Join-Path $shimDir 'octave.cmd') -Value $shim -Encoding ascii
 Set-Content -LiteralPath (Join-Path $shimDir 'octave-cli.cmd') -Value $shim -Encoding ascii
 
-"FEATOOL_OCTAVE_RUNTIME=$runtimeRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+"OCTAVE_MINIMAL_RUNTIME=$runtimeRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 "OCTAVE_HOME=$mingwRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 "OCTAVE_EXEC_HOME=$mingwRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 $shimDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append

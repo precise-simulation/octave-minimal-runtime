@@ -223,7 +223,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-macos-arm64-probe
+          name: octave-minimal-runtime-macos-arm64-probe
           path: artifacts/macos-probe
           if-no-files-found: warn
           compression-level: 0

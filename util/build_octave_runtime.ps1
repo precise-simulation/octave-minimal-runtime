@@ -2,18 +2,13 @@
 param(
     [string]$OctaveRoot = 'C:\Program Files\GNU Octave\Octave-11.3.0',
     [string]$ExpectedVersion = '11.3.0',
-    [string]$Destination = (Join-Path $env:TEMP 'featool-octave-runtime'),
-    [string]$FeatoolRoot = '',
-    [string]$PyRuntimeSource = '',
-    [switch]$ValidatePackagedPyRuntime,
-    [switch]$StrictIsolation,
-    [switch]$GraphicsSupport,
-    [switch]$Validate
+    [string]$Destination = (Join-Path $env:TEMP 'octave-minimal-runtime'),
+    [switch]$GraphicsSupport
 )
 
 $ErrorActionPreference = 'Stop'
 
-$ArtifactName = 'featool-octave-runtime-win-x64'
+$ArtifactName = 'octave-minimal-runtime-win-x64'
 
 $RequiredBin = @(
     'libamd.dll',
@@ -199,64 +194,13 @@ $RuntimeMingw = Join-Path $Destination 'mingw64'
 $RuntimeBin = Join-Path $RuntimeMingw 'bin'
 $RuntimeOctave = Join-Path $RuntimeBin 'octave-cli.exe'
 
-if ($Validate) {
-    if (-not $FeatoolRoot) {
-        throw "FeatoolRoot is required with -Validate"
-    }
-    $FeatoolRoot = Get-FullPath (Resolve-Path -LiteralPath $FeatoolRoot).Path
-}
-
-if ($PyRuntimeSource) {
-    if (-not $Validate) {
-        throw "PyRuntimeSource is only used with -Validate"
-    }
-    $PyRuntimeSource = Get-FullPath (Resolve-Path -LiteralPath $PyRuntimeSource).Path
-    if (-not (Test-Path -LiteralPath (Join-Path $PyRuntimeSource 'pyruntime\backend.py') -PathType Leaf)) {
-        throw "PyRuntime source backend not found: $PyRuntimeSource"
-    }
-}
-
-if ($ValidatePackagedPyRuntime) {
-    if (-not $Validate) {
-        throw "ValidatePackagedPyRuntime is only used with -Validate"
-    }
-    if ($PyRuntimeSource) {
-        throw "ValidatePackagedPyRuntime cannot be combined with PyRuntimeSource"
-    }
-}
-
-if ($StrictIsolation -and -not $Validate) {
-    throw "StrictIsolation is only used with -Validate"
-}
-
 if (-not (Test-Path -LiteralPath $SourceOctave -PathType Leaf)) {
     throw "GNU Octave CLI not found: $SourceOctave"
-}
-if ($Validate -and -not (Test-Path -LiteralPath (Join-Path $FeatoolRoot 'featool') -PathType Container)) {
-    throw "FEATool source directory not found under FeatoolRoot: $FeatoolRoot"
-}
-if ($ValidatePackagedPyRuntime) {
-    $PackagedPyRuntime = Join-Path $FeatoolRoot 'featool\bin\pyrt\win-x64'
-    foreach ($RequiredPackagedPath in @(
-        'manifest.json',
-        'bridge.mex'
-    )) {
-        $Candidate = Join-Path $PackagedPyRuntime $RequiredPackagedPath
-        if (-not (Test-Path -LiteralPath $Candidate -PathType Leaf)) {
-            throw "Packaged PyRuntime component is missing: $Candidate"
-        }
-    }
 }
 if ($Destination -eq [IO.Path]::GetPathRoot($Destination)) {
     throw "Refusing to use a filesystem root as Destination: $Destination"
 }
 $ProtectedRoots = @($OctaveRoot, $RepositoryRoot)
-if ($FeatoolRoot) {
-    $ProtectedRoots += $FeatoolRoot
-}
-if ($PyRuntimeSource) {
-    $ProtectedRoots += $PyRuntimeSource
-}
 foreach ($ProtectedRoot in $ProtectedRoots) {
     if ((Test-IsSameOrChildPath $Destination $ProtectedRoot) -or
         (Test-IsSameOrChildPath $ProtectedRoot $Destination)) {
@@ -290,7 +234,7 @@ if (Test-Path -LiteralPath $Destination) {
     }
     $ExistingManifestPath = Join-Path $Destination 'runtime-manifest.json'
     if (-not (Test-Path -LiteralPath $ExistingManifestPath -PathType Leaf)) {
-        throw "Destination already exists and is not a generated FEATool Octave runtime: $Destination"
+        throw "Destination already exists and is not a generated minimal Octave runtime: $Destination"
     }
     try {
         $ExistingManifest = Get-Content -LiteralPath $ExistingManifestPath -Raw | ConvertFrom-Json
@@ -301,7 +245,7 @@ if (Test-Path -LiteralPath $Destination) {
         $ExistingManifest.artifact -ne $ArtifactName -or
         $ExistingManifest.platform -ne 'win-x64' -or
         $ExistingManifest.octave_version -ne $ExpectedVersion) {
-        throw "Destination manifest does not identify a compatible generated FEATool Octave runtime: $ExistingManifestPath"
+        throw "Destination manifest does not identify a compatible generated minimal Octave runtime: $ExistingManifestPath"
     }
     Remove-Item -LiteralPath $Destination -Recurse -Force
 }
@@ -422,10 +366,10 @@ if ($PrunedOctModules.Count -gt 0 -and (Test-Path -LiteralPath $OctModuleRegistr
 }
 
 # Ship a tiny deterministic MEX module so the archived runtime can prove MEX
-# loading through the public runner shim without requiring a compiler or FEATool
+# loading through the public runner shim without requiring a compiler or product source
 # source in the downstream test job.  MinGW otherwise stamps DLLs and chooses a
 # variable image base; debug paths also include random mkoctfile temporaries.
-$QualificationDir = Join-Path $RuntimeMingw 'share\featool\qualification'
+$QualificationDir = Join-Path $RuntimeMingw 'share\octave-minimal-runtime\qualification'
 $MexSource = Join-Path $RepositoryRoot 'test\fixtures\octave_runtime_mex_probe.c'
 $PackagedMex = Join-Path $QualificationDir 'octave_runtime_mex_probe.mex'
 $Mkoctfile = Join-Path $SourceBin 'mkoctfile.exe'
@@ -475,7 +419,7 @@ $ManifestFiles = @(
 $Manifest = [ordered]@{
     format_version = 1
     artifact = $ArtifactName
-    profile = $(if ($GraphicsSupport) { 'featool-qt-graphics' } else { 'headless-cli-featool' })
+    profile = $(if ($GraphicsSupport) { 'qt-graphics' } else { 'headless-cli-minimal' })
     platform = 'win-x64'
     octave_version = $OctaveVersion
     source_distribution = "octave-$ExpectedVersion-w64"
@@ -497,27 +441,3 @@ Write-Output "payload_files=$($PayloadFiles.Count)"
 Write-Output "payload_bytes=$PayloadBytes"
 Write-Output ("payload_mib={0:N1}" -f ($PayloadBytes / 1MB))
 Write-Output "manifest=$ManifestPath"
-
-if (-not $Validate) {
-    return
-}
-
-$Qualifier = Join-Path $PSScriptRoot 'qualify_octave_runtime_windows.ps1'
-$QualifierArguments = @{
-    RuntimeRoot = $Destination
-    FeatoolRoot = $FeatoolRoot
-    ExcludedOctaveRoot = $OctaveRoot
-}
-if ($PyRuntimeSource) {
-    $QualifierArguments.PyRuntimeSource = $PyRuntimeSource
-}
-if ($ValidatePackagedPyRuntime) {
-    $QualifierArguments.ValidatePackagedPyRuntime = $true
-}
-if ($StrictIsolation) {
-    $QualifierArguments.StrictIsolation = $true
-}
-if ($GraphicsSupport) {
-    $QualifierArguments.GraphicsSupport = $true
-}
-& $Qualifier @QualifierArguments

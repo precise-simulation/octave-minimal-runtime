@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and verify the relocatable FEATool GNU Octave macOS runtime."""
+"""Prepare and verify the relocatable standalone GNU Octave macOS runtime."""
 
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ from pathlib import Path
 
 
 OCTAVE_VERSION = "11.3.0"
-PROFILE = "headless-cli-featool"
-QT_PROFILE = "featool-qt-graphics"
+PROFILE = "headless-cli-minimal"
+QT_PROFILE = "qt-graphics"
 ARCHITECTURE = os.environ.get("MACOS_RUNTIME_ARCHITECTURE", platform.machine()).lower()
 if ARCHITECTURE == "amd64":
     ARCHITECTURE = "x86_64"
 if ARCHITECTURE not in {"arm64", "x86_64"}:
     raise RuntimeError(f"unsupported macOS runtime architecture: {ARCHITECTURE}")
-ARTIFACT = f"featool-octave-runtime-macos-{ARCHITECTURE}"
+ARTIFACT = f"octave-minimal-runtime-macos-{ARCHITECTURE}"
 PLATFORM = f"macos-{ARCHITECTURE}"
 MANIFEST_NAME = "runtime-manifest.json"
 DEPENDENCY_DIR = Path("lib/runtime-deps")
@@ -739,13 +739,13 @@ def sanitize_configured_prefix(root: Path, configured_prefix: str) -> int:
     return sanitize_fixed_length_prefix(
         root,
         configured_prefix,
-        "/opt/featool/octave-runtime",
+        "/opt/octave-minimal-runtime",
     )
 
 
 def private_dependency_placeholder(index: int, prefix: Path) -> str:
     source = str(prefix.resolve())
-    base = f"/opt/featool/dep-{index}"
+    base = f"/opt/octave-minimal-runtime/dep-{index}"
     source_bytes = source.encode()
     base_bytes = base.encode()
     if len(base_bytes) > len(source_bytes):
@@ -900,12 +900,12 @@ def write_manifest(
         "macho_minos": minos,
         "observed_max_macos_minos": observed_max_minos,
         "runtime_layout": {
-            "launcher": "bin/featool-octave",
+            "launcher": "bin/octave-runtime",
             "octave_cli": "bin/octave-cli",
             "mkoctfile": "bin/mkoctfile",
             "octave_config": "bin/octave-config",
             "dependency_dir": DEPENDENCY_DIR.as_posix(),
-            "qualification_dir": "share/featool/qualification",
+            "qualification_dir": "share/octave-minimal-runtime/qualification",
         },
         "configure_args": read_configure_args(args.configure_args_file),
         "build_provenance": build_provenance(
@@ -941,7 +941,7 @@ def verify_manifest_identity(manifest: dict[str, object], expected_profile: str)
 
 
 def run_smoke(root: Path) -> None:
-    launcher = root / "bin/featool-octave"
+    launcher = root / "bin/octave-runtime"
     if not launcher.is_file():
         raise RuntimeErrorWithContext(f"runtime launcher is missing: {launcher}")
     mkoctfile = root / "bin/mkoctfile"
@@ -950,14 +950,14 @@ def run_smoke(root: Path) -> None:
     octave_config = root / "bin/octave-config"
     if not octave_config.is_file():
         raise RuntimeErrorWithContext(f"packaged octave-config is missing: {octave_config}")
-    qualification = root / "share/featool/qualification"
+    qualification = root / "share/octave-minimal-runtime/qualification"
     mex_source = qualification / "octave_runtime_mex_probe.c"
     if not mex_source.is_file():
         raise RuntimeErrorWithContext(f"packaged MEX probe source is missing: {mex_source}")
     oct_source = qualification / "octave_runtime_oct_probe.cc"
     if not oct_source.is_file():
         raise RuntimeErrorWithContext(f"packaged .oct probe source is missing: {oct_source}")
-    with tempfile.TemporaryDirectory(prefix="featool-octave-macos-smoke-") as temp:
+    with tempfile.TemporaryDirectory(prefix="octave-runtime-macos-smoke-") as temp:
         temp_root = Path(temp)
         home = temp_root / "home"
         home.mkdir()
@@ -1253,7 +1253,7 @@ def verify_archive(archive: Path, expected_profile: str, smoke: bool) -> None:
     tar_command = shutil.which("gtar") or shutil.which("tar")
     if tar_command is None:
         raise RuntimeErrorWithContext("tar command is missing")
-    with tempfile.TemporaryDirectory(prefix="featool-octave-macos-archive-") as temp:
+    with tempfile.TemporaryDirectory(prefix="octave-runtime-macos-archive-") as temp:
         root = Path(temp)
         run([tar_command, "-xf", str(archive), "-C", str(root)])
         verify_tree(root, expected_profile, smoke)

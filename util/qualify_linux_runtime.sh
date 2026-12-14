@@ -9,7 +9,7 @@ Usage: qualify_linux_runtime.sh \
   [--octave-version VERSION] \
   [--trace-mode none|loader|strace --trace-dir DIR]
 
-Qualify an already-built FEATool GNU Octave Linux runtime.  The caller supplies
+Qualify an already-built standalone GNU Octave Linux runtime.  The caller supplies
 a deterministic HTTPS endpoint and its CA certificate.  When --runtime-tool and
 --python are provided, manifest/ELF verification runs before the runtime probes.
 Trace mode records the numerical, MEX, host-CA, and HTTPS probes separately for
@@ -24,7 +24,7 @@ https_url=""
 https_ca=""
 runtime_tool=""
 python_command=""
-expected_profile="headless-cli-featool"
+expected_profile="headless-cli-minimal"
 octave_version="11.3.0"
 check_host_ca=1
 trace_mode="none"
@@ -82,8 +82,8 @@ https_ca="$(realpath "$https_ca")"
 if [[ -n "$trace_dir" ]]; then
   trace_dir="$(realpath -m "$trace_dir")"
 fi
-launcher="$runtime_root/bin/featool-octave"
-mex_dir="$runtime_root/share/featool/qualification"
+launcher="$runtime_root/bin/octave-runtime"
+mex_dir="$runtime_root/share/octave-minimal-runtime/qualification"
 mex_file="$mex_dir/octave_runtime_mex_probe.mex"
 
 if [[ ! -x "$launcher" ]]; then
@@ -195,8 +195,8 @@ run_probe mex \
   LC_ALL=C \
   "$launcher" --quiet --eval "$mex_eval"
 
-if [[ "$expected_profile" == featool-qt-graphics ]]; then
-  qt_launcher="$runtime_root/bin/featool-octave-qt"
+if [[ "$expected_profile" == qt-graphics ]]; then
+  qt_launcher="$runtime_root/bin/octave-runtime-qt"
   qt_probe="$(dirname -- "${BASH_SOURCE[0]}")/qualify_qt_graphics.m"
   env -i \
     HOME="$work_dir/home" \

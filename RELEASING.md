@@ -47,6 +47,8 @@ for development and regression testing. Do not update those defaults merely to
 publish a newer upstream version: the release resolver passes the verified
 version, URLs, and SHA-256 values into each reusable build workflow.
 
+The release is a standalone GNU Octave runtime. Do not add application source code, private qualification bundles, application-specific Python runtimes, or product installers to this workflow or its release assets.
+
 The current release contract is:
 
 | Platform | Profiles | Release contract |
@@ -84,7 +86,7 @@ rerunning it.
 ## Published assets
 
 Archives use
-`featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`, with a matching
+`octave-minimal-runtime-<platform>-<arch>-<profile>.tar.gz`, with a matching
 `.sha256` file for every archive. Every headless profile additionally publishes a
 `-runner.tar.zst` archive and matching checksum for GitHub-hosted runner use.
 Linux and macOS packages also publish their runtime manifests separately.

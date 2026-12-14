@@ -10,7 +10,7 @@ Usage: build_octave_runtime_windows_source.sh \
   [--fft-backend fftw|fftpack-probe] [--jobs N]
   [--configure-only]
 
-Build GNU Octave for the Windows headless FEATool runtime using the pinned
+Build GNU Octave for the Windows headless minimal runtime using the pinned
 GNU Octave Windows distribution as the compiler/dependency sysroot.  This
 script must run inside that distribution's MSYS2 bash environment.
 EOF
@@ -152,7 +152,7 @@ require_generated_fresh libinterp/parse-tree/oct-gperf.h libinterp/parse-tree/oc
 # those protocol-specific options using libcurl's runtime protocol list for
 # every source variant so all variants compile the same Octave source.
 curl_transfer_source="$source_dir/liboctave/util/url-transfer.cc"
-curl_transfer_backup="$build_dir/url-transfer.cc.featool-original"
+curl_transfer_backup="$build_dir/url-transfer.cc.octave-runtime-original"
 cp -p "$curl_transfer_source" "$curl_transfer_backup"
 python - "$curl_transfer_source" <<'PY'
 from pathlib import Path
@@ -310,7 +310,7 @@ if [[ -n "$curl_prefix" ]]; then
   # extraction is disposable, so hide only the stock curl libtool archive for
   # the duration of the source build and restore it on every exit path.
   stock_curl_la="/mingw64/lib/libcurl.la"
-  stock_curl_la_hidden="/mingw64/lib/libcurl.la.featool-stock"
+  stock_curl_la_hidden="/mingw64/lib/libcurl.la.octave-runtime-stock"
   if [[ ! -f "$stock_curl_la" ]]; then
     printf 'error: pinned sysroot stock libcurl archive is missing: %s\n' "$stock_curl_la" >&2
     exit 1

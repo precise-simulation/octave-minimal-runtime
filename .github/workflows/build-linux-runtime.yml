@@ -85,8 +85,8 @@ jobs:
       matrix:
         profile: [headless, qt]
     env:
-      RUNTIME_ASSET: featool-octave-runtime-linux-x64-${{ matrix.profile }}
-      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
+      RUNTIME_ASSET: octave-minimal-runtime-linux-x64-${{ matrix.profile }}
+      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'qt-graphics' || 'headless-cli-minimal' }}
 
     steps:
       - name: Install build and runtime-audit dependencies
@@ -127,7 +127,7 @@ jobs:
             xz-utils \
             zstd \
             zlib1g-dev
-          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+          if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
             apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
               libfontconfig1-dev libfreetype6-dev libgl1-mesa-dev libgl2ps-dev \
               libglu1-mesa-dev libqscintilla2-qt5-dev libqt5opengl5-dev \
@@ -155,7 +155,7 @@ jobs:
         run: |
           set -euxo pipefail
           sources="$RUNNER_TEMP/linux-curl-sources"
-          prefix="/opt/featool-curl"
+          prefix="/opt/octave-minimal-curl"
           work_dir="$RUNNER_TEMP/linux-curl-build"
           evidence="$RUNNER_TEMP/linux-curl-evidence"
           rm -rf "$prefix"
@@ -241,9 +241,9 @@ jobs:
         run: |
           set -euxo pipefail
           build_dir="$RUNNER_TEMP/octave-linux-build"
-          runtime_dir="$RUNNER_TEMP/featool-octave-linux-x64"
+          runtime_dir="$RUNNER_TEMP/octave-runtime-linux-x64"
           profile_args=()
-          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+          if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
             profile_args+=(--graphics-support)
           fi
           bash ./util/build_octave_runtime_linux.sh \
@@ -324,7 +324,7 @@ jobs:
             cd "$output"
             sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256"
           )
-          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             runner_archive="$output/$RUNTIME_ASSET-runner.tar.zst"
             # Level 19 favors read-many CI use: materially smaller than level 10
             # without the large decoder window used by zstd ultra levels.
@@ -358,7 +358,7 @@ jobs:
             --smoke
 
           du -sh "$LINUX_RUNTIME" "$archive"
-          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             du -sh "$output/$RUNTIME_ASSET-runner.tar.zst"
           fi
           cat "$LINUX_RUNTIME/runtime-manifest.json" | python3 -c \
@@ -393,7 +393,7 @@ jobs:
       - name: Download freshly built headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-linux-x64-headless
+          name: octave-minimal-runtime-linux-x64-headless
           path: ${{ runner.temp }}/runner-release
 
       - name: Install freshly built runner archive
@@ -407,22 +407,22 @@ jobs:
         run: |
           set -euo pipefail
           test "${{ steps.setup.outputs.asset }}" = \
-            featool-octave-runtime-linux-x64-headless-runner.tar.zst
+            octave-minimal-runtime-linux-x64-headless-runner.tar.zst
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
           site_init="$RUNNER_TEMP/hostile-site-init.m"
           version_init="$RUNNER_TEMP/hostile-version-init.m"
-          printf '%s\n' "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
-          printf '%s\n' "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
+          printf '%s\n' "error('OCTAVE_RUNTIME_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
+          printf '%s\n' "error('OCTAVE_RUNTIME_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
           export OCTAVE_SITE_INITFILE="$site_init"
           export OCTAVE_VERSION_INITFILE="$version_init"
-          export FEATOOL_EXPECT_LD_LIBRARY_PATH_ISOLATION=1
-          export FEATOOL_EXPECT_PACKAGED_MEX=1
+          export OCTAVE_RUNTIME_EXPECT_LD_LIBRARY_PATH_ISOLATION=1
+          export OCTAVE_RUNTIME_EXPECT_PACKAGED_MEX=1
           export LD_LIBRARY_PATH="$RUNNER_TEMP/missing-library-path"
-          export FEATOOL_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
-          contract_cwd="$RUNNER_TEMP/featool-contract-cwd"
+          export OCTAVE_RUNTIME_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
+          contract_cwd="$RUNNER_TEMP/octave-runtime-contract-cwd"
           mkdir -p "$contract_cwd"
           cd "$contract_cwd"
-          octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
+          octave-cli --quiet --eval "addpath(getenv('OCTAVE_RUNTIME_CONTRACT_TEST_DIR')); octave_runtime_contract"
 
   compatibility:
     needs: build
@@ -441,8 +441,8 @@ jobs:
             image: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
             trace_mode: strace
     env:
-      RUNTIME_ASSET: featool-octave-runtime-linux-x64-${{ matrix.profile }}
-      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
+      RUNTIME_ASSET: octave-minimal-runtime-linux-x64-${{ matrix.profile }}
+      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'qt-graphics' || 'headless-cli-minimal' }}
 
     steps:
       - name: Check out qualification harness
@@ -464,22 +464,22 @@ jobs:
             cd "$artifact_dir"
             sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
           )
-          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             runner_archive="$artifact_dir/$RUNTIME_ASSET-runner.tar.zst"
             (
               cd "$artifact_dir"
               sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"
             )
-            zstd -q -dc "$runner_archive" > "$RUNNER_TEMP/featool-runtime.tar"
+            zstd -q -dc "$runner_archive" > "$RUNNER_TEMP/octave-minimal-runtime.tar"
           else
-            gzip -dc "$archive" > "$RUNNER_TEMP/featool-runtime.tar"
+            gzip -dc "$archive" > "$RUNNER_TEMP/octave-minimal-runtime.tar"
           fi
 
           tls="$RUNNER_TEMP/compat-tls"
           mkdir -p "$tls"
           openssl req -x509 -newkey rsa:2048 -nodes \
             -keyout "$tls/ca.key" -out "$tls/ca.crt" \
-            -subj '/CN=FEATool Runtime Test CA' -days 1
+            -subj '/CN=Octave Runtime Test CA' -days 1
           openssl req -newkey rsa:2048 -nodes \
             -keyout "$tls/server.key" -out "$tls/server.csr" \
             -subj '/CN=host.docker.internal'
@@ -552,7 +552,7 @@ jobs:
             --platform linux/amd64 \
             --add-host host.docker.internal:host-gateway \
             --volume "$GITHUB_WORKSPACE:/workspace:ro" \
-            --volume "$RUNNER_TEMP/featool-runtime.tar:/runtime.tar:ro" \
+            --volume "$RUNNER_TEMP/octave-minimal-runtime.tar:/runtime.tar:ro" \
             --volume "$RUNNER_TEMP/compat-tls:/qualification:ro" \
             --volume "$evidence:/evidence" \
             --env RUNTIME_PROFILE \
@@ -565,7 +565,7 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y --no-install-recommends binutils ca-certificates python3 strace
-              if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+              if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
                 apt-get install -y --no-install-recommends fontconfig fonts-freefont-otf \
                   libgl1-mesa-dri libglx-mesa0 xauth xvfb
               fi
@@ -581,7 +581,7 @@ jobs:
 
               args=(
                 --runtime-root /opt/compat-runtime
-                --work-dir /tmp/featool-qualification
+                --work-dir /tmp/octave-runtime-qualification
                 --https-url https://host.docker.internal:38443/
                 --https-ca /qualification/ca.crt
                 --expected-profile "$RUNTIME_PROFILE"
@@ -600,7 +600,7 @@ jobs:
             --trace-dir "$evidence/trace" \
             --trace-mode "$TRACE_MODE" \
             --runtime-root /opt/compat-runtime \
-            --work-dir /tmp/featool-qualification \
+            --work-dir /tmp/octave-runtime-qualification \
             --https-ca /qualification/ca.crt \
             --expected-profile "$RUNTIME_PROFILE" \
             --probe numerical \
@@ -639,8 +639,8 @@ jobs:
       matrix:
         profile: [headless, qt]
     env:
-      RUNTIME_ASSET: featool-octave-runtime-linux-x64-${{ matrix.profile }}
-      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
+      RUNTIME_ASSET: octave-minimal-runtime-linux-x64-${{ matrix.profile }}
+      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'qt-graphics' || 'headless-cli-minimal' }}
 
     steps:
       - name: Download current Linux runtime
@@ -686,7 +686,7 @@ jobs:
             (
               cd "$directory"
               sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
-              if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+              if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
                 sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"
               fi
             )
@@ -698,7 +698,7 @@ jobs:
             "$GITHUB_RUN_ID" "$COMPARE_RUN_ID" "$current_sha" "$previous_sha" \
             | tee "$evidence/comparison.txt"
           test "$current_sha" = "$previous_sha"
-          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             current_runner_sha="$(sha256sum "$current/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
             previous_runner_sha="$(sha256sum "$previous/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
             printf 'current_runner_sha256=%s\ncomparison_runner_sha256=%s\n' \

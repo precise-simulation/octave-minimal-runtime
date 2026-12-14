@@ -11,7 +11,7 @@ Usage: build_manylinux_deps.sh \
   --evidence-dir DIR [--profile full|curl] \
   [--expected-glibc VERSION] [--expected-gcc-major N] [--jobs N]
 
-Build the pinned native dependency stack for the FEATool GNU Octave runtime.
+Build the pinned native dependency stack for the standalone GNU Octave runtime.
 Source archives must already exist in --source-dir and match the SHA-256 values
 in --lock-file.  This script does not download source code.  The curl profile
 builds only zlib, OpenSSL, and libcurl for use as an auxiliary runtime prefix.
@@ -118,7 +118,7 @@ export PKG_CONFIG_PATH="$prefix/lib/pkgconfig:$prefix/lib64/pkgconfig:$prefix/sh
 export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
 export CPPFLAGS="-I$prefix/include"
 export LDFLAGS="-L$prefix/lib -L$prefix/lib64 -Wl,-rpath-link,$prefix/lib -Wl,-rpath-link,$prefix/lib64"
-export CFLAGS="-O2 -g0 -fPIC -ffile-prefix-map=$work_dir=/usr/src/featool-deps"
+export CFLAGS="-O2 -g0 -fPIC -ffile-prefix-map=$work_dir=/usr/src/octave-minimal-deps"
 export CXXFLAGS="$CFLAGS"
 export FFLAGS="$CFLAGS"
 export FCFLAGS="$CFLAGS"
@@ -437,7 +437,7 @@ build_hdf5() {
     my $settings = read_file($settings_path);
     my $settings_count = 0;
     $settings_count += ($settings =~ s/^[ \t]*Configured on:.*$/                  Configured on: SOURCE_DATE_EPOCH=$ENV{SOURCE_DATE_EPOCH}/m);
-    $settings_count += ($settings =~ s/^[ \t]*Configured by:.*$/                  Configured by: featool-manylinux/m);
+    $settings_count += ($settings =~ s/^[ \t]*Configured by:.*$/                  Configured by: octave-minimal-manylinux/m);
     $settings_count += ($settings =~ s/^[ \t]*Uname information:.*$/              Uname information: manylinux2014_x86_64/m);
     die "expected three volatile fields in $settings_path, replaced $settings_count\n"
       unless $settings_count == 3;
@@ -447,7 +447,7 @@ build_hdf5() {
     my $source = read_file($source_path);
     my $source_count = 0;
     $source_count += ($source =~ s/^[ \t]*"[ \t]*Configured on:.*\\n"$/    "                  Configured on: SOURCE_DATE_EPOCH=$ENV{SOURCE_DATE_EPOCH}\\n"/m);
-    $source_count += ($source =~ s/^[ \t]*"[ \t]*Configured by:.*\\n"$/    "                  Configured by: featool-manylinux\\n"/m);
+    $source_count += ($source =~ s/^[ \t]*"[ \t]*Configured by:.*\\n"$/    "                  Configured by: octave-minimal-manylinux\\n"/m);
     $source_count += ($source =~ s/^[ \t]*"[ \t]*Uname information:.*\\n"$/    "              Uname information: manylinux2014_x86_64\\n"/m);
     die "expected three volatile fields in $source_path, replaced $source_count\n"
       unless $source_count == 3;
@@ -605,7 +605,7 @@ find "$prefix" -type f \( -name '*.a' -o -name '*.la' \) -delete
 
 # Some Autotools projects install helper executables with the configure-time
 # prefix embedded as RPATH.  The dependency prefix is archived on the Ubuntu
-# host and later remounted at /opt/featool-deps for the Octave build, so those
+# host and later remounted at /opt/octave-minimal-deps for the Octave build, so those
 # absolute paths would make the intermediate artifact location-dependent.  The
 # Octave builder already supplies the prefix libraries through LD_LIBRARY_PATH;
 # remove only loader paths that point back into this build prefix or work tree.
@@ -642,7 +642,7 @@ while IFS= read -r -d '' candidate; do
     printf 'error: dependency prefix contains libmvec dependency: %s\n' "$relative" >&2
     exit 1
   fi
-  if grep -E 'Library (rpath|runpath): \[.*(/opt/featool-deps|/work)' <<< "$dynamic" >/dev/null; then
+  if grep -E 'Library (rpath|runpath): \[.*(/opt/octave-minimal-deps|/work)' <<< "$dynamic" >/dev/null; then
     printf 'error: dependency prefix contains build-path RPATH/RUNPATH: %s\n' "$relative" >&2
     grep -E 'Library (rpath|runpath):' <<< "$dynamic" >&2 || true
     exit 1

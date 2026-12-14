@@ -1,13 +1,13 @@
 ---
 kind: plan
-title: Stripped GNU Octave runtime for FEATool
-summary: Build, validate, and publish a minimal GNU Octave 11.3.0 Windows runtime for FEATool from this repository, including reproducible GitHub-hosted Windows packaging and isolated FEATool qualification.
+title: Stripped standalone GNU Octave runtime
+summary: Build, validate, and publish a minimal standalone GNU Octave 11.3.0 runtime with reproducible GitHub-hosted packaging and source-independent qualification.
 area: deployment
 priority: P2
 depends_on: []
 children: []
 affected_files:
-  - plans/in-progress/stripped-octave-runtime-featool.md
+  - plans/in-progress/stripped-octave-runtime.md
   - util/build_octave_runtime.ps1
   - .github/workflows/build-windows-runtime.yml
   - README.md
@@ -15,39 +15,26 @@ affected_files:
 
 ## Goal and scope
 
-Build and validate a substantially reduced GNU Octave runtime for the FEATool
-source deployment path on Windows. The target architecture runs FEATool `.m`
-code directly in `octave-cli --no-window-system` and uses the host-neutral Python
-MEX bridge for the Tk user interface.
-
-This path is separate from the MATLAB-compiled `FEATool_Multiphysics.exe` and
-cannot run that executable. It depends on the unobfuscated FEATool `.m` sources
-from the development tree. A packaged MATLAB `.p` release is not usable because
-GNU Octave cannot execute MATLAB P-code.
+Build, validate, and publish a substantially reduced standalone GNU Octave
+runtime. The runtime must not include or require application source code,
+application-specific Python runtimes, private qualification bundles, proprietary
+helpers, or product installers.
 
 The goals are to:
 
-- reduce the official Windows Octave distribution to a FEATool-specific runtime;
+- reduce the upstream GNU Octave distribution to a deterministic runtime;
 - keep the default headless profile free of Qt/Octave GUI, compiler/development
-  files, documentation, and bundled packages not required by FEATool;
-- make the package deterministic and reproducible;
-- prove solver, assembly, MEX, embedded Python, and Tk behavior with ambient
-  Octave/Python/Tk installations excluded;
-- keep external FEATool helpers as independent application assets rather than
-  folding them into the interpreter runtime.
-
-This dedicated repository owns the Octave runtime builder and CI packaging.
-FEATool application sources, PyRuntime, and external geometry/mesh/solver
-helpers remain external inputs. The workflow must identify those inputs
-explicitly rather than depending on developer-machine paths.
+  files, documentation, and unrelated bundled packages;
+- prove representative sparse numerical, persistence, process, launcher, and
+  packaged MEX behavior using a source-independent contract;
+- keep all application/product integration outside this repository and outside
+  the runtime release artifacts.
 
 ## Repository and CI ownership
 
 The canonical builder is `util/build_octave_runtime.ps1` in this repository.
 It must support runtime-only packaging from a clean GNU Octave 11.3.0 Windows
-distribution without a FEATool checkout. Product-integration diagnostics can
-still accept an explicit FEATool source root and PyRuntime input, but those
-private inputs are not part of the source-runtime promotion gate.
+distribution with no application checkout or private integration inputs.
 
 The canonical hosted build runs on GitHub Actions `windows-2025`. It downloads
 the official `octave-11.3.0-w64.7z`, verifies the pinned SHA-256 digest, runs
@@ -55,10 +42,10 @@ the archive's `post-install.bat`, generates the runtime, verifies the manifest,
 archives the exact generated tree, and uploads it as a workflow artifact.
 
 The hosted source workflow qualifies the two FFTW candidates with the
-source-independent minimal suite in `test/featool_runtime_contract.m`. The suite
+source-independent minimal suite in `test/octave_runtime_contract.m`. The suite
 is installed and executed through the same `setup-windows` path used by
 consumers, exercises representative sparse solver/runtime behaviors plus the
-packaged MEX probe, and requires no FEATool or PyRuntime checkout. The workflow
+packaged MEX probe, and requires no application checkout or packaged Python runtime. The workflow
 records evidence keyed by the exact manifest and runner-archive hashes and binds
 that evidence to comparison and repeat-build records when reproducibility is
 requested. Comparison evidence also records the exact manifest, gzip, and zstd
@@ -72,7 +59,7 @@ installation is not required at runtime: it includes MinGW/MSYS2 compiler and
 development files, headers, static libraries, Qt, documentation, and bundled
 Octave Forge packages.
 
-A live headless FEATool Poisson solve loaded only 55 Octave-owned native modules,
+A live headless application Poisson solve loaded only 55 Octave-owned native modules,
 with about 111 MiB of mapped module images. The module trace was used to guide
 the investigation, but it is not used as the packaging algorithm because lazy
 loading would make a trace-derived package fragile.
@@ -111,26 +98,7 @@ The builder verifies that the source is exactly GNU Octave 11.3.0, rejects
 unsafe source/destination nesting, and writes a per-file SHA-256
 `runtime-manifest.json`.
 
-Validation with `-Validate` removes installed GNU Octave paths from `PATH` and
-sets `OCTAVE_HOME` and `OCTAVE_EXEC_HOME` to the generated runtime. With
-`-StrictIsolation`, validation permits only the generated runtime and Windows
-system directories on `PATH` and clears ambient Python, Tcl/Tk, PyRuntime source,
-and bridge-backend environment overrides.
-
-A representative local validation command is:
-
-`powershell -ExecutionPolicy Bypass -File util\build_octave_runtime.ps1 -Destination C:\temp\octave_featool_min_generated -FeatoolRoot C:\path\to\featool-repo -Validate`
-
-In this repository, validation also supplies `-FeatoolRoot` explicitly. For the
-current development PyRuntime layout, add:
-
-`-PyRuntimeSource C:\Users\jsh\Dropbox\code\featool\pyruntime`
-
-This runs the same isolated Octave qualification plus FEATool `pyengine` probes
-both without GUI initialization and with the hidden Tk root enabled. Production
-qualification uses `-ValidatePackagedPyRuntime`: it requires the composed runtime
-below `featool/bin/pyrt/win-x64`, rejects `-PyRuntimeSource`, and verifies that
-FEATool selected that exact packaged runtime before the Python/Tk probes.
+Validation is source-independent and runs through the packaged runner path with hostile init files and ambient runtime paths excluded. It exercises representative numerical, persistence, process, launcher, and packaged MEX behavior without any application checkout or private integration input.
 
 ## Runtime checkpoint
 
@@ -144,7 +112,7 @@ Two clean builder runs from
 - manifest SHA-256 on both builds:
   `A16FDEB058BA65AC3B27E8214CCCE04E77AAB221FE514D3D78B5141B4A025F15`.
 
-With the full Octave installation removed from `PATH`, a live FEATool solve used
+With the full Octave installation removed from `PATH`, the historical qualification workload used
 55 modules from the generated runtime and zero modules from the full Octave
 installation.
 
@@ -173,7 +141,7 @@ content, the builder now removes this stale package registry as well.
 
 ## Optional Qt graphics profile
 
-The canonical hosted default is the 96.0 MiB headless profile. For FEATool workflows
+The canonical hosted default is the 96.0 MiB headless profile. For application workflows
 that need native Octave figures, `plot`, or `waitbar`, the builder supports an
 optional `-GraphicsSupport` switch.
 
@@ -202,7 +170,7 @@ source Octave installation after relocation.
 
 A graphics-enabled build is generated with:
 
-`powershell -ExecutionPolicy Bypass -File util\build_octave_runtime.ps1 -Destination C:\temp\octave_featool_qt_generated -GraphicsSupport -Validate`
+`powershell -ExecutionPolicy Bypass -File util\build_octave_runtime.ps1 -Destination C:\temp\octave_application_qt_generated -GraphicsSupport -Validate`
 
 The measured graphics profile is:
 
@@ -222,8 +190,8 @@ The standard numerical and MEX validation suite also passes on the same
 graphics-enabled artifact with the full Octave installation excluded from
 `PATH`.
 
-Production FEATool graphics paths were also exercised directly against this
-artifact, using repository `.m` sources and FEATool grid primitives so the test
+Production application graphics paths were also exercised directly against this
+artifact, using repository `.m` sources and application grid primitives so the test
 did not depend on separately packaged geometry helpers. The qualification
 covered:
 
@@ -231,20 +199,20 @@ covered:
 - `plotgrid` with node and cell labels;
 - 3-D `postplot` slice rendering;
 - 3-D `postplot` surface rendering with a cell-selection expression;
-- FEATool `gui_Waitbar` creation, update, redraw, and close.
+- application `gui_Waitbar` creation, update, redraw, and close.
 
 The runtime was launched from
-`C:\temp\octave_featool_qt_generated\mingw64\bin\octave.exe --no-gui`, with
+`C:\temp\octave_application_qt_generated\mingw64\bin\octave.exe --no-gui`, with
 the installed Octave removed from `PATH` and `OCTAVE_HOME`/
 `OCTAVE_EXEC_HOME` pointing at the generated runtime. The probe resolved
-`postplot.m` from the FEATool repository and reported:
+`postplot.m` from the application repository and reported:
 
-- `FEATOOL_POSTPLOT_2D=pass`;
-- `FEATOOL_PLOTGRID_LABELS=pass`;
-- `FEATOOL_POSTPLOT_3D_SLICE=pass`;
-- `FEATOOL_POSTPLOT_3D_SURFACE=pass`;
-- `FEATOOL_GUI_WAITBAR=pass`;
-- `FEATOOL_PRODUCTION_GRAPHICS=pass`.
+- `OCTAVE_RUNTIME_POSTPLOT_2D=pass`;
+- `OCTAVE_RUNTIME_PLOTGRID_LABELS=pass`;
+- `OCTAVE_RUNTIME_POSTPLOT_3D_SLICE=pass`;
+- `OCTAVE_RUNTIME_POSTPLOT_3D_SURFACE=pass`;
+- `OCTAVE_RUNTIME_GUI_WAITBAR=pass`;
+- `OCTAVE_RUNTIME_PRODUCTION_GRAPHICS=pass`.
 
 An initial example-based probe using `gobj_rectangle` reached the external
 `geomtool` geometry-helper boundary and could not create the geometry object.
@@ -258,7 +226,7 @@ to use `octave-cli.exe --no-window-system` and does not carry the Qt overhead.
 
 Plot-file export through `print` is not yet part of the graphics-profile
 acceptance test; add an explicit export test and any required image codec support
-if exported PNG/PDF/SVG files are part of the deployed FEATool workflow.
+if exported PNG/PDF/SVG files are part of the deployed application workflow.
 
 ## Validation results
 
@@ -273,13 +241,13 @@ The generated runtime passed:
 - `testSolver:test_solvestat_newton_partial_solcomp`;
 - a separately compiled MEX probe loaded by the generated runtime, with
   `MEX_RUNTIME_PROBE=pass`;
-- FEATool `pyengine('start',false)` using the packaged bridge/CPython runtime,
+- application `pyengine('start',false)` using the packaged bridge/CPython runtime,
   with `PYENGINE_HEADLESS=pass`;
-- FEATool `pyengine('start',true)`, which initializes the actual hidden Tk root,
+- application `pyengine('start',true)`, which initializes the actual hidden Tk root,
   with `PYENGINE_TK=pass`.
 
 With `-GraphicsSupport`, the same runtime also passes both the low-level Qt
-figure/plot/waitbar probe and the production FEATool `postplot`, `plotgrid`, and
+figure/plot/waitbar probe and the production application `postplot`, `plotgrid`, and
 `gui_Waitbar` qualification described above.
 
 The selected eigenvalue reference check
@@ -288,16 +256,16 @@ The selected eigenvalue reference check
 and the reduced runtime, so it is not evidence of a pruning regression.
 
 The broad `testGrid` suite is not an acceptance test for the minimal interpreter
-alone because several cases require the external FEATool `geomtool` executable
+alone because several cases require the external application `geomtool` executable
 and one case requires a graphics toolkit. Built-in grid primitives exercised
-before those boundaries work. External FEATool executables should be packaged
+before those boundaries work. External application executables should be packaged
 beside the Octave runtime as independent application assets.
 
 ## Python/Tk bridge integration
 
 The development bridge/Tk integration is qualified against the generated
-runtime. `pyengine('runtime')` resolves the FEATool Windows runtime under
-`featool/_assets/bin/pyrt/win-x64`, currently about 82.6 MiB and containing the
+runtime. `pyengine('runtime')` resolves the application Windows runtime under
+`application/_assets/bin/pyrt/win-x64`, currently about 82.6 MiB and containing the
 host-neutral bridge MEX, CPython 3.14.10, Tcl/Tk, and Tkinter.
 
 In the development layout its Python backend is intentionally loaded from the
@@ -309,7 +277,7 @@ showed:
 
 - 55 modules from the generated Octave runtime;
 - zero modules from the full installed Octave tree;
-- 13 modules from the FEATool PyRuntime;
+- 13 modules from the application PyRuntime;
 - zero Python DLLs from outside that PyRuntime;
 - zero Tcl/Tk DLLs from outside that PyRuntime.
 
@@ -370,10 +338,10 @@ The approximate current development-layout footprint is:
 - minimal Octave runtime: 125.1 MiB;
 - optional Qt graphics Octave runtime: 202.6 MiB total, including the 77.5 MiB
   graphics overhead over the headless profile;
-- FEATool PyRuntime: 82.6 MiB;
-- FEATool `.m` source: about 5.7 MiB;
+- application PyRuntime: 82.6 MiB;
+- application `.m` source: about 5.7 MiB;
 - PyRuntime Python source: about 1.74 MiB;
-- total before external FEATool helpers and other application assets: about
+- total before external application helpers and other application assets: about
   215 MiB with the headless Octave profile, or about 293 MiB with the Qt
   graphics profile.
 
@@ -384,7 +352,7 @@ tree has been assembled and measured.
 
 ## Distribution packaging
 
-Package Octave as an application-private, relocatable FEATool runtime rather
+Package Octave as an application-private, relocatable application runtime rather
 than installing it as a system-wide GNU Octave. The release should first be
 assembled as one self-contained directory tree; portable archives and a Windows
 installer should wrap that same tree rather than maintain different runtime
@@ -393,16 +361,16 @@ layouts.
 A target layout is:
 
 ```text
-FEATool/
+application/
   bin/
-    featool-launcher.exe
+    application-launcher.exe
   runtime/
     octave/
       mingw64/
     python/
       ...
-  featool/
-    ... FEATool .m sources ...
+  application/
+    ... application .m sources ...
   helpers/
     ... geomtool/gmsh/solver executables ...
   licenses/
@@ -434,7 +402,7 @@ Two distribution surfaces can use this same payload:
 For the installer, make native Octave Qt graphics an optional component. The
 base install then carries the 96.0 MiB hosted headless Octave runtime; selecting the
 graphics component adds approximately 77.5 MiB and enables the 173.6 MiB hosted Qt
-profile. External geometry, meshing, and solver helpers remain separate FEATool
+profile. External geometry, meshing, and solver helpers remain separate application
 application assets under `helpers/` and should not be folded into the Octave
 interpreter runtime merely for installer convenience.
 
@@ -448,11 +416,11 @@ not as an installer-only afterthought.
 Runtime feasibility, the source-independent minimal qualification suite, and the
 deterministic GitHub-hosted Windows build of the standalone Octave payload are
 established. Source-runtime promotion is intentionally independent of private
-FEATool/PyRuntime inputs.
+application/PyRuntime inputs.
 
-A production FEATool package must still:
+A production application package must still:
 
-1. package the production-composed PyRuntime and any required external FEATool
+1. package the production-composed PyRuntime and any required external application
    geometry/mesh/solver helpers independently;
 2. assemble and qualify the application-private relocatable release tree and
    launcher;
@@ -465,7 +433,7 @@ A production FEATool package must still:
 
 If the release requires plot-file export, separately qualify `print` for the
 required PNG/PDF/SVG formats and stage only the additional export dependencies
-that the resulting trace demonstrates. Visible Qt plots and FEATool waitbars are
+that the resulting trace demonstrates. Visible Qt plots and application waitbars are
 qualified; plot-file export remains outside the current acceptance scope.
 
 ## Acceptance criteria
@@ -488,11 +456,11 @@ The stripped Octave runtime is acceptable when:
   and runner cleanup/isolation;
 - the packaged qualification MEX loader/API probe passes in that same generated
   runtime;
-- any FEATool-specific graphics, packaged Python/Tk/PyRuntime, launcher, or final
+- any application-specific graphics, packaged Python/Tk/PyRuntime, launcher, or final
   application probes required by the product are performed downstream against
   the selected runtime and are not prerequisites for standalone runtime
   promotion;
-- required external FEATool geometry/mesh/solver executables are packaged and
+- required external application geometry/mesh/solver executables are packaged and
   validated independently;
 - the final release uses the production-composed PyRuntime rather than the
   development sibling-source fallback;
