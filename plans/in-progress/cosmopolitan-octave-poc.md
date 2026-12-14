@@ -756,10 +756,10 @@ not infer a portable child from an arbitrary local Python installation.
 
 ### Persistent-child transport progress
 
-As of 2026-12-14, the first executable Milestone 9 slice has a concrete
-candidate but has not yet cleared the required three-host gate. The current
-candidate keeps Octave's public `popen2` surface and limits the Cosmopolitan
-portability patch to process creation and stream behavior:
+As of 2026-12-14, the first executable Milestone 9 slice has cleared the
+required three-host gate. The qualified candidate at commit `5b26fd425` keeps
+Octave's public `popen2` surface and limits the Cosmopolitan portability patch
+to process creation and stream behavior:
 
 - Cosmopolitan `popen2` uses two inherited `socketpair` streams and
   `posix_spawnp` so one child remains available for repeated request/reply and
@@ -778,22 +778,20 @@ portability patch to process creation and stream behavior:
   command-substitution behavior.
 
 Local diagnostics against the saved x86-64 APE from GitHub Actions run
-`49201729101` reproduce the Windows empty-read behavior
-(`count=0, feof=1, errno=2`). The current staged probe body then passes the
-full repeated-request, synchronous callback, malformed-frame, child-exit, and
-EOF sequence on Windows when only the child executable spelling is substituted
-with the native path required by that pre-rewrite APE. The same staged probe
-body also passes under WSL when only the child executable is spelled
-`./octave-cli.com`, matching the Linux CI invocation form. These diagnostics
-exercise the stream protocol but do not qualify the staged Windows spawn-path
-rewrite, because the saved APE predates that rewrite, and WSL is not a
-substitute for the required native Linux/macOS runner evidence.
+`49201729101` first reproduced the Windows empty-read behavior
+(`count=0, feof=1, errno=2`) and established the stream-side workaround. GitHub
+Actions run `49226039550` then rebuilt the current candidate and qualified the
+same x86-64 APE on `ubuntu-24.04`, `windows-2025`, and `macos-15-intel`.
+Each host reports `FEATOOL_BRIDGE_TRANSPORT:popen2=pass` together with the
+numerical-runtime, reduced FEATool contract, and static-DLD sentinels. The first
+Windows attempt stopped before the bridge check because the unchanged local
+HTTPS fixture did not publish its ephemeral port within the polling window;
+rerun attempt 2 passed that fixture and the bridge without a code change.
 
-The next gate is therefore one rebuilt artifact from the current candidate
-passing the existing `FEATOOL_BRIDGE_TRANSPORT:popen2=pass` check on
-`ubuntu-24.04`, `windows-2025`, and `macos-15-intel`. Do not start the
-companion/adapter implementation above until that exact artifact clears all
-three hosts.
+The companion/adapter implementation gate is therefore open. The next runtime
+slice is the exact built-in marker `__featool_cosmopolitan_runtime__()` returning
+`featool-cosmopolitan-1`, followed by the frozen framed companion protocol and
+the `pyengine` transport split described above.
 
 ## Milestone 10: AArch64 and one-file packaging
 

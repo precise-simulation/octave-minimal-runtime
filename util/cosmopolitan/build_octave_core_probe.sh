@@ -2218,6 +2218,15 @@ cosmopolitan_running_on_windows ()
   return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
 }
 
+DEFUN (__featool_cosmopolitan_runtime__, , ,
+       doc: /* -*- texinfo -*-
+@deftypefn {} {@var{marker} =} __featool_cosmopolitan_runtime__ ()
+Return the FEATool Cosmopolitan runtime contract marker.
+@end deftypefn */)
+{
+  return ovl ("featool-cosmopolitan-1");
+}
+
 #endif
 
 DEFUN (warranty, , ,''',
@@ -2896,6 +2905,16 @@ if ! printf '%s\n' "$curl_file_output" | tr -d '\r' \
   exit 1
 fi
 
+runtime_marker_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  --eval 'marker=__featool_cosmopolitan_runtime__(); if (! strcmp(marker,"featool-cosmopolitan-1")); error("unexpected FEATool Cosmopolitan runtime marker"); endif; disp(["FEATOOL_COSMOPOLITAN_RUNTIME=pass marker=" marker])' 2>&1)"
+printf '%s\n' "$runtime_marker_output"
+if ! printf '%s\n' "$runtime_marker_output" | tr -d '\r' \
+    | grep -qx 'FEATOOL_COSMOPOLITAN_RUNTIME=pass marker=featool-cosmopolitan-1'; then
+  echo "unexpected FEATool Cosmopolitan runtime marker output" >&2
+  exit 1
+fi
+
 tls_port_file="$tls_probe_dir/port"
 rm -f "$tls_port_file"
 python3 "$tls_probe_dir/https_server.py" \
@@ -3145,6 +3164,7 @@ printf '%s\n' "$fftw_output" > "$evidence_dir/octave-linux-fftw-run.txt"
 printf '%s\n' "$hdf5_output" > "$evidence_dir/octave-linux-hdf5-run.txt"
 printf '%s\n' "$qhull_output" > "$evidence_dir/octave-linux-qhull-run.txt"
 printf '%s\n' "$curl_file_output" > "$evidence_dir/octave-linux-curl-file-run.txt"
+printf '%s\n' "$runtime_marker_output" > "$evidence_dir/octave-linux-featool-runtime-marker-run.txt"
 printf '%s\n' "$https_output" > "$evidence_dir/octave-linux-curl-https-run.txt"
 printf '%s\n' "$script_output" > "$evidence_dir/octave-linux-m-script-run.txt"
 printf '%s\n' "$numerical_parity_output" > "$evidence_dir/octave-linux-numerical-parity-run.txt"

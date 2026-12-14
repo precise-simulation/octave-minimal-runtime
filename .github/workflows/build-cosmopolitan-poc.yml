@@ -611,6 +611,10 @@ jobs:
             fi
           }
 
+          run_probe "FEATool Cosmopolitan runtime marker" "FEATOOL_COSMOPOLITAN_RUNTIME=pass marker=featool-cosmopolitan-1" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'marker=__featool_cosmopolitan_runtime__(); if (! strcmp(marker,"featool-cosmopolitan-1")); error("unexpected FEATool Cosmopolitan runtime marker"); endif; disp(["FEATOOL_COSMOPOLITAN_RUNTIME=pass marker=" marker])'
+
           run_probe "Octave core" "2" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval 'disp(1+1)'
@@ -851,6 +855,13 @@ jobs:
           $env:OCTAVE_HOME = ''
           $env:OCTAVE_EXEC_HOME = ''
           $env:OCTAVE_PATH = ''
+
+          $runtimeMarkerOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "marker=__featool_cosmopolitan_runtime__(); if (! strcmp(marker,'featool-cosmopolitan-1')); error('unexpected FEATool Cosmopolitan runtime marker'); endif; disp(['FEATOOL_COSMOPOLITAN_RUNTIME=pass marker=' marker])" 2>&1)
+          $runtimeMarkerStatus = $LASTEXITCODE
+          $runtimeMarkerOutput | ForEach-Object { Write-Host $_ }
+          if ($runtimeMarkerStatus -ne 0 -or -not ($runtimeMarkerOutput | Where-Object { ([string] $_).Trim() -eq 'FEATOOL_COSMOPOLITAN_RUNTIME=pass marker=featool-cosmopolitan-1' })) {
+            throw "Unexpected FEATool Cosmopolitan runtime marker result (status $runtimeMarkerStatus): $($runtimeMarkerOutput -join ' | ')"
+          }
 
           $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(1+1)' 2>&1)
           $outputStatus = $LASTEXITCODE
