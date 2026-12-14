@@ -105,6 +105,101 @@ jobs:
       octave_url: ${{ needs.resolve.outputs.windows_url }}
       octave_sha256: ${{ needs.resolve.outputs.windows_sha256 }}
 
+  build-windows-source:
+    if: ${{ needs.resolve.outputs.proceed == 'true' && needs.resolve.outputs.octave_version == '11.3.0' }}
+    needs: resolve
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-windows-source-runtime.yml
+    with:
+      verify_reproducibility: true
+
+  select-windows-headless:
+    name: Select qualified Windows headless runtime
+    if: ${{ always() && needs.resolve.outputs.proceed == 'true' && needs.build-windows.result == 'success' && ((needs.resolve.outputs.octave_version == '11.3.0' && needs.build-windows-source.result == 'success') || (needs.resolve.outputs.octave_version != '11.3.0' && needs.build-windows-source.result == 'skipped')) }}
+    needs:
+      - resolve
+      - build-windows
+      - build-windows-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out Windows headless selector
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download stock Windows headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-win-x64-headless
+          path: windows-selection/stock
+
+      - name: Download promoted source runtime
+        if: ${{ needs.resolve.outputs.octave_version == '11.3.0' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-win-x64-source-schannel-fftw
+          path: windows-selection/source
+
+      - name: Download source comparison evidence
+        if: ${{ needs.resolve.outputs.octave_version == '11.3.0' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-win-x64-source-comparison
+          path: windows-selection/evidence/comparison
+
+      - name: Download source reproducibility evidence
+        if: ${{ needs.resolve.outputs.octave_version == '11.3.0' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-source-reproducibility-schannel-fftw
+          path: windows-selection/evidence/reproducibility
+
+      - name: Download source minimal qualification evidence
+        if: ${{ needs.resolve.outputs.octave_version == '11.3.0' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-source-minimal-qualification-schannel-fftw
+          path: windows-selection/evidence/qualification
+
+      - name: Validate and stage Windows headless runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(
+            --lock util/windows-source-promotion.json
+            --octave-version '${{ needs.resolve.outputs.octave_version }}'
+            --source-sha256 '${{ needs.resolve.outputs.source_sha256 }}'
+            --toolchain-sha256 '${{ needs.resolve.outputs.windows_sha256 }}'
+            --workflow-run-id '${{ github.run_id }}'
+            --workflow-sha '${{ github.sha }}'
+            --stock-dir windows-selection/stock
+            --output-dir windows-selection/selected
+          )
+          if [[ '${{ needs.resolve.outputs.octave_version }}' == '11.3.0' ]]; then
+            args+=(
+              --source-dir windows-selection/source
+              --comparison-evidence windows-selection/evidence/comparison/source-build-comparison.json
+              --reproducibility-evidence windows-selection/evidence/reproducibility/source-reproducibility-evidence.json
+              --qualification-evidence windows-selection/evidence/qualification/source-minimal-qualification-evidence.json
+            )
+          fi
+          python3 util/windows_source_promotion.py "${args[@]}"
+
+      - name: Upload selected Windows headless runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-runtime-win-x64-headless-selected
+          path: windows-selection/selected
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
   build-linux:
     if: ${{ needs.resolve.outputs.proceed == 'true' }}
     needs: resolve
@@ -147,6 +242,7 @@ jobs:
     needs:
       - resolve
       - build-windows
+      - select-windows-headless
       - build-linux
       - build-macos-arm64
       - build-macos-intel
@@ -174,7 +270,7 @@ jobs:
       - name: Download Windows headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-win-x64-headless
+          name: featool-octave-runtime-win-x64-headless-selected
           path: release-assets/windows-headless
 
       - name: Download Windows Qt runtime
@@ -223,7 +319,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp release-inputs/release-inputs.json release-assets/release-metadata.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          base = json.loads(Path('release-inputs/release-inputs.json').read_text(encoding='utf-8'))
+          selection = json.loads(
+              Path('release-assets/windows-headless/windows-headless-selection.json').read_text(encoding='utf-8')
+          )
+          base['windows_headless_selection'] = selection
+          Path('release-assets/release-metadata.json').write_text(
+              json.dumps(base, indent=2, sort_keys=True) + '\n', encoding='utf-8'
+          )
+          PY
           python3 ./util/octave_release.py publish \
             --mode "$PUBLISH_MODE" \
             --repository "$GITHUB_REPOSITORY" \

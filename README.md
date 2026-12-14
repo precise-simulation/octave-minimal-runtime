@@ -126,10 +126,20 @@ job, and its complete runtime manifest must be byte-identical to the first build
 Keeping the repeat build in a separate job gives both source compilations their
 own GitHub Actions execution budget.
 
-This lane is experimental evidence for selecting the next Windows runtime
-profile. Its artifacts are not consumed by the release workflow until a variant
-has completed hosted size/performance comparison, repeat-build reproducibility,
-and the minimal runtime qualification suite.
+Hosted run `49198395311` completed that gate for both FFTW candidates. The
+production selection for GNU Octave 11.3.0 Windows headless is
+`schannel-fftw`: 79,257,809 payload bytes, 26,233,398 gzip bytes, and
+19,737,875 zstd bytes versus 87,449,399, 29,860,619, and 22,568,087 for
+`stockcurl-fftw`. The same-run startup and FFT measurements were effectively
+tied, while Schannel reduced the native `bin` closure from 43 files to 32.
+
+`util/windows-source-promotion.json` locks the promoted manifest and archive
+hashes plus source/toolchain/curl provenance. The release workflow uses the
+source-built Schannel/FFTW runtime only for Windows x64 headless GNU Octave
+11.3.0 and only after fresh repeat-build and minimal-suite evidence validates
+against that lock. Windows Qt continues to use the official GNU Octave Windows
+distribution, and versions other than 11.3.0 keep the stock Windows headless
+path until independently qualified and added to the promotion contract.
 
 ## GitHub Releases
 
@@ -238,8 +248,14 @@ macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
 For the standard `.tar.gz` packages, use `tar -xzf` followed by the downloaded
 archive filename. The platform setup actions handle the runner archives directly.
 
-Linux and macOS also publish each runtime manifest as a separate file.
-The release includes the verified upstream inputs in `release-metadata.json`.
+Linux and macOS also publish each runtime manifest as a separate file. Windows
+publishes `windows-headless-selection.json`, which records whether the headless
+archive came from the stock or source path and, for the promoted source runtime,
+the exact qualification/reproducibility evidence and source/toolchain/curl
+provenance. The same receipt is embedded in `release-metadata.json` with the
+verified upstream inputs. The promoted 11.3.0 release also publishes the four
+source-build/comparison/reproducibility/minimal-qualification evidence JSON files
+and the pinned `curl-8.23.0-COPYING` notice alongside the runtime assets.
 
 ## Linux source builds
 
@@ -513,8 +529,8 @@ baseline.
 ## Release inputs still external to this repository
 
 The standalone Octave artifact is fully built and verified on GitHub runners.
-Final FEATool release qualification additionally requires the immutable
-FEATool/PyRuntime bundle, external geometry/mesh/solver helpers, final launcher
-and relocatable application assembly, and the release's approved corresponding
-source/compliance material. Those are release inputs rather than prerequisites
-for producing the standalone Octave runtime artifacts.
+Final FEATool application packaging still requires the production-composed
+PyRuntime, external geometry/mesh/solver helpers, final launcher and relocatable
+application assembly, and the release's approved corresponding-source/compliance
+material. Those are application release inputs rather than prerequisites for
+producing or promoting the standalone Octave runtime artifacts.
