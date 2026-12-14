@@ -125,12 +125,14 @@ job, and its complete runtime manifest must be byte-identical to the first build
 Keeping the repeat build in a separate job gives both source compilations their
 own GitHub Actions execution budget.
 
-Hosted run `49198395311` completed that gate for both FFTW candidates. The
+Hosted run `49259710287` completed that gate for both FFTW candidates. The
 production selection for GNU Octave 11.3.0 Windows headless is
-`schannel-fftw`: 79,257,809 payload bytes, 26,233,398 gzip bytes, and
-19,737,875 zstd bytes versus 87,449,399, 29,860,619, and 22,568,087 for
-`stockcurl-fftw`. The same-run startup and FFT measurements were effectively
-tied, while Schannel reduced the native `bin` closure from 43 files to 32.
+`schannel-fftw`: 79,258,321 payload bytes, 26,234,804 gzip bytes, and
+19,737,335 zstd bytes versus 87,449,399, 29,862,008, and 22,567,967 for
+`stockcurl-fftw`. On the same hosted runner, median startup measured 120.813 ms
+versus 125.968 ms and the 20 x 2^18 FFT benchmark measured 0.049977064 s versus
+0.053222179 s; Schannel also reduced the native `bin` closure from 43 files to
+32.
 
 `util/windows-source-promotion.json` locks the promoted manifest and archive
 hashes plus source/toolchain/curl provenance. The release workflow uses the
@@ -149,7 +151,7 @@ older release baselines.
 
 ### Release latest GNU Octave
 
-Use **Actions → Release latest GNU Octave → Run workflow** on the repository's
+Use **Actions > Release latest GNU Octave > Run workflow** on the repository's
 default branch. The default mode detects the latest stable version on the GNU
 Octave download page and publishes it only when it is newer than the highest
 published downstream release tagged `v<version>-<revision>`. The workflow derives
@@ -193,8 +195,6 @@ runtime as `octave`/`octave-cli` while preserving the job's existing `PATH` and
 
 ```yaml
 - uses: precise-simulation/octave-minimal-runtime/setup-windows@main
-  with:
-    release: v11.3.0-6
 - run: octave --quiet --eval "disp(OCTAVE_VERSION)"
 ```
 
@@ -202,8 +202,6 @@ On Linux, use `setup-linux` for the equivalent setup:
 
 ```yaml
 - uses: precise-simulation/octave-minimal-runtime/setup-linux@main
-  with:
-    release: v11.3.0-6
 - run: octave --quiet --eval "disp(OCTAVE_VERSION)"
 ```
 
@@ -212,8 +210,6 @@ runner architecture:
 
 ```yaml
 - uses: precise-simulation/octave-minimal-runtime/setup-macos@main
-  with:
-    release: v11.3.0-6
 - run: octave --quiet --eval "disp(OCTAVE_VERSION)"
 ```
 
@@ -228,18 +224,20 @@ GitHub-hosted runner target. The macOS action supports macOS 15 or newer on
 `arm64` and `x86_64`; the qualified hosted targets are `macos-15` and
 `macos-15-intel`.
 
-The runner setup workflows also execute `test/octave_runtime_contract.m`
-through the installed `octave-cli` shim. This self-contained compatibility
-suite does not use product source; it exercises the sparse assembly/solver,
-generalized eigen, transient and nonlinear solve, MAT-v7 persistence, JSON/file publication,
+The platform build workflows execute `test/octave_runtime_contract.m` against
+freshly built runner archives. The manual post-release runner setup workflows
+execute the same contract against the public `latest` release through the
+installed `octave-cli` shim. This self-contained compatibility suite does not
+use product source; it exercises the sparse assembly/solver, generalized eigen,
+transient and nonlinear solve, MAT-v7 persistence, JSON/file publication,
 temporary path/environment/diary handling, external-process, and shim-isolation
-behaviors required by the runtime contract. The same contract runs against freshly built
-headless runner archives in the platform build workflows. Freshly built runner
-archives must also load a packaged qualification MEX through the installed shim;
-this keeps the MEX-loader check independent of product source and downstream
-compiler availability. Runner contract jobs invoke Octave from an unrelated
-temporary working directory so the setup path cannot rely on the repository or
-runtime installation being the current directory.
+behaviors required by the runtime contract.
+Freshly built runner archives must also load a packaged qualification MEX
+through the installed shim; this keeps the MEX-loader check independent of
+product source and downstream compiler availability. Runner contract jobs
+invoke Octave from an unrelated temporary working directory so the setup path
+cannot rely on the repository or runtime installation being the current
+directory.
 
 The `headless` and `qt` suffixes are available for Windows x64, Linux x64,
 macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).

@@ -59,8 +59,8 @@ installation is not required at runtime: it includes MinGW/MSYS2 compiler and
 development files, headers, static libraries, Qt, documentation, and bundled
 Octave Forge packages.
 
-A live headless application Poisson solve loaded only 55 Octave-owned native modules,
-with about 111 MiB of mapped module images. The module trace was used to guide
+A historical headless sparse-solve workload loaded only 55 Octave-owned native
+modules, with about 111 MiB of mapped module images. The module trace was used to guide
 the investigation, but it is not used as the packaging algorithm because lazy
 loading would make a trace-derived package fragile.
 
@@ -141,7 +141,7 @@ content, the builder now removes this stale package registry as well.
 
 ## Optional Qt graphics profile
 
-The canonical hosted default is the 96.0 MiB headless profile. For application workflows
+The canonical hosted default is the 96.0 MiB headless profile. For consumers
 that need native Octave figures, `plot`, or `waitbar`, the builder supports an
 optional `-GraphicsSupport` switch.
 
@@ -170,7 +170,7 @@ source Octave installation after relocation.
 
 A graphics-enabled build is generated with:
 
-`powershell -ExecutionPolicy Bypass -File util\build_octave_runtime.ps1 -Destination C:\temp\octave_application_qt_generated -GraphicsSupport -Validate`
+`powershell -ExecutionPolicy Bypass -File util\build_octave_runtime.ps1 -Destination C:\temp\octave_runtime_qt_generated -GraphicsSupport -Validate`
 
 The measured graphics profile is:
 
@@ -190,43 +190,13 @@ The standard numerical and MEX validation suite also passes on the same
 graphics-enabled artifact with the full Octave installation excluded from
 `PATH`.
 
-Production application graphics paths were also exercised directly against this
-artifact, using repository `.m` sources and application grid primitives so the test
-did not depend on separately packaged geometry helpers. The qualification
-covered:
-
-- 2-D `postplot` with surface, contour, arrow, and colorbar rendering;
-- `plotgrid` with node and cell labels;
-- 3-D `postplot` slice rendering;
-- 3-D `postplot` surface rendering with a cell-selection expression;
-- application `gui_Waitbar` creation, update, redraw, and close.
-
-The runtime was launched from
-`C:\temp\octave_application_qt_generated\mingw64\bin\octave.exe --no-gui`, with
-the installed Octave removed from `PATH` and `OCTAVE_HOME`/
-`OCTAVE_EXEC_HOME` pointing at the generated runtime. The probe resolved
-`postplot.m` from the application repository and reported:
-
-- `OCTAVE_RUNTIME_POSTPLOT_2D=pass`;
-- `OCTAVE_RUNTIME_PLOTGRID_LABELS=pass`;
-- `OCTAVE_RUNTIME_POSTPLOT_3D_SLICE=pass`;
-- `OCTAVE_RUNTIME_POSTPLOT_3D_SURFACE=pass`;
-- `OCTAVE_RUNTIME_GUI_WAITBAR=pass`;
-- `OCTAVE_RUNTIME_PRODUCTION_GRAPHICS=pass`.
-
-An initial example-based probe using `gobj_rectangle` reached the external
-`geomtool` geometry-helper boundary and could not create the geometry object.
-That helper is intentionally outside the stripped interpreter runtime, so the
-production graphics qualification uses `rectgrid`/`blockgrid` instead. External
-geometry helpers remain a separate packaging and validation requirement.
-
-Applications using this profile should launch through `octave.exe --no-gui`
+Consumers using this profile should launch through `octave.exe --no-gui`
 when Qt plotting/waitbars are required. The default headless runtime continues
 to use `octave-cli.exe --no-window-system` and does not carry the Qt overhead.
 
 Plot-file export through `print` is not yet part of the graphics-profile
 acceptance test; add an explicit export test and any required image codec support
-if exported PNG/PDF/SVG files are part of the deployed application workflow.
+if exported PNG/PDF/SVG files are part of a consumer workflow.
 
 ## Validation results
 
@@ -240,52 +210,15 @@ The generated runtime passed:
 - `testSolver:test_solvetime_BE_diffusion2`;
 - `testSolver:test_solvestat_newton_partial_solcomp`;
 - a separately compiled MEX probe loaded by the generated runtime, with
-  `MEX_RUNTIME_PROBE=pass`;
-- application `pyengine('start',false)` using the packaged bridge/CPython runtime,
-  with `PYENGINE_HEADLESS=pass`;
-- application `pyengine('start',true)`, which initializes the actual hidden Tk root,
-  with `PYENGINE_TK=pass`.
+  `MEX_RUNTIME_PROBE=pass`.
 
 With `-GraphicsSupport`, the same runtime also passes both the low-level Qt
-figure/plot/waitbar probe and the production application `postplot`, `plotgrid`, and
-`gui_Waitbar` qualification described above.
+figure/plot/waitbar probe and the standard numerical/MEX validation suite.
 
 The selected eigenvalue reference check
 `testSolver:test_solveeig_default_imass` was also investigated. It misses its
 `1e-10` reference tolerance under both the full GNU Octave 11.3.0 installation
 and the reduced runtime, so it is not evidence of a pruning regression.
-
-The broad `testGrid` suite is not an acceptance test for the minimal interpreter
-alone because several cases require the external application `geomtool` executable
-and one case requires a graphics toolkit. Built-in grid primitives exercised
-before those boundaries work. External application executables should be packaged
-beside the Octave runtime as independent application assets.
-
-## Python/Tk bridge integration
-
-The development bridge/Tk integration is qualified against the generated
-runtime. `pyengine('runtime')` resolves the application Windows runtime under
-`application/_assets/bin/pyrt/win-x64`, currently about 82.6 MiB and containing the
-host-neutral bridge MEX, CPython 3.14.10, Tcl/Tk, and Tkinter.
-
-In the development layout its Python backend is intentionally loaded from the
-sibling `pyruntime` checkout; the `pyruntime` package source itself is about
-1.74 MiB.
-
-With Tk initialized through `pyengine('start',true)`, a process-module census
-showed:
-
-- 55 modules from the generated Octave runtime;
-- zero modules from the full installed Octave tree;
-- 13 modules from the application PyRuntime;
-- zero Python DLLs from outside that PyRuntime;
-- zero Tcl/Tk DLLs from outside that PyRuntime.
-
-This establishes the intended execution boundary:
-
-`Octave -> bridge MEX -> embedded CPython -> Tk`
-
-without ambient Octave/Python/Tk native fallback.
 
 ## Size floor and further reduction
 
@@ -324,117 +257,37 @@ An opt-in reproducibility mode rebuilds each source variant from a fresh work
 root and requires the complete runtime-manifest hash to match before the variant
 can be considered for promotion.
 
-Hosted run `49198395311` satisfied those gates for both FFTW candidates. The
-selected production source variant is `schannel-fftw`: 79,257,809 payload bytes
-and 19,737,875 zstd bytes versus 87,449,399 and 22,568,087 for
-`stockcurl-fftw`, with same-run startup/FFT performance effectively tied and a
-32-file native `bin` closure instead of 43. Promotion is restricted to GNU
+Hosted run `49259710287` satisfied those gates for both FFTW candidates. The
+selected source variant is `schannel-fftw`: 79,258,321 payload bytes,
+26,234,804 gzip bytes, and 19,737,335 zstd bytes versus 87,449,399,
+29,862,008, and 22,567,967 for `stockcurl-fftw`. On the same hosted runner,
+median startup measured 120.813 ms versus 125.968 ms and the 20 x 2^18 FFT
+benchmark measured 0.049977064 s versus 0.053222179 s. The Schannel build also
+uses a 32-file native `bin` closure instead of 43. Promotion is restricted to GNU
 Octave 11.3.0 Windows headless and is locked by
 `util/windows-source-promotion.json`; Windows Qt and other Octave versions retain
 the stock-distribution path.
 
-The approximate current development-layout footprint is:
-
-- minimal Octave runtime: 125.1 MiB;
-- optional Qt graphics Octave runtime: 202.6 MiB total, including the 77.5 MiB
-  graphics overhead over the headless profile;
-- application PyRuntime: 82.6 MiB;
-- application `.m` source: about 5.7 MiB;
-- PyRuntime Python source: about 1.74 MiB;
-- total before external application helpers and other application assets: about
-  215 MiB with the headless Octave profile, or about 293 MiB with the Qt
-  graphics profile.
-
-These are installed/uncompressed payload measurements. A ZIP/7z archive or
-Windows installer will normally be smaller on disk while compressed, but no
-release-package compression size should be claimed until the exact production
-tree has been assembled and measured.
+The promoted source-built headless payload is 79,258,321 bytes (about 75.6 MiB),
+with a 26,234,804-byte gzip archive and a 19,737,335-byte zstd runner archive.
+The optional Qt profile remains a separate stock-distribution runtime artifact.
 
 ## Distribution packaging
 
-Package Octave as an application-private, relocatable application runtime rather
-than installing it as a system-wide GNU Octave. The release should first be
-assembled as one self-contained directory tree; portable archives and a Windows
-installer should wrap that same tree rather than maintain different runtime
-layouts.
-
-A target layout is:
-
-```text
-application/
-  bin/
-    application-launcher.exe
-  runtime/
-    octave/
-      mingw64/
-    python/
-      ...
-  application/
-    ... application .m sources ...
-  helpers/
-    ... geomtool/gmsh/solver executables ...
-  licenses/
-    ... Octave and other redistributed-license material ...
-```
-
-The launcher must configure only the child process environment. It should set
-`OCTAVE_HOME` and `OCTAVE_EXEC_HOME` to the bundled runtime, prepend the private
-Octave `mingw64/bin` directory to the child `PATH`, clear or override
-`OCTAVE_PATH` as required by the validated runtime, and exclude ambient Octave,
-MATLAB, Python, Tcl, and Tk paths that could provide accidental fallback. It
-must not require a permanent system `PATH` change, registry-based Octave
-installation, or an existing user Octave installation.
-
-The default/headless application path should start the bundled
-`octave-cli.exe --no-window-system`. When the optional native graphics component
-is installed and requested, the launcher should instead use the bundled
-`octave.exe --no-gui` with the existing relative `bin/qt.conf`. The runtime
-tree must remain relocatable after installation or extraction.
-
-Two distribution surfaces can use this same payload:
-
-- a portable ZIP/7z package that is extracted and run in place, with no system
-  installation requirements;
-- a conventional Windows installer, preferably a thin wrapper around the same
-  directory tree, using Inno Setup, NSIS, WiX/MSI, or an equivalent installer
-  technology.
-
-For the installer, make native Octave Qt graphics an optional component. The
-base install then carries the 96.0 MiB hosted headless Octave runtime; selecting the
-graphics component adds approximately 77.5 MiB and enables the 173.6 MiB hosted Qt
-profile. External geometry, meshing, and solver helpers remain separate application
-application assets under `helpers/` and should not be folded into the Octave
-interpreter runtime merely for installer convenience.
-
-The production package also needs the applicable GNU Octave/GPL license
-material and a compliant corresponding-source distribution mechanism. Treat
-that compliance material as a required release artifact alongside the runtime,
-not as an installer-only afterthought.
+Release artifacts are runtime-only archives under the
+`octave-minimal-runtime-*` namespace. Platform setup actions install those
+archives directly into the caller's job and expose `octave`/`octave-cli` without
+requiring a system GNU Octave installation. Runtime trees stay relocatable and
+carry the applicable redistribution notices and source/build provenance required
+by the release publisher.
 
 ## Remaining work
 
-Runtime feasibility, the source-independent minimal qualification suite, and the
-deterministic GitHub-hosted Windows build of the standalone Octave payload are
-established. Source-runtime promotion is intentionally independent of private
-application/PyRuntime inputs.
-
-A production application package must still:
-
-1. package the production-composed PyRuntime and any required external application
-   geometry/mesh/solver helpers independently;
-2. assemble and qualify the application-private relocatable release tree and
-   launcher;
-3. wrap the same qualified tree as a portable archive and/or Windows installer,
-   with Qt graphics optional rather than a base requirement;
-4. verify no ambient Octave, Python, Tcl, or Tk fallback after relocation and
-   through the production launcher;
-5. define and satisfy GNU Octave GPL license and corresponding-source
-   distribution obligations for the shipped artifact.
-
-If the release requires plot-file export, separately qualify `print` for the
-required PNG/PDF/SVG formats and stage only the additional export dependencies
-that the resulting trace demonstrates. Visible Qt plots and application waitbars are
-qualified; plot-file export remains outside the current acceptance scope.
+The remaining work is repository release validation: bind the promoted Windows
+source artifact to the lock, run the all-platform build-only release rehearsal,
+publish the next downstream revision from `main`, and run the public setup smoke
+workflows against that release. There is no downstream application packaging
+phase in this repository.
 
 ## Acceptance criteria
 
@@ -456,19 +309,11 @@ The stripped Octave runtime is acceptable when:
   and runner cleanup/isolation;
 - the packaged qualification MEX loader/API probe passes in that same generated
   runtime;
-- any application-specific graphics, packaged Python/Tk/PyRuntime, launcher, or final
-  application probes required by the product are performed downstream against
-  the selected runtime and are not prerequisites for standalone runtime
-  promotion;
-- required external application geometry/mesh/solver executables are packaged and
-  validated independently;
-- the final release uses the production-composed PyRuntime rather than the
-  development sibling-source fallback;
-- the release is relocatable as one application-private directory tree and
-  launches without a system Octave installation, permanent `PATH` edits, or
-  registry-installed Octave state;
-- the portable archive and any Windows installer use the same qualified runtime
-  payload, with Qt graphics optional rather than required by the base install;
+- published runtime archives use only generic `octave-minimal-runtime-*`
+  identifiers and install without a system Octave installation or permanent
+  `PATH` edits;
+- setup actions pass the source-independent contract against the public release
+  on supported Windows, Linux, and macOS runners;
 - redistribution includes the required GNU Octave license and corresponding
   source compliance material.
 
@@ -477,6 +322,5 @@ payload (18.8 MiB zstd runner archive) plus the existing stock Qt payload. The
 source-independent minimal runtime suite and packaged MEX probe are the hosted
 source-promotion gate, and release selection/publisher validation bind the
 11.3.0 headless artifact to immutable source/toolchain/curl and qualification
-evidence. Production PyRuntime/application integration, final assembly/launcher
-qualification, helper packaging, and complete corresponding-source/license
-compliance remain external release-input tasks.
+evidence. The repository's release contract ends at the standalone GNU Octave
+runtime and its setup actions.

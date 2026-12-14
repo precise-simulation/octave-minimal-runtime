@@ -13,13 +13,13 @@
   "curl_source_sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
   "curl_license_path": "util/licenses/curl-8.23.0-COPYING",
   "curl_license_sha256": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681",
-  "runtime_manifest_sha256": "56c75a06a8910cb219f78b2b9d0a81a547204ab3bacb16695bd4070bf39bd8af",
-  "archive_gzip_sha256": "61380979b4f9c3338ebd40604a54bfa1ae486e6bc3d2c2caa5659b3d35acdf61",
-  "archive_zstd_sha256": "c43345d6b26df2d11303661d61ee2ad0dbb41004ecdddb2fd95d22ef567bfe6b",
-  "archive_tar_sha256": "c932d6553676d0f17adf01a63c9f0ff4117a3fd2558a6dedabf4397edae7092f",
+  "runtime_manifest_sha256": "1d1e571c5673549dde815140f4d54e83a19e0e276ef795e0d1cdda8228dfffbd",
+  "archive_gzip_sha256": "7bf8822ace9cfe6125e706551333e461acb2776484030902608c11898065dc92",
+  "archive_zstd_sha256": "9f2b55e318329ef8a87564da0a466f068f667a5fc92484a9d70d4be08d4b16ee",
+  "archive_tar_sha256": "c3671fea1774efac75e59d4f1358c8ef735a0a78f2dd703c8f46c4ec979962d1",
   "initial_selection_basis": {
-    "workflow_run_id": "49198395311",
-    "workflow_sha": "0d1d26a7bb38c1a9a37b33b32bf36c225267bf1d",
+    "workflow_run_id": "49259710287",
+    "workflow_sha": "df703d2bde86547cff104809d16dbce8c44e92b6",
     "qualification_suite": "test/octave_runtime_contract.m",
     "reproducibility_checked": true
   }
