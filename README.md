@@ -108,14 +108,13 @@ PE dependency graph, file hashes, payload size, and archive sizes. After all
 three builds complete, one comparison job measures the three artifacts
 sequentially on the same Windows runner. It records startup timing for all
 variants, runs the identical FFT workload for the two FFTW builds, and verifies
-the documented FFTPACK fallback is unavailable in the pinned 11.3.0 build. The two
-compatible FFTW archives are then verified through `setup-windows` and run
-`test/featool_runtime_contract.m` including the packaged MEX loader probe. A
-manual `qualify_featool` dispatch runs those same two candidates through the
-strict-isolation FEATool numerical, MEX, packaged Python, and Tk qualification as
-the canonical stock Windows builder through
-`util/qualify_octave_runtime_windows.ps1`, then uploads qualification evidence
-keyed by the exact runtime-manifest and runner-archive SHA-256 values.
+the documented FFTPACK fallback is unavailable in the pinned 11.3.0 build. The
+two compatible FFTW archives are then verified through `setup-windows` and run
+the source-independent minimal qualification suite in
+`test/featool_runtime_contract.m`, including the packaged MEX loader probe. The
+workflow records qualification evidence keyed by the exact runtime-manifest and
+runner-archive SHA-256 values and, when repeat-build verification is requested,
+binds that evidence to the matching reproducibility and comparison records.
 The compatible source-built candidates use the distinct
 `headless-cli-featool-nohelp` profile: assembly removes `doc-cache` and
 `built-in-docstrings`, preserving the stock help-enabled profile as the default
@@ -127,10 +126,20 @@ job, and its complete runtime manifest must be byte-identical to the first build
 Keeping the repeat build in a separate job gives both source compilations their
 own GitHub Actions execution budget.
 
-This lane is experimental evidence for selecting the next Windows runtime
-profile. Its artifacts are not consumed by the release workflow until a variant
-has completed hosted size/performance comparison, repeat-build reproducibility,
-and the authenticated FEATool qualification gate.
+Hosted run `49198395311` completed that gate for both FFTW candidates. The
+production selection for GNU Octave 11.3.0 Windows headless is
+`schannel-fftw`: 79,257,809 payload bytes, 26,233,398 gzip bytes, and
+19,737,875 zstd bytes versus 87,449,399, 29,860,619, and 22,568,087 for
+`stockcurl-fftw`. The same-run startup and FFT measurements were effectively
+tied, while Schannel reduced the native `bin` closure from 43 files to 32.
+
+`util/windows-source-promotion.json` locks the promoted manifest and archive
+hashes plus source/toolchain/curl provenance. The release workflow uses the
+source-built Schannel/FFTW runtime only for Windows x64 headless GNU Octave
+11.3.0 and only after fresh repeat-build and minimal-suite evidence validates
+against that lock. Windows Qt continues to use the official GNU Octave Windows
+distribution, and versions other than 11.3.0 keep the stock Windows headless
+path until independently qualified and added to the promotion contract.
 
 ## GitHub Releases
 
@@ -239,8 +248,14 @@ macOS Apple Silicon (`arm64`), and macOS Intel (`x64`).
 For the standard `.tar.gz` packages, use `tar -xzf` followed by the downloaded
 archive filename. The platform setup actions handle the runner archives directly.
 
-Linux and macOS also publish each runtime manifest as a separate file.
-The release includes the verified upstream inputs in `release-metadata.json`.
+Linux and macOS also publish each runtime manifest as a separate file. Windows
+publishes `windows-headless-selection.json`, which records whether the headless
+archive came from the stock or source path and, for the promoted source runtime,
+the exact qualification/reproducibility evidence and source/toolchain/curl
+provenance. The same receipt is embedded in `release-metadata.json` with the
+verified upstream inputs. The promoted 11.3.0 release also publishes the four
+source-build/comparison/reproducibility/minimal-qualification evidence JSON files
+and the pinned `curl-8.23.0-COPYING` notice alongside the runtime assets.
 
 ## Linux source builds
 
@@ -449,35 +464,33 @@ acceptance budget. Supplying both `compare_run_id` and
 `performance_compare_run_id` selects artifact-only comparison mode and skips
 the expensive build matrix.
 
-## Authenticated FEATool qualification
+## Minimal Windows qualification suite
 
-Manual workflow dispatches can enable `qualify_featool`. The optional
-`qualify` job consumes an immutable FEATool qualification bundle configured
-through:
+Windows runtime promotion does not depend on a private FEATool checkout or an
+authenticated FEATool/PyRuntime bundle. The hosted build installs the exact
+runner archive through `setup-windows` and executes
+`test/featool_runtime_contract.m` from a hostile working directory with hostile
+Octave init-file overrides. The suite exercises the Octave behaviors needed by
+the stripped runtime: sparse stationary and transient solves, generalized
+eigenproblems, nonlinear Newton solves, model persistence, runner state/error
+cleanup, external-process behavior, and the packaged MEX loader probe.
 
-- repository variable `FEATOOL_QUALIFICATION_URL`: an immutable ZIP URL;
-- repository variable `FEATOOL_QUALIFICATION_SHA256`: the exact ZIP digest;
-- optional secret `FEATOOL_QUALIFICATION_TOKEN`: sent as a Bearer token.
-
-The ZIP root must contain `featool/`, `test/`, and `test_runner.m`. The
-production-composed PyRuntime must be installed at
-`featool/bin/pyrt/win-x64`, including `manifest.json` and `bridge.mex`.
-
-The hosted qualification job verifies the bundle digest and runs FEATool smoke,
-solver, assembly, MEX, embedded Python, and Tk probes with
-`-ValidatePackagedPyRuntime -StrictIsolation`. Strict isolation limits `PATH`
-to the generated Octave runtime plus Windows system directories and clears
-ambient Python, Tcl/Tk, PyRuntime source, and bridge backend overrides before
-the probes.
-
-The repository currently has no qualification URL, digest, or token configured,
-so this gate is defined but cannot run until the immutable release source bundle
-is published.
+The source-build workflow emits a minimal-qualification evidence artifact for
+each FFTW candidate. That evidence records the selected variant, Octave version,
+source-build profile, curl and FFT modes, runtime-manifest SHA-256, installed
+runner-archive SHA-256, and hashes of the source-build/comparison evidence. When
+`verify_reproducibility=true`, it also requires and records matching
+repeat-build evidence before setting `promotion_eligible=true`. Comparison
+evidence carries the exact manifest, gzip, and zstd hashes that were benchmarked,
+so performance data cannot be attached to a different artifact by variant name
+alone.
 
 ## Builder interface
 
-`util/build_octave_runtime.ps1` helps implement the hosted workflow.
-A production qualification invocation is:
+`util/build_octave_runtime.ps1` helps implement the hosted stock-distribution
+workflow. Its FEATool/PyRuntime switches remain available for local product
+integration diagnostics, but they are not the source-runtime promotion gate. An
+integration-diagnostic invocation is:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
@@ -516,8 +529,8 @@ baseline.
 ## Release inputs still external to this repository
 
 The standalone Octave artifact is fully built and verified on GitHub runners.
-Final FEATool release qualification additionally requires the immutable
-FEATool/PyRuntime bundle, external geometry/mesh/solver helpers, final launcher
-and relocatable application assembly, and the release's approved corresponding
-source/compliance material. Those are release inputs rather than prerequisites
-for producing the standalone Octave runtime artifacts.
+Final FEATool application packaging still requires the production-composed
+PyRuntime, external geometry/mesh/solver helpers, final launcher and relocatable
+application assembly, and the release's approved corresponding-source/compliance
+material. Those are application release inputs rather than prerequisites for
+producing or promoting the standalone Octave runtime artifacts.

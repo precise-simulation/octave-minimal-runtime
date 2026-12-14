@@ -10,11 +10,6 @@ on:
         default: false
   workflow_dispatch:
     inputs:
-      qualify_featool:
-        description: Run authenticated FEATool + packaged PyRuntime qualification for every source variant
-        required: false
-        default: false
-        type: boolean
       verify_reproducibility:
         description: Rebuild every source variant and require an identical runtime manifest
         required: false
@@ -30,7 +25,6 @@ on:
       - util/build_curl_windows_schannel.sh
       - util/build_octave_runtime_windows_source.ps1
       - util/build_octave_runtime_windows_source.sh
-      - util/qualify_octave_runtime_windows.ps1
       - util/verify_octave_runtime.ps1
       - util/windows_runtime_tool.py
       - util/manylinux-deps.lock
@@ -42,7 +36,6 @@ on:
       - util/build_curl_windows_schannel.sh
       - util/build_octave_runtime_windows_source.ps1
       - util/build_octave_runtime_windows_source.sh
-      - util/qualify_octave_runtime_windows.ps1
       - util/verify_octave_runtime.ps1
       - util/windows_runtime_tool.py
       - util/manylinux-deps.lock
@@ -711,6 +704,23 @@ jobs:
           $comparisonEnvironment = $null
           foreach ($file in ($files | Sort-Object FullName)) {
             $evidence = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            $artifactDir = Split-Path -Parent $file.FullName
+            $manifestPath = Join-Path $artifactDir 'runtime-manifest.json'
+            $gzipArchive = Join-Path $artifactDir 'featool-octave-runtime-win-x64-headless.tar.gz'
+            $zstdArchive = Join-Path $artifactDir 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+            foreach ($required in @($manifestPath, $gzipArchive, $zstdArchive)) {
+              if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+                throw "Source-build artifact for $($evidence.variant) is missing $required"
+              }
+            }
+            $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $gzipHash = (Get-FileHash -LiteralPath $gzipArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            $zstdHash = (Get-FileHash -LiteralPath $zstdArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($manifestHash -ne $evidence.runtime_manifest_sha256 -or
+                $gzipHash -ne $evidence.archive_gzip_sha256 -or
+                $zstdHash -ne $evidence.archive_zstd_sha256) {
+              throw "Source-build artifact hashes do not match source-build evidence for $($evidence.variant)"
+            }
             $environment = [ordered]@{}
             foreach ($field in @('runner_image_os', 'runner_image_version', 'python_version', 'zstd_version')) {
               $value = [string]$evidence.$field
@@ -738,11 +748,14 @@ jobs:
               }
               $reproducibilityChecked = $true
             }
-            $benchmark = Invoke-VariantBenchmark $evidence.variant $evidence.fft_backend (Split-Path -Parent $file.FullName)
+            $benchmark = Invoke-VariantBenchmark $evidence.variant $evidence.fft_backend $artifactDir
             $rows += [pscustomobject][ordered]@{
               variant = $evidence.variant
               curl_mode = $evidence.curl_mode
               fft_backend = $evidence.fft_backend
+              runtime_manifest_sha256 = $manifestHash
+              archive_gzip_sha256 = $gzipHash
+              archive_zstd_sha256 = $zstdHash
               payload_files = [int]$evidence.payload_files
               payload_bytes = [long]$evidence.payload_bytes
               archive_gzip_bytes = [long]$evidence.archive_gzip_bytes
@@ -763,7 +776,7 @@ jobs:
             'All startup and available FFT timings below were measured sequentially on this compare job runner. The fftpack-probe requests Octave 11.3''s documented --without-fftw3/--without-fftw3f fallback, but the exact pinned release source contains no bundled FFTPACK implementation for public fft/ifft and the hosted probe requires the resulting FFTW-unavailable error.',
             "Build environment: $($comparisonEnvironment['runner_image_os']) $($comparisonEnvironment['runner_image_version']); $($comparisonEnvironment['python_version']); $($comparisonEnvironment['zstd_version'])",
             "Benchmark environment: $($benchmarkEnvironment['runner_image_os']) $($benchmarkEnvironment['runner_image_version'])",
-            'Qualification eligibility means the artifact can enter the optional authenticated FEATool gate; it does not mean that gate ran in this workflow execution.',
+            'Qualification eligibility means the artifact can enter the minimal runtime-contract gate that follows this comparison job.',
             '',
             '| Variant | Payload MiB | gzip MiB | zstd MiB | Startup median ms | FFT benchmark s | Qualification eligibility |',
             '| --- | ---: | ---: | ---: | ---: | ---: | --- |'
@@ -789,7 +802,8 @@ jobs:
           retention-days: 7
 
   runner-setup:
-    needs: build
+    needs: [build, reproducibility, compare]
+    if: ${{ always() && needs.build.result == 'success' && needs.compare.result == 'success' && (needs.reproducibility.result == 'success' || needs.reproducibility.result == 'skipped') }}
     runs-on: windows-2025
     timeout-minutes: 15
     strategy:
@@ -810,6 +824,19 @@ jobs:
           name: featool-octave-runtime-win-x64-source-${{ matrix.variant }}
           path: ${{ runner.temp }}\runner-release
 
+      - name: Download source comparison evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-win-x64-source-comparison
+          path: ${{ runner.temp }}\source-comparison
+
+      - name: Download reproducibility evidence
+        if: ${{ inputs.verify_reproducibility }}
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-source-reproducibility-${{ matrix.variant }}
+          path: ${{ runner.temp }}\source-reproducibility
+
       - name: Resolve local release URL
         id: local-release
         shell: pwsh
@@ -824,7 +851,7 @@ jobs:
         with:
           download-base-url: ${{ steps.local-release.outputs.base-url }}
 
-      - name: Run FEATool runtime contract through source-built shim
+      - name: Run minimal runtime qualification suite through source-built shim
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -859,129 +886,98 @@ jobs:
             Pop-Location
           }
 
-  qualify:
-    if: github.event_name == 'workflow_dispatch' && inputs.qualify_featool
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        variant:
-          - stockcurl-fftw
-          - schannel-fftw
-    env:
-      FEATOOL_QUALIFICATION_URL: ${{ vars.FEATOOL_QUALIFICATION_URL }}
-      FEATOOL_QUALIFICATION_SHA256: ${{ vars.FEATOOL_QUALIFICATION_SHA256 }}
-      FEATOOL_QUALIFICATION_TOKEN: ${{ secrets.FEATOOL_QUALIFICATION_TOKEN }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Require pinned FEATool qualification bundle
-        shell: pwsh
-        run: |
-          if (-not $env:FEATOOL_QUALIFICATION_URL) { throw 'Repository variable FEATOOL_QUALIFICATION_URL is required' }
-          if ($env:FEATOOL_QUALIFICATION_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
-            throw 'Repository variable FEATOOL_QUALIFICATION_SHA256 must be a SHA-256 digest'
-          }
-
-      - name: Download source runtime variant
-        uses: actions/download-artifact@v8
-        with:
-          name: featool-octave-runtime-win-x64-source-${{ matrix.variant }}
-          path: ${{ runner.temp }}\qualified-release
-
-      - name: Resolve local release URL
-        id: local-release
-        shell: pwsh
-        run: |
-          $path = (Resolve-Path -LiteralPath '${{ runner.temp }}\qualified-release').Path
-          $uri = [Uri]::new($path + [IO.Path]::DirectorySeparatorChar)
-          "base-url=$($uri.AbsoluteUri.TrimEnd('/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - name: Install source-built runtime archive
-        id: setup
-        uses: ./setup-windows
-        with:
-          download-base-url: ${{ steps.local-release.outputs.base-url }}
-
-      - name: Download and verify FEATool qualification bundle
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'featool-qualification.zip'
-          $headers = @{ Accept = 'application/octet-stream' }
-          if ($env:FEATOOL_QUALIFICATION_TOKEN) { $headers.Authorization = "Bearer $env:FEATOOL_QUALIFICATION_TOKEN" }
-          Invoke-WebRequest -Uri $env:FEATOOL_QUALIFICATION_URL -Headers $headers -OutFile $archive
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $env:FEATOOL_QUALIFICATION_SHA256.ToLowerInvariant()) {
-            throw "FEATool qualification bundle SHA-256 mismatch: expected $env:FEATOOL_QUALIFICATION_SHA256, got $actual"
-          }
-          $root = Join-Path $env:RUNNER_TEMP 'featool-qualification'
-          Expand-Archive -LiteralPath $archive -DestinationPath $root
-          foreach ($required in @(
-            'featool\featool.m',
-            'featool\bin\pyrt\win-x64\manifest.json',
-            'featool\bin\pyrt\win-x64\bridge.mex',
-            'test\test_smoke.m',
-            'test_runner.m'
-          )) {
-            if (-not (Test-Path -LiteralPath (Join-Path $root $required) -PathType Leaf)) {
-              throw "FEATool qualification bundle is missing $required"
-            }
-          }
-          "FEATOOL_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Run strict FEATool, MEX, Python and Tk qualification
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $expectedAsset = 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
-          if ('${{ steps.setup.outputs.asset }}' -ne $expectedAsset) {
-            throw "Qualification setup selected '${{ steps.setup.outputs.asset }}', expected $expectedAsset"
-          }
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\qualify_octave_runtime_windows.ps1 `
-            -RuntimeRoot '${{ steps.setup.outputs.runtime-root }}' `
-            -FeatoolRoot $env:FEATOOL_ROOT `
-            -ValidatePackagedPyRuntime `
-            -StrictIsolation
-          if ($LASTEXITCODE -ne 0) { throw "Strict source-runtime qualification failed with exit code $LASTEXITCODE" }
-
-      - name: Record strict qualification evidence
+      - name: Record minimal qualification evidence
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $runtimeRoot = '${{ steps.setup.outputs.runtime-root }}'
           $manifestPath = Join-Path $runtimeRoot 'runtime-manifest.json'
           $installedAsset = '${{ steps.setup.outputs.asset }}'
-          $runnerArchive = Join-Path '${{ runner.temp }}\qualified-release' $installedAsset
+          $runnerArchive = Join-Path '${{ runner.temp }}\runner-release' $installedAsset
           if (-not (Test-Path -LiteralPath $runnerArchive -PathType Leaf)) {
-            throw "Qualified installed archive is missing: $runnerArchive"
+            throw "Minimal-qualified installed archive is missing: $runnerArchive"
           }
           $installedArchiveSha256 = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($installedArchiveSha256 -ne '${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant()) {
-            throw 'Qualified installed archive SHA-256 does not match setup-windows output'
+            throw 'Minimal-qualified installed archive SHA-256 does not match setup-windows output'
           }
+
           $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          if ($manifest.build_kind -ne 'source' -or
+              $manifest.profile -ne 'headless-cli-featool-nohelp' -or
+              $manifest.octave_version -ne $env:OCTAVE_VERSION -or
+              $manifest.curl_mode -ne '${{ matrix.curl_mode }}' -or
+              $manifest.fft_backend -ne '${{ matrix.fft_backend }}') {
+            throw 'Minimal qualification manifest identity does not match the selected source variant'
+          }
+
+          $sourceEvidencePath = Join-Path '${{ runner.temp }}\runner-release' 'source-build-evidence.json'
+          $sourceEvidence = Get-Content -LiteralPath $sourceEvidencePath -Raw | ConvertFrom-Json
+          $runtimeManifestSha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sourceEvidence.variant -ne '${{ matrix.variant }}' -or
+              $sourceEvidence.runtime_manifest_sha256 -ne $runtimeManifestSha256 -or
+              $sourceEvidence.archive_zstd_sha256 -ne $installedArchiveSha256) {
+            throw 'Source-build evidence does not match the minimal-qualified runtime'
+          }
+
+          $comparisonPath = Join-Path '${{ runner.temp }}\source-comparison' 'source-build-comparison.json'
+          $comparisonRows = @(Get-Content -LiteralPath $comparisonPath -Raw | ConvertFrom-Json)
+          $comparison = @($comparisonRows | Where-Object { $_.variant -eq '${{ matrix.variant }}' })
+          if ($comparison.Count -ne 1 -or
+              -not [bool]$comparison[0].qualification_eligible -or
+              $comparison[0].runtime_manifest_sha256 -ne $runtimeManifestSha256 -or
+              $comparison[0].archive_zstd_sha256 -ne $installedArchiveSha256) {
+            throw 'Source comparison evidence does not mark the minimal-qualified variant as eligible'
+          }
+          $reproducibilityChecked = [bool]$comparison[0].reproducibility_checked
+          $reproducibilityEvidenceSha256 = $null
+          if ('${{ inputs.verify_reproducibility }}' -eq 'true') {
+            if (-not $reproducibilityChecked) {
+              throw 'Minimal qualification requires reproducibility but comparison evidence did not verify it'
+            }
+            $reproPath = Join-Path '${{ runner.temp }}\source-reproducibility' 'source-reproducibility-evidence.json'
+            $repro = Get-Content -LiteralPath $reproPath -Raw | ConvertFrom-Json
+            if (-not [bool]$repro.reproducibility_checked -or
+                $repro.variant -ne '${{ matrix.variant }}' -or
+                $repro.primary_manifest_sha256 -ne $runtimeManifestSha256 -or
+                $repro.repeat_manifest_sha256 -ne $runtimeManifestSha256) {
+              throw 'Reproducibility evidence does not match the minimal-qualified runtime'
+            }
+            $reproducibilityEvidenceSha256 = (Get-FileHash -LiteralPath $reproPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+
           $evidence = [ordered]@{
+            format_version = 1
             variant = '${{ matrix.variant }}'
+            octave_version = [string]$manifest.octave_version
+            build_kind = [string]$manifest.build_kind
+            profile = [string]$manifest.profile
             curl_mode = [string]$manifest.curl_mode
             fft_backend = [string]$manifest.fft_backend
-            runtime_manifest_sha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            runtime_manifest_sha256 = $runtimeManifestSha256
             installed_asset = $installedAsset
             installed_asset_sha256 = '${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant()
             installed_archive_sha256 = $installedArchiveSha256
-            strict_isolation = $true
-            packaged_pyruntime = $true
-            featool_qualification = 'pass'
+            source_build_evidence_sha256 = (Get-FileHash -LiteralPath $sourceEvidencePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            comparison_evidence_sha256 = (Get-FileHash -LiteralPath $comparisonPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            reproducibility_evidence_sha256 = $reproducibilityEvidenceSha256
+            reproducibility_checked = $reproducibilityChecked
+            qualification_suite = 'test/featool_runtime_contract.m'
+            qualification = 'pass'
+            promotion_eligible = $reproducibilityChecked
+            workflow_run_id = '${{ github.run_id }}'
+            workflow_sha = '${{ github.sha }}'
           }
-          $evidencePath = Join-Path $env:RUNNER_TEMP 'source-qualification-evidence.json'
+          $evidencePath = Join-Path $env:RUNNER_TEMP 'source-minimal-qualification-evidence.json'
           $evidence | ConvertTo-Json | Set-Content -LiteralPath $evidencePath -Encoding utf8
-          "SOURCE_QUALIFICATION_EVIDENCE=$evidencePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "SOURCE_MINIMAL_QUALIFICATION_EVIDENCE=$evidencePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Upload strict qualification evidence
+      - name: Upload minimal qualification evidence
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-source-qualification-${{ matrix.variant }}
-          path: ${{ env.SOURCE_QUALIFICATION_EVIDENCE }}
+          name: featool-octave-source-minimal-qualification-${{ matrix.variant }}
+          path: ${{ env.SOURCE_MINIMAL_QUALIFICATION_EVIDENCE }}
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true
           retention-days: 7

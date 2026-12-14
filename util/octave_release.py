@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import gzip
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -14,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -30,6 +32,13 @@ DOWNSTREAM_TAG_RE = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)-(?P<revision>\d+)$
 PUSH_TAG_RE = re.compile(r"^v(?P<version>\d+\.\d+\.\d+)(?:-(?P<suffix>[A-Za-z][A-Za-z0-9.-]*|\d+))?$")
 API_VERSION = "2022-11-28"
 USER_AGENT = "octave-minimal-runtime-release/1.0"
+WINDOWS_SOURCE_PROMOTION_VERSION = "11.3.0"
+WINDOWS_SOURCE_EVIDENCE_FILES = {
+    "source_build_evidence_sha256": "source-build-evidence.json",
+    "comparison_evidence_sha256": "source-build-comparison.json",
+    "reproducibility_evidence_sha256": "source-reproducibility-evidence.json",
+    "qualification_evidence_sha256": "source-minimal-qualification-evidence.json",
+}
 
 
 class ReleaseError(RuntimeError):
@@ -231,6 +240,114 @@ def file_sha256(path: Path) -> str:
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def stream_sha256(stream: Any) -> str:
+    digest = hashlib.sha256()
+    while chunk := stream.read(1024 * 1024):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def gzip_tar_sha256(archive: Path) -> str:
+    try:
+        with gzip.open(archive, "rb") as stream:
+            return stream_sha256(stream)
+    except OSError as exc:
+        raise ReleaseError(f"Could not decompress gzip archive {archive}: {exc}") from exc
+
+
+def zstd_tar_sha256(archive: Path) -> str:
+    zstd = shutil.which("zstd") or shutil.which("zstd.exe")
+    if not zstd:
+        raise ReleaseError("zstd is required to validate headless runner archive payloads")
+    process = subprocess.Popen(
+        [zstd, "-q", "-d", "-c", str(archive)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    assert process.stderr is not None
+    digest = stream_sha256(process.stdout)
+    stderr = process.stderr.read().decode("utf-8", errors="replace").strip()
+    returncode = process.wait()
+    if returncode != 0:
+        raise ReleaseError(f"Could not decompress zstd archive {archive}: {stderr or returncode}")
+    return digest
+
+
+def matching_tar_sha256(gzip_archive: Path, zstd_archive: Path) -> str:
+    gzip_digest = gzip_tar_sha256(gzip_archive)
+    zstd_digest = zstd_tar_sha256(zstd_archive)
+    if gzip_digest != zstd_digest:
+        raise ReleaseError(
+            f"Gzip and zstd archives do not contain the same tar payload: {gzip_digest} != {zstd_digest}"
+        )
+    return gzip_digest
+
+
+def archive_runtime_manifest(archive: Path) -> dict[str, Any]:
+    try:
+        with tarfile.open(archive, "r:gz") as bundle:
+            member = next(
+                (item for item in bundle.getmembers() if item.name.lstrip("./") == "runtime-manifest.json"),
+                None,
+            )
+            if member is None:
+                raise ReleaseError(f"Runtime archive has no runtime-manifest.json: {archive}")
+            stream = bundle.extractfile(member)
+            if stream is None:
+                raise ReleaseError(f"Could not read runtime-manifest.json from {archive}")
+            manifest = json.loads(stream.read().decode("utf-8-sig"))
+            if not isinstance(manifest, dict):
+                raise ReleaseError(f"runtime-manifest.json is not a JSON object in {archive}")
+            return manifest
+    except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReleaseError(f"Could not inspect runtime manifest in {archive}: {exc}") from exc
+
+
+def require_manifest_identity(manifest: Any, expected: dict[str, Any], label: str) -> None:
+    if not isinstance(manifest, dict):
+        raise ReleaseError(f"{label} must be a JSON object")
+    mismatches = [
+        f"{key}: expected {value!r}, got {manifest.get(key)!r}"
+        for key, value in expected.items()
+        if manifest.get(key) != value
+    ]
+    if mismatches:
+        raise ReleaseError(f"{label} identity mismatch: " + "; ".join(mismatches))
+
+
+def validate_windows_promotion_provenance(promotion: dict[str, Any]) -> Path:
+    deps_lock = Path(__file__).with_name("manylinux-deps.lock")
+    rows = [
+        line.split("\t")
+        for line in deps_lock.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#") and line.startswith("curl\t")
+    ]
+    if len(rows) != 1 or len(rows[0]) != 5:
+        raise ReleaseError(f"Expected one valid curl row in {deps_lock}")
+    _, version, _filename, source_sha256, source_url = rows[0]
+    require_manifest_identity(
+        promotion,
+        {
+            "curl_version": version,
+            "curl_source_sha256": source_sha256,
+            "curl_source_url": source_url,
+        },
+        "Windows source promotion curl provenance",
+    )
+    repository_root = Path(__file__).resolve().parent.parent
+    license_path = (repository_root / str(promotion.get("curl_license_path", ""))).resolve()
+    try:
+        license_path.relative_to(repository_root)
+    except ValueError as exc:
+        raise ReleaseError("Windows source promotion curl license path escapes the repository") from exc
+    if not license_path.is_file():
+        raise ReleaseError(f"Windows source promotion curl license notice is missing: {license_path}")
+    if file_sha256(license_path) != promotion.get("curl_license_sha256"):
+        raise ReleaseError("Windows source promotion curl license hash does not match the repository notice")
+    return license_path
 
 
 def verify_signature(
@@ -464,7 +581,8 @@ def resolve_inputs(args: argparse.Namespace) -> int:
     return 0
 
 
-def parse_asset_files(root: Path, version: str) -> list[Path]:
+def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path]:
+    version = str(release_metadata["octave_version"])
     platforms = (
         ("windows", "win-x64", None),
         ("linux", "linux-x64", "linux-x64"),
@@ -475,8 +593,9 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
         ("headless", "headless-cli-featool"),
         ("qt", "featool-qt-graphics"),
     )
-    metadata = root / "release-metadata.json"
-    paths = [metadata]
+    metadata_path = root / "release-metadata.json"
+    windows_selection = root / "windows-headless" / "windows-headless-selection.json"
+    paths = [metadata_path, windows_selection]
     packages = []
     runner_packages = []
     for directory, platform, manifest_platform in platforms:
@@ -499,6 +618,147 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
     if missing:
         raise ReleaseError("Required release artifacts are missing: " + ", ".join(missing))
 
+    try:
+        selection = json.loads(windows_selection.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ReleaseError(f"Could not read Windows headless selection receipt {windows_selection}: {exc}") from exc
+    try:
+        published_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ReleaseError(f"Could not read release metadata asset {metadata_path}: {exc}") from exc
+    if not isinstance(published_metadata, dict):
+        raise ReleaseError(f"Release metadata asset must be a JSON object: {metadata_path}")
+    for key, value in release_metadata.items():
+        if published_metadata.get(key) != value:
+            raise ReleaseError(f"Release metadata asset changed verified resolver field {key!r}")
+    if published_metadata.get("windows_headless_selection") != selection:
+        raise ReleaseError("Release metadata asset does not contain the exact Windows headless selection receipt")
+
+    promotion_path = Path(__file__).with_name("windows-source-promotion.json")
+    try:
+        promotion = json.loads(promotion_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ReleaseError(f"Could not read Windows source promotion lock {promotion_path}: {exc}") from exc
+    if not isinstance(promotion, dict):
+        raise ReleaseError(f"Windows source promotion lock must be a JSON object: {promotion_path}")
+    if promotion.get("octave_version") != WINDOWS_SOURCE_PROMOTION_VERSION:
+        raise ReleaseError(
+            "Windows source promotion lock version must remain "
+            f"{WINDOWS_SOURCE_PROMOTION_VERSION}, got {promotion.get('octave_version')!r}"
+        )
+
+    windows_headless_archive = root / "windows-headless" / "featool-octave-runtime-win-x64-headless.tar.gz"
+    windows_headless_runner = root / "windows-headless" / "featool-octave-runtime-win-x64-headless-runner.tar.zst"
+    windows_qt_archive = root / "windows-qt" / "featool-octave-runtime-win-x64-qt.tar.gz"
+    headless_manifest = archive_runtime_manifest(windows_headless_archive)
+    qt_manifest = archive_runtime_manifest(windows_qt_archive)
+    windows_headless_tar_sha256 = matching_tar_sha256(windows_headless_archive, windows_headless_runner)
+    require_manifest_identity(
+        qt_manifest,
+        {
+            "artifact": "featool-octave-runtime-win-x64",
+            "octave_version": version,
+            "platform": "win-x64",
+            "profile": "featool-qt-graphics",
+            "source_distribution": f"octave-{version}-w64",
+        },
+        "Windows Qt runtime manifest",
+    )
+
+    common_selection = {
+        "format_version": 1,
+        "octave_version": version,
+        "archive_gzip_sha256": file_sha256(windows_headless_archive),
+        "archive_zstd_sha256": file_sha256(windows_headless_runner),
+        "archive_tar_sha256": windows_headless_tar_sha256,
+    }
+    require_manifest_identity(selection, common_selection, "Windows headless selection receipt")
+
+    if version == WINDOWS_SOURCE_PROMOTION_VERSION:
+        curl_license_path = validate_windows_promotion_provenance(promotion)
+        qualification_run_id = str(release_metadata.get("workflow_run_url", "")).rstrip("/").rsplit("/", 1)[-1]
+        require_manifest_identity(
+            selection,
+            {
+                "mode": "source",
+                "variant": promotion["variant"],
+                "build_kind": promotion["build_kind"],
+                "profile": promotion["profile"],
+                "curl_mode": promotion["curl_mode"],
+                "curl_version": promotion["curl_version"],
+                "curl_source_url": promotion["curl_source_url"],
+                "curl_source_sha256": promotion["curl_source_sha256"],
+                "curl_license_sha256": promotion["curl_license_sha256"],
+                "fft_backend": promotion["fft_backend"],
+                "octave_source_sha256": release_metadata["source_sha256"],
+                "toolchain_distribution_sha256": release_metadata["windows_sha256"],
+                "runtime_manifest_sha256": promotion["runtime_manifest_sha256"],
+                "archive_gzip_sha256": promotion["archive_gzip_sha256"],
+                "archive_zstd_sha256": promotion["archive_zstd_sha256"],
+                "archive_tar_sha256": promotion["archive_tar_sha256"],
+                "qualification_suite": promotion["initial_selection_basis"]["qualification_suite"],
+                "qualification": "pass",
+                "reproducibility_checked": True,
+                "promotion_eligible": True,
+                "qualification_workflow_run_id": qualification_run_id,
+                "workflow_sha": release_metadata["workflow_sha"],
+                "initial_selection_basis": promotion["initial_selection_basis"],
+            },
+            "promoted Windows headless selection receipt",
+        )
+        source_evidence_paths = []
+        for field, filename in WINDOWS_SOURCE_EVIDENCE_FILES.items():
+            evidence_path = root / "windows-headless" / filename
+            if not evidence_path.is_file():
+                raise ReleaseError(f"Required Windows source promotion evidence is missing: {evidence_path}")
+            actual = file_sha256(evidence_path)
+            if selection.get(field) != actual:
+                raise ReleaseError(
+                    f"Windows headless selection {field} does not match staged evidence: "
+                    f"expected {actual}, got {selection.get(field)!r}"
+                )
+            source_evidence_paths.append(evidence_path)
+        paths.extend(source_evidence_paths)
+        paths.append(curl_license_path)
+        require_manifest_identity(
+            headless_manifest,
+            {
+                "artifact": "featool-octave-runtime-win-x64",
+                "octave_version": version,
+                "platform": "win-x64",
+                "profile": promotion["profile"],
+                "build_kind": promotion["build_kind"],
+                "curl_mode": promotion["curl_mode"],
+                "curl_version": promotion["curl_version"],
+                "curl_source_sha256": promotion["curl_source_sha256"],
+                "fft_backend": promotion["fft_backend"],
+                "octave_source_sha256": release_metadata["source_sha256"],
+                "toolchain_distribution_sha256": release_metadata["windows_sha256"],
+            },
+            "promoted Windows headless runtime manifest",
+        )
+    else:
+        require_manifest_identity(
+            selection,
+            {
+                "mode": "stock",
+                "profile": "headless-cli-featool",
+                "source_promotion_version": promotion["octave_version"],
+            },
+            "stock Windows headless selection receipt",
+        )
+        require_manifest_identity(
+            headless_manifest,
+            {
+                "artifact": "featool-octave-runtime-win-x64",
+                "octave_version": version,
+                "platform": "win-x64",
+                "profile": "headless-cli-featool",
+                "source_distribution": f"octave-{version}-w64",
+            },
+            "stock Windows headless runtime manifest",
+        )
+
     for archive, checksum, manifest_path, platform, profile in packages:
         fields = checksum.read_text(encoding="ascii").split()
         if len(fields) != 2 or fields[0].lower() != file_sha256(archive) or fields[1] != archive.name:
@@ -515,8 +775,7 @@ def parse_asset_files(root: Path, version: str) -> list[Path]:
             "platform": platform,
             "profile": profile,
         }
-        if any(manifest.get(key) != value for key, value in identity.items()):
-            raise ReleaseError(f"Runtime manifest identity mismatch: {manifest_path}")
+        require_manifest_identity(manifest, identity, f"Runtime manifest {manifest_path}")
         if platform.startswith("macos-"):
             layout = manifest.get("runtime_layout", {})
             if (
@@ -648,6 +907,14 @@ def tag_commit(repository: str, tag: str, token: str) -> str:
 
 
 def release_body(metadata: dict[str, Any], run_url: str, tag: str) -> str:
+    windows_selection = metadata.get("windows_headless_selection", {})
+    if windows_selection.get("mode") == "source":
+        windows_note = (
+            "Windows x64 headless uses the evidence-locked source-built "
+            f"`{windows_selection.get('variant')}` runtime; Windows Qt remains stock-distribution based."
+        )
+    else:
+        windows_note = "Windows x64 headless and Qt use the stock-distribution build path."
     return "\n".join(
         [
             f"GNU Octave {metadata['octave_version']} runtime packages.",
@@ -656,6 +923,7 @@ def release_body(metadata: dict[str, Any], run_url: str, tag: str) -> str:
             "macOS Apple Silicon, and macOS Intel. The standard packages use `.tar.gz`.",
             "All headless profiles also include `.tar.zst` runner packages for fast GitHub "
             "Actions setup.",
+            windows_note,
             "",
             "Both Linux profiles require glibc 2.35. The Linux Qt profile also uses the host's "
             "OpenGL stack and C++ runtime.",
@@ -682,7 +950,11 @@ def publish_release(args: argparse.Namespace) -> int:
     if metadata.get("publish") is not True:
         raise ReleaseError("Build-only metadata cannot be used to publish a release")
 
-    paths = parse_asset_files(Path(args.assets_root), str(metadata["octave_version"]))
+    assets_root = Path(args.assets_root)
+    paths = parse_asset_files(assets_root, metadata)
+    metadata["windows_headless_selection"] = json.loads(
+        (assets_root / "windows-headless" / "windows-headless-selection.json").read_text(encoding="utf-8")
+    )
     release, _, status = github_json(
         args.repository, f"releases/tags/{quote(tag, safe='')}", token=token
     )

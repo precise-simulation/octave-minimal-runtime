@@ -1,0 +1,26 @@
+{
+  "format_version": 1,
+  "octave_version": "11.3.0",
+  "variant": "schannel-fftw",
+  "build_kind": "source",
+  "profile": "headless-cli-featool-nohelp",
+  "curl_mode": "schannel",
+  "fft_backend": "fftw",
+  "octave_source_sha256": "2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1",
+  "toolchain_distribution_sha256": "fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0",
+  "curl_version": "8.23.0",
+  "curl_source_url": "https://github.com/curl/curl/releases/download/curl-8_23_0/curl-8.23.0.tar.xz",
+  "curl_source_sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
+  "curl_license_path": "util/licenses/curl-8.23.0-COPYING",
+  "curl_license_sha256": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681",
+  "runtime_manifest_sha256": "56c75a06a8910cb219f78b2b9d0a81a547204ab3bacb16695bd4070bf39bd8af",
+  "archive_gzip_sha256": "61380979b4f9c3338ebd40604a54bfa1ae486e6bc3d2c2caa5659b3d35acdf61",
+  "archive_zstd_sha256": "c43345d6b26df2d11303661d61ee2ad0dbb41004ecdddb2fd95d22ef567bfe6b",
+  "archive_tar_sha256": "c932d6553676d0f17adf01a63c9f0ff4117a3fd2558a6dedabf4397edae7092f",
+  "initial_selection_basis": {
+    "workflow_run_id": "49198395311",
+    "workflow_sha": "0d1d26a7bb38c1a9a37b33b32bf36c225267bf1d",
+    "qualification_suite": "test/featool_runtime_contract.m",
+    "reproducibility_checked": true
+  }
+}
