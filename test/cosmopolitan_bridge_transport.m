@@ -147,7 +147,7 @@ function line = l_read_line (fid, timeout_seconds)
     endif
     if (errno () == eagain)
       fclear (fid);
-      pause (0.01);
+      l_spin_wait (0.001);
       continue;
     endif
     error ("cosmopolitan_bridge_transport:read", ...
@@ -188,7 +188,15 @@ function [reaped, child_status, wait_message] = l_wait_child (child_pid, timeout
     elseif (waited_pid < 0)
       return;
     endif
-    pause (0.01);
+    l_spin_wait (0.001);
+  endwhile
+endfunction
+
+
+function l_spin_wait (seconds)
+  started = tic ();
+
+  while (toc (started) < seconds)
   endwhile
 endfunction
 

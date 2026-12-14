@@ -298,12 +298,20 @@ Octave's normal watcher path.
 On Windows, the same APE must not enter Octave's normal Unix `fork()` process
 path. The PoC detects the runtime host with `uname()` only inside
 `__COSMOPOLITAN__` builds and uses `posix_spawnp()` with
-`POSIX_SPAWN_USEVFORK` for captured and uncaptured `system()` calls and for
-`popen2()`. The captured system path reproduces Octave's pipe redirection and
-closes inherited procbuf descriptors in the child actions so EOF is not held
-open by unrelated streams. The `popen2()` path keeps Octave's two-pipe API but
-uses spawn file actions to attach the child's stdin/stdout before the common
-parent-side nonblocking/read and `waitpid()` logic.
+`POSIX_SPAWN_USEVFORK` for captured and uncaptured `system()` calls. The
+captured system path reproduces Octave's pipe redirection and closes inherited
+procbuf descriptors in the child actions so EOF is not held open by unrelated
+streams.
+
+`popen2()` uses the spawn path on every Cosmopolitan host rather than retaining
+Octave's `fork()` branch on Linux/macOS. Its two logical stdin/stdout channels
+are backed by `socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC)` under
+Cosmopolitan, with spawn `dup2` actions attaching the child endpoints to file
+descriptors 0 and 1. This is required for the persistent FEATool transport:
+Cosmopolitan's Windows anonymous `pipe()` path qualified for one-shot captured
+processes but did not expose a flushed child stdout frame while the child stayed
+alive. The socketpair path preserves Octave's parent-side nonblocking/read and
+`waitpid()` API while providing live bidirectional exchange.
 The Windows shell is launched as `cmd.exe /d /s /c call
 %OCTAVE_COSMO_COMMAND%`; the exact Octave command is carried in a private child
 environment variable because Cosmopolitan's Windows argv serialization rewrites
