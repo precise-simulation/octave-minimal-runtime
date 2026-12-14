@@ -61,7 +61,9 @@ consumers, exercises representative sparse solver/runtime behaviors plus the
 packaged MEX probe, and requires no FEATool or PyRuntime checkout. The workflow
 records evidence keyed by the exact manifest and runner-archive hashes and binds
 that evidence to comparison and repeat-build records when reproducibility is
-requested.
+requested. Comparison evidence also records the exact manifest, gzip, and zstd
+hashes it benchmarks; minimal-suite evidence is marked promotion-eligible only
+when repeat-build verification is present.
 
 ## Baseline measurements
 

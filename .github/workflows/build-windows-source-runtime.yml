@@ -704,6 +704,23 @@ jobs:
           $comparisonEnvironment = $null
           foreach ($file in ($files | Sort-Object FullName)) {
             $evidence = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            $artifactDir = Split-Path -Parent $file.FullName
+            $manifestPath = Join-Path $artifactDir 'runtime-manifest.json'
+            $gzipArchive = Join-Path $artifactDir 'featool-octave-runtime-win-x64-headless.tar.gz'
+            $zstdArchive = Join-Path $artifactDir 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+            foreach ($required in @($manifestPath, $gzipArchive, $zstdArchive)) {
+              if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+                throw "Source-build artifact for $($evidence.variant) is missing $required"
+              }
+            }
+            $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $gzipHash = (Get-FileHash -LiteralPath $gzipArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            $zstdHash = (Get-FileHash -LiteralPath $zstdArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($manifestHash -ne $evidence.runtime_manifest_sha256 -or
+                $gzipHash -ne $evidence.archive_gzip_sha256 -or
+                $zstdHash -ne $evidence.archive_zstd_sha256) {
+              throw "Source-build artifact hashes do not match source-build evidence for $($evidence.variant)"
+            }
             $environment = [ordered]@{}
             foreach ($field in @('runner_image_os', 'runner_image_version', 'python_version', 'zstd_version')) {
               $value = [string]$evidence.$field
@@ -731,11 +748,14 @@ jobs:
               }
               $reproducibilityChecked = $true
             }
-            $benchmark = Invoke-VariantBenchmark $evidence.variant $evidence.fft_backend (Split-Path -Parent $file.FullName)
+            $benchmark = Invoke-VariantBenchmark $evidence.variant $evidence.fft_backend $artifactDir
             $rows += [pscustomobject][ordered]@{
               variant = $evidence.variant
               curl_mode = $evidence.curl_mode
               fft_backend = $evidence.fft_backend
+              runtime_manifest_sha256 = $manifestHash
+              archive_gzip_sha256 = $gzipHash
+              archive_zstd_sha256 = $zstdHash
               payload_files = [int]$evidence.payload_files
               payload_bytes = [long]$evidence.payload_bytes
               archive_gzip_bytes = [long]$evidence.archive_gzip_bytes
@@ -903,7 +923,10 @@ jobs:
           $comparisonPath = Join-Path '${{ runner.temp }}\source-comparison' 'source-build-comparison.json'
           $comparisonRows = @(Get-Content -LiteralPath $comparisonPath -Raw | ConvertFrom-Json)
           $comparison = @($comparisonRows | Where-Object { $_.variant -eq '${{ matrix.variant }}' })
-          if ($comparison.Count -ne 1 -or -not [bool]$comparison[0].qualification_eligible) {
+          if ($comparison.Count -ne 1 -or
+              -not [bool]$comparison[0].qualification_eligible -or
+              $comparison[0].runtime_manifest_sha256 -ne $runtimeManifestSha256 -or
+              $comparison[0].archive_zstd_sha256 -ne $installedArchiveSha256) {
             throw 'Source comparison evidence does not mark the minimal-qualified variant as eligible'
           }
           $reproducibilityChecked = [bool]$comparison[0].reproducibility_checked
@@ -941,6 +964,7 @@ jobs:
             reproducibility_checked = $reproducibilityChecked
             qualification_suite = 'test/featool_runtime_contract.m'
             qualification = 'pass'
+            promotion_eligible = $reproducibilityChecked
             workflow_run_id = '${{ github.run_id }}'
             workflow_sha = '${{ github.sha }}'
           }

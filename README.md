@@ -464,7 +464,10 @@ each FFTW candidate. That evidence records the selected variant, Octave version,
 source-build profile, curl and FFT modes, runtime-manifest SHA-256, installed
 runner-archive SHA-256, and hashes of the source-build/comparison evidence. When
 `verify_reproducibility=true`, it also requires and records matching
-repeat-build evidence before the candidate can be promoted.
+repeat-build evidence before setting `promotion_eligible=true`. Comparison
+evidence carries the exact manifest, gzip, and zstd hashes that were benchmarked,
+so performance data cannot be attached to a different artifact by variant name
+alone.
 
 ## Builder interface
 
