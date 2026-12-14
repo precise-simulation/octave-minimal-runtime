@@ -582,14 +582,57 @@ jobs:
             echo "Octave support manifest SHA-256 mismatch: expected $expected_support_manifest, got $actual_support_manifest" >&2
             exit 1
           fi
-          (
-            cd "$support_dir"
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum --check --strict SHA256SUMS
-            else
-              shasum -a 256 --check SHA256SUMS
-            fi
+          python3 - "$support_dir" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import re
+          import sys
+
+          support_dir = Path(sys.argv[1])
+          scripts = [
+              "fieldnames.m",
+              "getappdata.m",
+              "isappdata.m",
+              "isequal.m",
+              "isprop.m",
+              "rmappdata.m",
+              "setappdata.m",
+          ]
+          expected_entries = sorted(["SHA256SUMS", *scripts])
+          entries = list(support_dir.iterdir())
+          actual_entries = sorted(entry.name for entry in entries)
+          if actual_entries != expected_entries:
+              raise SystemExit(
+                  f"Octave support directory entries mismatch: expected {expected_entries!r}, got {actual_entries!r}"
+              )
+          for entry in entries:
+              if entry.is_symlink() or not entry.is_file():
+                  raise SystemExit(f"Octave support entry is not a regular file: {entry.name}")
+
+          manifest = support_dir / "SHA256SUMS"
+          lines = manifest.read_text(encoding="utf-8").splitlines()
+          pattern = re.compile(
+              r"^([0-9a-fA-F]{64})  (setappdata[.]m|getappdata[.]m|isappdata[.]m|rmappdata[.]m|isprop[.]m|isequal[.]m|fieldnames[.]m)$"
           )
+          expected = {}
+          for line in lines:
+              match = pattern.fullmatch(line)
+              if match is None:
+                  raise SystemExit(f"Unexpected Octave support checksum entry: {line}")
+              name = match.group(2)
+              if name in expected:
+                  raise SystemExit(f"Duplicate Octave support checksum entry: {name}")
+              expected[name] = match.group(1).lower()
+          if sorted(expected) != scripts:
+              raise SystemExit(
+                  f"Octave support checksum names mismatch: expected {scripts!r}, got {sorted(expected)!r}"
+              )
+          for name in scripts:
+              actual = hashlib.sha256((support_dir / name).read_bytes()).hexdigest()
+              if actual != expected[name]:
+                  raise SystemExit(f"Octave support SHA-256 mismatch for {name}")
+          print("FEATOOL_OCTAVE_SUPPORT_ARTIFACT=pass files=7")
+          PY
 
           chmod +x "$ape"
           export OCTAVE_HOME=
@@ -880,9 +923,33 @@ jobs:
           if ($actualSupportManifest -ne $expectedSupportManifest) {
             throw "Octave support manifest SHA-256 mismatch: expected $expectedSupportManifest, got $actualSupportManifest"
           }
+          $supportFiles = @(
+            'SHA256SUMS',
+            'setappdata.m',
+            'getappdata.m',
+            'isappdata.m',
+            'rmappdata.m',
+            'isprop.m',
+            'isequal.m',
+            'fieldnames.m'
+          )
+          $supportEntries = @(Get-ChildItem -LiteralPath $supportDir -Force)
+          if ($supportEntries.Count -ne $supportFiles.Count) {
+            throw "Octave support directory contained $($supportEntries.Count) entries, expected $($supportFiles.Count)"
+          }
+          foreach ($entry in $supportEntries) {
+            if ($entry.PSIsContainer -or (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+              throw "Octave support entry is not a regular file: $($entry.Name)"
+            }
+          }
+          $supportActualFiles = @($supportEntries | ForEach-Object { $_.Name } | Sort-Object)
+          $supportExpectedFiles = @($supportFiles | Sort-Object)
+          if (@(Compare-Object -ReferenceObject $supportExpectedFiles -DifferenceObject $supportActualFiles -CaseSensitive).Count -ne 0) {
+            throw "Octave support directory entries mismatch: expected $($supportExpectedFiles -join ', '), got $($supportActualFiles -join ', ')"
+          }
           $supportExpected = @{}
           foreach ($line in Get-Content -LiteralPath $supportManifest) {
-            if ($line -notmatch '^([0-9a-fA-F]{64})  (setappdata[.]m|getappdata[.]m|isappdata[.]m|rmappdata[.]m|isprop[.]m|isequal[.]m|fieldnames[.]m)$') {
+            if ($line -cnotmatch '^([0-9a-fA-F]{64})  (setappdata[.]m|getappdata[.]m|isappdata[.]m|rmappdata[.]m|isprop[.]m|isequal[.]m|fieldnames[.]m)$') {
               throw "Unexpected Octave support checksum entry: $line"
             }
             if ($supportExpected.ContainsKey($Matches[2])) {
