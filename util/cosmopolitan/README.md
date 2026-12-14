@@ -311,7 +311,14 @@ descriptors 0 and 1. This is required for the persistent FEATool transport:
 Cosmopolitan's Windows anonymous `pipe()` path qualified for one-shot captured
 processes but did not expose a flushed child stdout frame while the child stayed
 alive. The socketpair path preserves Octave's parent-side nonblocking/read and
-`waitpid()` API while providing live bidirectional exchange.
+`waitpid()` API while providing live bidirectional exchange. On Windows the
+spawn boundary also converts Cosmopolitan's `/C/...` executable spelling to
+`C:/...` before `posix_spawnp()`; argv remains unchanged. The transport reads
+socketpair data byte-by-byte rather than through `fgetl()`: on Cosmopolitan
+Windows, an empty Octave stream read may set `feof()` while the peer is still
+alive and may leave an unrelated stale `errno`. A live request therefore treats
+an empty read as transient until its bounded timeout, while true EOF is checked
+only after `waitpid()` has confirmed child exit.
 The Windows shell is launched as `cmd.exe /d /s /c call
 %OCTAVE_COSMO_COMMAND%`; the exact Octave command is carried in a private child
 environment variable because Cosmopolitan's Windows argv serialization rewrites

@@ -529,6 +529,272 @@ This completes the Milestone 9 strategy decision. The remaining work is an
 implementation track beginning with the cross-host persistent-child transport
 probe; general MEX compatibility is not required for POC success.
 
+### Companion implementation handoff
+
+The traced FEATool/PyRuntime contract is narrow enough to freeze the portable
+wire protocol before implementation. Use a four-byte unsigned big-endian frame
+length followed by UTF-8 JSON. Every frame carries protocol version `1`, a
+frame kind, and an integer request identifier. The only frame kinds are:
+
+- `req`: Octave-to-companion request with one allowlisted operation and an
+  argument array;
+- `res`: companion-to-Octave completion for the matching request;
+- `cb`: synchronous companion-to-Octave callback request tied to the active
+  outer request, with callback output arity `0` or `2`;
+- `cbres`: Octave's completion of that callback.
+
+Freeze the top-level JSON shapes rather than letting the two implementations
+grow independently:
+
+- request: `{"v":1,"kind":"req","id":N,"op":OP,"args":[...]}`;
+- successful response:
+  `{"v":1,"kind":"res","id":N,"ok":true,"value":VALUE}`;
+- backend failure:
+  `{"v":1,"kind":"res","id":N,"ok":false,"error":{"name":NAME,"message":MESSAGE}}`;
+- callback:
+  `{"v":1,"kind":"cb","id":N,"nout":0|2,"event":EVENT}`;
+- successful callback response:
+  `{"v":1,"kind":"cbres","id":N,"ok":true,"values":[...]}`;
+- callback failure:
+  `{"v":1,"kind":"cbres","id":N,"ok":false,"error":{"name":NAME,"message":MESSAGE}}`.
+
+`N` is a positive monotonically increasing request id in the exact integer
+range `1..2147483647`. Only one outer request may be outstanding; a callback
+reuses that outer request id, and only one callback may be outstanding while
+the parent is waiting for its `cbres`. A zero-output successful callback uses
+an empty `values` array; a two-output callback uses exactly two values.
+Reject missing, unexpected, or wrong-typed fields rather than silently
+accepting protocol extensions.
+
+The request operation allowlist is exactly `init`, `uidlg`, `uidlg_fes`, and
+`progress`. Callback frames have no target selector: the only target is
+`pyruntime_host_callback`. There is no module name, Python callable name,
+source string, registry lookup, eval/exec operation, background callback, or
+network-visible endpoint in the protocol.
+
+The maximum JSON payload is 67,108,864 bytes (64 MiB); length zero, a larger
+length, a partial header/payload that does not complete within 30 seconds after
+its first byte arrives, invalid UTF-8/JSON, a wrong version/kind/id, unexpected
+frame ordering, write failure, or EOF is a transport/protocol failure. A valid
+`res` with `ok=false` is instead an ordinary backend failure: propagate it
+without poisoning an already-READY owner. An `init` backend failure remains
+terminal because the existing `pyengine` initialization contract is terminal.
+Transport/protocol failure or interruption makes the companion owner
+FAILED/restart-required, closes the channels, terminates/reaps the child if
+necessary, and never starts a replacement in the same Octave process.
+
+Plain JSON values preserve scalar logicals, finite real numeric scalars,
+character rows, and scalar structs. Use tagged envelopes only when ordinary
+JSON would lose the MATLAB/Octave value contract:
+
+- `{"featool_bridge_type__":"none"}` for the bridge's reserved empty/None
+  value;
+- `{"featool_bridge_type__":"cell","shape":[...],"data":[...]}` for cell
+  arrays;
+- `{"featool_bridge_type__":"num","shape":[...],"data":[...]}` for every
+  real numeric value that is not a finite scalar, including empty/non-scalar
+  arrays and scalar NaN/Inf, with `"nan"`, `"+inf"`, and `"-inf"` tokens for
+  non-finite elements;
+- `{"featool_bridge_type__":"log","shape":[...],"data":[...]}` for
+  non-scalar logical arrays;
+- `{"featool_bridge_type__":"struct","shape":[...],"fields":[...],
+  "data":[...]}` for struct arrays.
+
+Shaped payload data is flattened in Octave column-major order and decoded with
+the explicit shape. This preserves distinctions used by the current FEATool
+dialogs, including numeric empty versus `cell(1,0)`, row/column orientation,
+popup/list/table cells, struct-array shape, and NaN/Inf. Complex, sparse,
+function-handle, class-object, and arbitrary Python-object transport remain out
+of scope because no traced bridge call requires them. Scalar MATLAB string
+objects normalize to character rows at this boundary, matching the current
+direct bridge contract.
+
+Keep Python-side conversion aligned with the existing direct bridge rather than
+inventing GUI-specific values. Tagged cells/structs retain their explicit shape
+and map through the qualified `bridge_types.CellArray`/`StructArray`
+semantics; shaped numeric/logical data is reconstructed from column-major wire
+data with the same dialog normalization rules used today (empty numeric/logical
+arrays normalize to `None`, two-dimensional vectors flatten, and non-vector
+shapes reconstruct nested indexing). On the result path,
+`pyruntime.backend.run` already applies `normalize_output`; the companion
+encoder must recognize the exact one-field
+`{"featool_pydlg_none": true}` sentinel as the wire `none` value, map
+`CellArray`/`StructArray` with their recorded shape, map ordinary
+list/tuple results to a cell row, and encode supported NumPy arrays by shape and
+column-major data when the qualified package contains NumPy. Reject the reserved
+`featool_bridge_type__` key in an ordinary struct on either direction.
+
+The Milestone 8 qualified APE exposes `jsonencode`, `jsondecode`, `fread`,
+`fwrite`, `typecast`, `bitshift`, `bitand`, and the required scalar/container
+constructors as built-ins under `--no-init-path`. `swapbytes` is not available
+in that mode, so encode/decode the four length-header octets explicitly instead
+of adding an m-file dependency for byte swapping. Octave's `jsondecode`
+sanitizes invalid object keys (for example, `$` becomes `x_`), so
+`featool_bridge_type__` is the reserved tag key and must not be emitted as an
+ordinary scalar-struct field on this boundary. `unicode2native` and
+`native2unicode` are also unavailable there, but no replacement is needed:
+the qualified APE's `jsonencode` emits UTF-8 bytes directly and a raw `uint8`
+JSON payload converted back with built-in `char` round-trips non-ASCII text
+through `jsondecode`.
+
+The companion should be an additive layer on each existing qualified FEATool
+platform runtime root rather than a replacement Python/Tk distribution. Reuse
+the exact qualified CPython/Tk tree and exact qualified cp314 PyRuntime package
+bytes. Add one small root-level bootstrap such as
+`featool_pyruntime_companion.py` and launch it with the runtime's own Python:
+
+- Windows x86-64: `<root>/python.exe`;
+- Linux x86-64: `<root>/bin/python3.14`;
+- Intel macOS: `<root>/python-home/bin/python3.14`.
+
+Transport selection itself must not be inferred from `uname()`, a `.com`
+filename, missing MEX helpers, compiler strings, or an arbitrary local Python.
+As part of the post-transport-gate adapter work, add one exact APE built-in
+marker, `__featool_cosmopolitan_runtime__()`, whose value is the character row
+`featool-cosmopolitan-1`. `pyengine` checks for that exact built-in/value
+before any call to `mexext`, `ispc`, `which`, or `mislocked`: an absent
+marker selects the existing direct-MEX path, the expected marker selects the
+companion path, and a present-but-unknown marker is an unsupported portable
+runtime error rather than a fallback to MEX.
+
+After that transport decision, the portable adapter selects its packaged root
+from the runtime host rather than from the Octave build target. The current
+direct-MEX path uses `mexext()`; that function, along with `ispc`, `ismac`,
+`isunix`, and `computer`, is not available in the qualified APE under
+`--no-init-path`. `uname()` is a built-in and reports the actual host
+(`Windows` and `x86_64` on the qualified APE when run on Windows), so the
+portable selector uses `uname().sysname` and `uname().machine`. Keep the
+existing `mexext()` selector unchanged for normal MATLAB/Octave direct-MEX
+deployments.
+
+Launch with `-I -S -B` and preserve the Octave process working directory. The
+current embedded bridge does not change Python cwd, so changing it to the
+runtime root would alter relative-path behavior. The bootstrap resolves
+`<root>` from its own `__file__`, sets `TCL_LIBRARY=<root>/tcl/tcl8.6` and
+`TK_LIBRARY=<root>/tcl/tk8.6` inside the child before importing GUI code,
+inserts only that runtime root into `sys.path`, installs a synthetic
+`hostbridge` module whose `call` supports only
+`pyruntime_host_callback` with output arity `0` or `2`, and then imports
+`pyruntime.backend.run`. Reserve stdin/stdout exclusively for framed protocol
+traffic; redirect Python-level stdout to stderr before importing application
+code, and inherit stderr for diagnostics so an unread third pipe cannot block
+the child.
+
+The synthetic `hostbridge.call` surface can be stricter than the native MEX
+module because the traced PyRuntime caller has one exact form:
+`hostbridge.call("pyruntime_host_callback", event, nout=0|2)`. Require exactly
+one event argument and one of those two arities. A successful zero-output
+callback returns Python `None`; a successful two-output callback returns the
+two decoded values as a tuple. A failed `cbres` raises in the companion call so
+the existing PyRuntime callback error path remains synchronous and attributable.
+
+Keep existing direct-MEX package metadata immutable. The additive composition
+layer owns a fixed root-level `featool-pyruntime-companion.json` manifest with
+`format_version: 1`. Its schema records `protocol_version: 1`, platform
+(`win-x64`, `linux-x64`, or `macos-x64`), relative Python executable,
+exact argv `["-I","-S","-B"]`, inherited-cwd semantics, relative
+bootstrap filename and SHA-256, Tcl/Tk roots, backend
+`pyruntime.backend:run`, fixed callback target and allowed output arities,
+the exact `PYRUNTIME-BUILD.json` identity/hash, and
+`max_frame_bytes: 67108864`. The existing qualified PyRuntime artifact
+supplies platform-specific compiled filenames and hashes; composition reads
+those from its build metadata rather than guessing or renaming them. The
+root-level bootstrap stays in this composition layer; `pyruntime/companion.py`
+is part of the compiled PyRuntime package and therefore must also be included in
+the package import/qualification probes.
+
+On the FEATool side, make the owner record explicit about its transport kind.
+The existing direct-MEX owner gains `transport='mex'` and otherwise keeps its
+current `mex_path`, `runtime_path`, `backend_path`, `dispatcher_path`,
+`gui`, and `failure` identity. A portable owner uses
+`transport='companion'` and pins the selected runtime root, companion
+manifest/bootstrap identity, Python executable, child PID, child stdin/stdout
+handles, dispatcher path, GUI configuration, failure text, and next request id.
+Route CALL, PROGRESS, and both initialization call sites through one internal
+dispatch helper; its MEX branch remains the existing `bridge(...)` call while
+the companion branch writes one framed request and pumps `res`/`cb` frames.
+`l_verify_owner` branches on transport before touching MEX-only helpers: the
+companion path must never call `which('bridge')`, `mislocked`, `mexext`, or
+loaded-MEX inspection. It does keep the existing dispatcher shadow check and
+READY/enabled/active lifecycle rules.
+
+The real companion frame pump must also preserve the Windows stream behavior
+qualified by this milestone. A zero-byte `fread` with `feof` set is not
+sufficient evidence that the peer died. While waiting for the first byte of the
+next frame, clear the stream after an empty read, poll the child with
+`waitpid(pid, WNOHANG)`, and remain interruptible. A modal `uidlg` or
+`uidlg_fes` may legitimately wait for human input with no frame traffic, so
+there is no overall idle-response deadline for those calls; the 30-second limit
+starts only after a frame has begun. A reaped child, channel write failure,
+partial/corrupt frame, or interrupted dispatch makes that owner
+terminal/restart-required. `pyengine('check')` remains a local
+ownership/liveness check rather than adding a health or ping operation to
+PyRuntime.
+
+Portable path identity should also use APE built-ins instead of inheriting the
+direct path's Java/Octave-library fallbacks. Under `--no-init-path`, the
+qualified APE provides `canonicalize_file_name`, `make_absolute_filename`,
+`is_absolute_filename`, `mfilename`, `functions`, `strcmp`, and `strcmpi` as
+built-ins, while `fileattrib`, `fullfile`, `fileparts`, `which`, and `dir` are
+not available. On Windows the APE presents canonical paths in Cosmopolitan
+POSIX form (for example `/agent-dev/...`) and `canonicalize_file_name` preserves
+input case, so compare canonicalized paths with `strcmpi` when
+`uname().sysname == "Windows"` and `strcmp` otherwise. Dispatcher verification
+can use `functions(@pyruntime_host_callback).file` plus the callback's own
+`mfilename('fullpath')`, avoiding `which` on the portable path.
+
+`pyengine('runtime')` needs the same transport split. Direct-MEX discovery
+continues to select by `mexext()` and require the matching `bridge.mex*` plus
+the existing runtime manifest. Portable discovery selects the platform
+directory with `uname()`, reads the additive companion manifest, and validates
+the declared Python executable/bootstrap/PyRuntime composition without trying
+to resolve or load `bridge`. It should return the same public
+`available/path/implementation/version` fields so existing callers do not need
+to know which transport will be used. Source-tree development overrides remain
+on the direct path unless they are explicitly given a companion manifest; do
+not infer a portable child from an arbitrary local Python installation.
+
+### Persistent-child transport progress
+
+As of 2026-12-14, the first executable Milestone 9 slice has a concrete
+candidate but has not yet cleared the required three-host gate. The current
+candidate keeps Octave's public `popen2` surface and limits the Cosmopolitan
+portability patch to process creation and stream behavior:
+
+- Cosmopolitan `popen2` uses two inherited `socketpair` streams and
+  `posix_spawnp` so one child remains available for repeated request/reply and
+  callback traffic without adding a listening service;
+- on Windows, `program_invocation_name()` is reported in Cosmopolitan form
+  such as `/C/.../octave-cli.com`, while `posix_spawnp` requires a native
+  drive spelling. The spawn path now converts only that leading drive form to
+  `C:/...` and leaves the child's argv unchanged;
+- Cosmopolitan Windows can report a zero-byte socket read with `feof == 1`
+  and an unrelated stale `errno` while the peer is still alive. The probe now
+  reads frames bytewise, treats an empty read during a live bounded request as
+  transient, and verifies EOF only after the child has been reaped;
+- the build probe records the child-transport command's exit status explicitly
+  before checking its success sentinel, so future CI failures retain the
+  transport diagnostic instead of disappearing through shell `set -e`
+  command-substitution behavior.
+
+Local diagnostics against the saved x86-64 APE from GitHub Actions run
+`49201729101` reproduce the Windows empty-read behavior
+(`count=0, feof=1, errno=2`). The current staged probe body then passes the
+full repeated-request, synchronous callback, malformed-frame, child-exit, and
+EOF sequence on Windows when only the child executable spelling is substituted
+with the native path required by that pre-rewrite APE. The same staged probe
+body also passes under WSL when only the child executable is spelled
+`./octave-cli.com`, matching the Linux CI invocation form. These diagnostics
+exercise the stream protocol but do not qualify the staged Windows spawn-path
+rewrite, because the saved APE predates that rewrite, and WSL is not a
+substitute for the required native Linux/macOS runner evidence.
+
+The next gate is therefore one rebuilt artifact from the current candidate
+passing the existing `FEATOOL_BRIDGE_TRANSPORT:popen2=pass` check on
+`ubuntu-24.04`, `windows-2025`, and `macos-15-intel`. Do not start the
+companion/adapter implementation above until that exact artifact clears all
+three hosts.
+
 ## Milestone 10: AArch64 and one-file packaging
 
 Only after x86-64 Linux+Windows functionality is stable, run the same x86-64

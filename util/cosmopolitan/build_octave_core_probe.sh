@@ -2017,10 +2017,32 @@ replace_once(
 #  if defined (__COSMOPOLITAN__)
 #    include <spawn.h>
 #    include <sys/socket.h>
+#    include <sys/utsname.h>
 
 extern char **environ;
 #  endif''',
     "Cosmopolitan popen2 include block",
+)
+
+replace_once(
+    popen2_path,
+    '''// Magic value used to indicate child failed back to parent process
+#define OCTAVE_CHILD_FAILURE 129''',
+    '''#if defined (__COSMOPOLITAN__)
+
+static bool
+cosmopolitan_running_on_windows (void)
+{
+  struct utsname info;
+
+  return (uname (&info) == 0 && strcmp (info.sysname, "Windows") == 0);
+}
+
+#endif
+
+// Magic value used to indicate child failed back to parent process
+#define OCTAVE_CHILD_FAILURE 129''',
+    "Cosmopolitan popen2 host helper insertion point",
 )
 
 replace_once(
@@ -2084,6 +2106,8 @@ replace_once(
     posix_spawnattr_t attr;
     bool actions_initialized = false;
     bool attr_initialized = false;
+    char *windows_cmd = NULL;
+    const char *spawn_cmd = cmd;
 
     int spawn_error = posix_spawn_file_actions_init (&actions);
 
@@ -2110,8 +2134,28 @@ replace_once(
                                                       child_stdout[1],
                                                       STDOUT_FILENO);
 
+    if (spawn_error == 0 && cosmopolitan_running_on_windows ()
+        && cmd[0] == '/'
+        && ((cmd[1] >= 'A' && cmd[1] <= 'Z')
+            || (cmd[1] >= 'a' && cmd[1] <= 'z'))
+        && cmd[2] == '/')
+      {
+        windows_cmd = strdup (cmd);
+        if (! windows_cmd)
+          spawn_error = ENOMEM;
+        else
+          {
+            windows_cmd[0] = windows_cmd[1];
+            windows_cmd[1] = ':';
+            spawn_cmd = windows_cmd;
+          }
+      }
+
     if (spawn_error == 0)
-      spawn_error = posix_spawnp (&pid, cmd, &actions, &attr, args, environ);
+      spawn_error = posix_spawnp (&pid, spawn_cmd, &actions, &attr,
+                                  args, environ);
+
+    free (windows_cmd);
 
     if (attr_initialized)
       posix_spawnattr_destroy (&attr);
@@ -2936,13 +2980,18 @@ if ! printf '%s\n' "$script_output" | tr -d '\r' | grep -qx 'OCTAVE_M_SCRIPT=pas
   exit 1
 fi
 
+bridge_transport_status=0
 bridge_transport_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
     ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
     --no-init-path --eval "addpath(pwd); cosmopolitan_bridge_transport()" 2>&1
-)"
+)" || bridge_transport_status=$?
 printf '%s\n' "$bridge_transport_output"
+if [[ "$bridge_transport_status" -ne 0 ]]; then
+  echo "FEATool bridge transport probe exited with status $bridge_transport_status" >&2
+  exit "$bridge_transport_status"
+fi
 if ! printf '%s\n' "$bridge_transport_output" | tr -d '\r' \
     | grep -qx 'FEATOOL_BRIDGE_TRANSPORT:popen2=pass'; then
   echo "unexpected FEATool bridge transport probe output" >&2

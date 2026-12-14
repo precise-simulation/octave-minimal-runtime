@@ -30,7 +30,6 @@ function cosmopolitan_bridge_transport (mode)
   endif
 
   protocol_error_seen = false;
-  eof_seen = false;
   child_reaped = false;
   unwind_protect
     l_expect (l_read_line (child_out, 10), "READY 1");
@@ -57,25 +56,16 @@ function cosmopolitan_bridge_transport (mode)
     endif
 
     l_send (child_in, "EXIT 0");
-    try
-      l_read_line (child_out, 10);
-    catch err
-      eof_seen = strcmp (err.identifier, "cosmopolitan_bridge_transport:eof");
-    end_try_catch
-    if (! eof_seen)
-      error ("cosmopolitan_bridge_transport:eof", ...
-             "child exit was not observed as EOF");
-    endif
-
     [child_reaped, child_status, wait_message] = l_wait_child (child_pid, 5);
     if (! child_reaped)
       error ("cosmopolitan_bridge_transport:waitpid", ...
-             "probe child did not exit after EOF: %s", wait_message);
+             "probe child did not exit: %s", wait_message);
     endif
     if (! WIFEXITED (child_status) || WEXITSTATUS (child_status) != 0)
       error ("cosmopolitan_bridge_transport:child_status", ...
              "probe child did not exit normally with status 0");
     endif
+    l_expect_eof (child_out);
   unwind_protect_cleanup
     l_safe_close (child_in);
     l_safe_close (child_out);
@@ -92,10 +82,7 @@ function l_child ()
   fflush (stdout);
 
   while (true)
-    request = fgetl (stdin);
-    if (! ischar (request))
-      return;
-    endif
+    request = l_read_line (stdin, 30);
 
     switch (request)
       case "REQ 1 alpha"
@@ -104,8 +91,8 @@ function l_child ()
       case "REQ 2 callback"
         disp ("CALL 7 ping");
         fflush (stdout);
-        callback_reply = fgetl (stdin);
-        if (! ischar (callback_reply) || ! strcmp (callback_reply, "CALLRES 7 pong"))
+        callback_reply = l_read_line (stdin, 30);
+        if (! strcmp (callback_reply, "CALLRES 7 pong"))
           disp ("ERR 2 callback-reply");
           fflush (stdout);
           return;
@@ -135,26 +122,36 @@ endfunction
 
 function line = l_read_line (fid, timeout_seconds)
   started = tic ();
-  eagain = errno ("EAGAIN");
+  bytes = uint8 ([]);
+
   while (toc (started) < timeout_seconds)
-    line = fgetl (fid);
-    if (ischar (line))
-      return;
-    endif
-    if (feof (fid))
-      error ("cosmopolitan_bridge_transport:eof", ...
-             "transport child closed its output stream");
-    endif
-    if (errno () == eagain)
-      fclear (fid);
-      l_spin_wait (0.001);
+    [byte, count] = fread (fid, 1, "uint8=>uint8");
+    if (count == 1)
+      if (byte == 10)
+        line = char (bytes);
+        return;
+      endif
+      bytes(end + 1) = byte;
       continue;
     endif
-    error ("cosmopolitan_bridge_transport:read", ...
-           "could not read a transport frame");
+    % Cosmopolitan Windows currently reports an empty socketpair read as EOF
+    % even while the peer remains open, and errno may contain an unrelated
+    % stale value.  While a request is live, treat an empty read as transient
+    % and let the bounded timeout decide whether the peer is responsive.
+    fclear (fid);
+    l_spin_wait (0.001);
   endwhile
   error ("cosmopolitan_bridge_transport:timeout", ...
          "timed out waiting for a transport frame");
+endfunction
+
+
+function l_expect_eof (fid)
+  [byte, count] = fread (fid, 1, "uint8=>uint8");
+  if (count != 0 || ! feof (fid))
+    error ("cosmopolitan_bridge_transport:eof", ...
+           "child exit was not observed as EOF");
+  endif
 endfunction
 
 function l_expect (actual, expected)

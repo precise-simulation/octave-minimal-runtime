@@ -370,15 +370,29 @@
 +
 --- a/liboctave/wrappers/octave-popen2.c
 +++ b/liboctave/wrappers/octave-popen2.c
-@@ -54,0 +55,7 @@
+@@ -54,0 +55,8 @@
 +
 +#  if defined (__COSMOPOLITAN__)
 +#    include <spawn.h>
 +#    include <sys/socket.h>
++#    include <sys/utsname.h>
 +
 +extern char **environ;
 +#  endif
-@@ -193,0 +201,16 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
+@@ -182,0 +191,12 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
++#if defined (__COSMOPOLITAN__)
++
++static bool
++cosmopolitan_running_on_windows (void)
++{
++  struct utsname info;
++
++  return (uname (&info) == 0 && strcmp (info.sysname, "Windows") == 0);
++}
++
++#endif
++
+@@ -193,0 +214,16 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
 +#if defined (__COSMOPOLITAN__)
 +  if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, child_stdin) < 0)
 +    {
@@ -395,15 +409,17 @@
 +      return -1;
 +    }
 +#else
-@@ -207,0 +231 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
+@@ -207,0 +244 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
 +#endif
-@@ -208,0 +233,52 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
+@@ -208,0 +246,74 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
 +#if defined (__COSMOPOLITAN__)
 +  {
 +    posix_spawn_file_actions_t actions;
 +    posix_spawnattr_t attr;
 +    bool actions_initialized = false;
 +    bool attr_initialized = false;
++    char *windows_cmd = NULL;
++    const char *spawn_cmd = cmd;
 +
 +    int spawn_error = posix_spawn_file_actions_init (&actions);
 +
@@ -430,8 +446,28 @@
 +                                                      child_stdout[1],
 +                                                      STDOUT_FILENO);
 +
++    if (spawn_error == 0 && cosmopolitan_running_on_windows ()
++        && cmd[0] == '/'
++        && ((cmd[1] >= 'A' && cmd[1] <= 'Z')
++            || (cmd[1] >= 'a' && cmd[1] <= 'z'))
++        && cmd[2] == '/')
++      {
++        windows_cmd = strdup (cmd);
++        if (! windows_cmd)
++          spawn_error = ENOMEM;
++        else
++          {
++            windows_cmd[0] = windows_cmd[1];
++            windows_cmd[1] = ':';
++            spawn_cmd = windows_cmd;
++          }
++      }
++
 +    if (spawn_error == 0)
-+      spawn_error = posix_spawnp (&pid, cmd, &actions, &attr, args, environ);
++      spawn_error = posix_spawnp (&pid, spawn_cmd, &actions, &attr,
++                                  args, environ);
++
++    free (windows_cmd);
 +
 +    if (attr_initialized)
 +      posix_spawnattr_destroy (&attr);
@@ -450,7 +486,7 @@
 +      }
 +  }
 +#else
-@@ -209,0 +286 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
+@@ -209,0 +321 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
 +#endif
 --- a/liboctave/system/oct-sysdep.cc
 +++ b/liboctave/system/oct-sysdep.cc
