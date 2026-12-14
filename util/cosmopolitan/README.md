@@ -390,5 +390,19 @@ the Milestone 6 artifact. The static-DLD probe has SHA-256
 `65ed4b31599101c10a21e21eb547b2c8b81e41ab24c8767601345c625c1d642c`.
 It verifies that `gzip` is a built-in, performs real compression with no
 external `.oct`, keeps `bzip2` out of the registry, and rejects arbitrary `.oct`
-and MEX calls with the no-dynamic-loader diagnostic. This completes Milestone 7;
-the next functionality experiment is demand-driven optional dependency parity.
+and MEX calls with the no-dynamic-loader diagnostic. This completes Milestone 7.
+
+The demand-driven optional-dependency checkpoint is built by workflow run
+`49188262038` at commit `5ff4492` and cross-host-qualified by run
+`49191687879`. The same 53,198,848-byte (50.734 MiB) APE has SHA-256
+`4095c0bd89ebe4196f40e333b11eb8b6eedd5b37163e9c83fe1d19ec8bfbec74`,
+an increase of 11,599,872 bytes (11.0625 MiB) over Milestone 7. FFTW, HDF5,
+Qhull, curl/file URL, and curl/HTTPS probes pass on Linux, Windows, and Intel
+macOS, as do the integrated numerical-parity gate, reduced FEATool runtime
+contract, static-DLD boundary probe, and `--strace` audits for host copies of
+bundled native dependencies. The static-DLD probe has SHA-256
+`54a7b77a8a13068b43a11572d867b02ce2fab38acbbe0ab3bb461bab1ffb0293`;
+`cosmopolitan_numerical_runtime.m` has SHA-256
+`6a6a3fae4d058585ff606236ded85235e0211d970a9ac9db9c9370f35a742329`.
+Readline/ncurses remain disabled. This completes Milestone 8; the next
+functionality experiment is the FEATool bridge strategy.

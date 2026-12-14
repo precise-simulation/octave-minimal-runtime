@@ -399,6 +399,29 @@ JSON. Individual FFTW, HDF5, Qhull, file-URL, and HTTPS probes remain in the
 workflow as dependency-local diagnostics. Arbitrary `.oct` and MEX loading
 stay disabled and continue to be checked separately by the static-DLD probe.
 
+Milestone 8 is qualified by the core build from workflow run `49188262038` at
+commit `5ff4492` plus the final cross-host qualification run `49191687879`.
+The core run completed the static optional-dependency builds and the Linux
+FFTW, HDF5, Qhull, file-URL, HTTPS, numerical-parity, native-dependency-trace,
+reduced FEATool contract, and static-DLD gates. The host-only run then
+checksummed and executed that exact artifact on Linux, Windows, and the x86-64
+`macos-15-intel` runner; every host reported the optional-dependency probes,
+`COSMOPOLITAN_NUMERICAL_RUNTIME=pass`,
+`OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass`,
+`OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass`,
+`FEATOOL_RUNTIME_CONTRACT=pass`, and `OCTAVE_STATIC_DLD:gzip=pass`.
+
+The qualified APE is 53,198,848 bytes (50.734 MiB), SHA-256
+`4095c0bd89ebe4196f40e333b11eb8b6eedd5b37163e9c83fe1d19ec8bfbec74`.
+That is 11,599,872 bytes (11.0625 MiB) larger than the Milestone 7 APE. The
+checksummed static-DLD probe has SHA-256
+`54a7b77a8a13068b43a11572d867b02ce2fab38acbbe0ab3bb461bab1ffb0293`;
+the integrated numerical-parity script has SHA-256
+`6a6a3fae4d058585ff606236ded85235e0211d970a9ac9db9c9370f35a742329`.
+Readline/ncurses stay out of the closure, and the runtime trace audits found no
+host copy of the bundled numerical, compression, TLS, URL, or terminal-library
+families. Milestone 8 is therefore **complete**.
+
 ## Milestone 9: FEATool bridge strategy
 
 Do not attempt to recreate general portable MEX loading. Instead, evaluate the
@@ -516,7 +539,7 @@ The active source-rewrite stage now touches 17 Octave source/configuration files
 helper, `interpreter.cc`, `oct-procbuf.cc`, `oct-sysdep.cc`, and
 `toplev.cc`, plus `libinterp/module.mk`, `libinterp/dldfcn/module.mk`, generated
 `Makefile.in`, `libinterp/mk-builtins.pl`, and `defun-dld.h` for selective static
-DLD registration. The documented upstream Octave patch is 507 insertions and 43
+DLD registration. The documented upstream Octave patch is 517 insertions and 47
 deletions across those 17 files; the Windows process portion still accounts for
 397 insertions and 10 deletions across three files. The full experimental branch
 also contains CI, documentation, contract tests, and dependency probes, so
@@ -524,13 +547,16 @@ repository diff size is not a useful proxy for the upstream maintenance burden.
 
 Build provenance is sufficient for this gate: the core artifact records exact
 Octave and Cosmopolitan versions/source hashes, PCRE2 10.49, zlib 1.3.2,
+FFTW 3.3.10, HDF5 1.14.6, Qhull 8.0.2, OpenSSL 3.0.22, curl 8.23.0,
 RapidJSON 1.1.0, fast_float 9.0.0, compiler identities, and content hashes for
 OpenBLAS, ARPACK, libf2c, SuiteSparse_config, AMD, UMFPACK, the staged `eigs.m`,
-the reduced contract, and the static-DLD probe. The current decision is therefore
-**go for Milestone 8, optional dependency parity**, adding only dependencies
-required by concrete FEATool paths. The observed 2.3-2.8x sparse-solve slowdown
-remains a performance risk rather than an accepted production target;
-performance tuning can stay separate from the next functionality experiment.
+the reduced contract, and the static-DLD probe. Milestone 8 now completes the
+demand-driven optional dependency closure without adding interactive terminal
+libraries or reopening arbitrary dynamic loading. The current decision is
+therefore **go for Milestone 9, FEATool bridge strategy**. The observed
+2.3-2.8x sparse-solve slowdown remains a performance risk rather than an
+accepted production target; performance tuning can stay separate from the next
+functionality experiment.
 
 ## Reproducibility and evidence
 
