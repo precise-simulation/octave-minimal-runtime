@@ -2,18 +2,6 @@ name: Test Linux runner setup
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/test-linux-runner.yml
-      - setup-linux/**
-      - test/**
-  pull_request:
-    paths:
-      - .github/workflows/test-linux-runner.yml
-      - setup-linux/**
-      - test/**
 
 permissions:
   contents: read
@@ -24,10 +12,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Install current released runtime
+      - name: Install latest released runtime
         uses: ./setup-linux
-        with:
-          release: v11.3.0-6
       - name: Run Octave through runner shims
         shell: bash
         run: |

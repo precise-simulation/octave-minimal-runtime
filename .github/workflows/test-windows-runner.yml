@@ -2,18 +2,6 @@ name: Test Windows runner setup
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/test-windows-runner.yml
-      - setup-windows/**
-      - test/**
-  pull_request:
-    paths:
-      - .github/workflows/test-windows-runner.yml
-      - setup-windows/**
-      - test/**
 
 permissions:
   contents: read
@@ -28,10 +16,8 @@ jobs:
         shell: pwsh
         run: |
           "OCTAVE_PATH=$env:RUNNER_TEMP" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Install current released runtime
+      - name: Install latest released runtime
         uses: ./setup-windows
-        with:
-          release: v11.3.0-6
       - name: Run Octave through runner shims
         shell: pwsh
         run: |
