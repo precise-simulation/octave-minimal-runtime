@@ -16,6 +16,7 @@ from pathlib import Path
 
 ARTIFACT = "featool-octave-runtime-win-x64"
 PE_SUFFIXES = {".exe", ".dll", ".oct", ".mex"}
+SOURCE_DATE_EPOCH = "1780272000"
 PRUNED_SHARE_SUFFIXES = {
     ".cc-tst",
     ".css",
@@ -103,10 +104,13 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def run_checked(command: list[str]) -> subprocess.CompletedProcess[str]:
+def run_checked(
+    command: list[str], *, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         command,
         check=True,
+        env=env,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -214,10 +218,12 @@ def prune_tree(runtime_mingw: Path, octave_version: str) -> tuple[list[str], int
 
 
 def strip_runtime(strip: Path, runtime_mingw: Path) -> None:
+    strip_env = os.environ.copy()
+    strip_env["SOURCE_DATE_EPOCH"] = SOURCE_DATE_EPOCH
     for path in sorted(runtime_mingw.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in PE_SUFFIXES:
             continue
-        run_checked([str(strip), "--strip-unneeded", str(path)])
+        run_checked([str(strip), "--strip-unneeded", str(path)], env=strip_env)
 
 
 def forbidden_prefix_variants(prefix: str) -> list[bytes]:
