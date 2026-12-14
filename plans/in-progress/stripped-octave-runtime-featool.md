@@ -45,26 +45,23 @@ explicitly rather than depending on developer-machine paths.
 
 The canonical builder is `util/build_octave_runtime.ps1` in this repository.
 It must support runtime-only packaging from a clean GNU Octave 11.3.0 Windows
-distribution without a FEATool checkout, and isolated FEATool qualification
-when an explicit FEATool source root is supplied. PyRuntime remains an optional
-input for the embedded Python/Tk probes.
+distribution without a FEATool checkout. Product-integration diagnostics can
+still accept an explicit FEATool source root and PyRuntime input, but those
+private inputs are not part of the source-runtime promotion gate.
 
 The canonical hosted build runs on GitHub Actions `windows-2025`. It downloads
 the official `octave-11.3.0-w64.7z`, verifies the pinned SHA-256 digest, runs
 the archive's `post-install.bat`, generates the runtime, verifies the manifest,
 archives the exact generated tree, and uploads it as a workflow artifact.
 
-The hosted workflow also supports an explicit `qualify_featool` dispatch gate.
-That gate consumes a SHA-256-pinned FEATool qualification ZIP from repository
-configuration, optionally authenticates with a secret Bearer token, and requires
-the production-composed PyRuntime below `featool/bin/pyrt/win-x64`. It runs the
-FEATool numerical, MEX, embedded Python, and Tk probes with strict process
-isolation.
-
-FEATool and PyRuntime are not assumed to be public GitHub repositories. Hosted
-qualification must therefore use explicit authenticated source or artifact
-inputs before it becomes a required acceptance gate. Building the standalone
-Octave runtime must not depend on those private inputs.
+The hosted source workflow qualifies the two FFTW candidates with the
+source-independent minimal suite in `test/featool_runtime_contract.m`. The suite
+is installed and executed through the same `setup-windows` path used by
+consumers, exercises representative sparse solver/runtime behaviors plus the
+packaged MEX probe, and requires no FEATool or PyRuntime checkout. The workflow
+records evidence keyed by the exact manifest and runner-archive hashes and binds
+that evidence to comparison and repeat-build records when reproducibility is
+requested.
 
 ## Baseline measurements
 
@@ -345,11 +342,10 @@ PE dependency graph, and
 source/build provenance for all three variants; one comparison job measures
 startup on the same hosted runner, benchmarks FFT on the two compatible FFTW
 artifacts, and verifies the documented FFTPACK fallback is unavailable in the
-pinned build. Only the FFTW archives must pass the generic runtime contract and MEX
-loader probe; manual authenticated runs use the same strict-isolation
-FEATool/Python/Tk qualifier as the stock Windows builder for those candidates and
-record the exact runtime-manifest and runner-archive hashes in qualification
-evidence.
+pinned build. Only the FFTW archives enter the source-independent minimal
+qualification suite. That suite runs the generic runtime contract and packaged
+MEX loader probe through `setup-windows`, then records the exact runtime-manifest
+and runner-archive hashes together with comparison and reproducibility evidence.
 The source-built candidates are explicitly no-help profiles: runtime assembly
 removes `doc-cache` and `built-in-docstrings`, retaining the stock distribution
 profile as the help-enabled default while carrying the already-qualified ~2.8 MiB
@@ -358,10 +354,9 @@ An opt-in reproducibility mode rebuilds each source variant from a fresh work
 root and requires the complete runtime-manifest hash to match before the variant
 can be considered for promotion.
 
-No source-built variant becomes a release input until hosted comparison and
-repeat-build reproducibility establish its actual size/performance tradeoff and
-the authenticated FEATool qualification bundle passes against that exact
-artifact.
+No source-built variant becomes a release input until hosted comparison,
+repeat-build reproducibility, and the minimal qualification suite pass against
+the exact candidate artifact.
 
 The approximate current development-layout footprint is:
 
@@ -443,26 +438,22 @@ not as an installer-only afterthought.
 
 ## Remaining work
 
-Runtime feasibility, focused FEATool qualification, and the deterministic
-GitHub-hosted Windows build of the standalone Octave payload are established.
-The repository also defines the authenticated hosted FEATool/package
-qualification gate, but no immutable production qualification bundle is
-configured in GitHub yet.
+Runtime feasibility, the source-independent minimal qualification suite, and the
+deterministic GitHub-hosted Windows build of the standalone Octave payload are
+established. Source-runtime promotion is intentionally independent of private
+FEATool/PyRuntime inputs.
 
-A production FEATool package must:
+A production FEATool package must still:
 
-1. publish an immutable FEATool qualification bundle and configure its URL and
-   SHA-256 for the hosted qualification gate;
-2. include the production-composed PyRuntime in that bundle and pass the
-   embedded Python/Tk probes under strict isolation;
-3. package required external FEATool geometry/mesh/solver helpers independently;
-4. assemble and qualify the application-private relocatable release tree and
+1. package the production-composed PyRuntime and any required external FEATool
+   geometry/mesh/solver helpers independently;
+2. assemble and qualify the application-private relocatable release tree and
    launcher;
-5. wrap the same qualified tree as a portable archive and/or Windows installer,
+3. wrap the same qualified tree as a portable archive and/or Windows installer,
    with Qt graphics optional rather than a base requirement;
-6. verify no ambient Octave, Python, Tcl, or Tk fallback after relocation and
+4. verify no ambient Octave, Python, Tcl, or Tk fallback after relocation and
    through the production launcher;
-7. define and satisfy GNU Octave GPL license and corresponding-source
+5. define and satisfy GNU Octave GPL license and corresponding-source
    distribution obligations for the shipped artifact.
 
 If the release requires plot-file export, separately qualify `print` for the
@@ -502,10 +493,7 @@ The stripped Octave runtime is acceptable when:
 
 The current checkpoint is a deterministic GitHub-hosted 96.0 MiB headless
 Octave payload and 173.6 MiB Qt payload with reproducible manifests and verified
-archives. Focused FEATool numerical, MEX, embedded CPython, Tk, plotting, and
-waitbar qualification has passed against development inputs. Production
-PyRuntime selection and strict isolation are represented in the builder, and
-the authenticated hosted qualification gate is defined. Publishing the immutable
-production FEATool/PyRuntime bundle, final application assembly/launcher
-qualification, helper packaging, and corresponding-source compliance remain
-external release-input tasks.
+archives. The source-independent minimal runtime suite and packaged MEX probe are
+the hosted source-promotion gate. Production PyRuntime/application integration,
+final assembly/launcher qualification, helper packaging, and
+corresponding-source compliance remain external release-input tasks.
