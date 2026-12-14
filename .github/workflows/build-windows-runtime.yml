@@ -33,6 +33,7 @@ on:
       - setup-windows/**
       - test/**
       - util/build_octave_runtime.ps1
+      - util/qualify_octave_runtime_windows.ps1
       - util/verify_octave_runtime.ps1
   pull_request:
     paths:
@@ -40,6 +41,7 @@ on:
       - setup-windows/**
       - test/**
       - util/build_octave_runtime.ps1
+      - util/qualify_octave_runtime_windows.ps1
       - util/verify_octave_runtime.ps1
 
 permissions:

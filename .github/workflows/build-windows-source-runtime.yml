@@ -1,0 +1,987 @@
+name: Build Windows source runtime
+
+on:
+  workflow_call:
+    inputs:
+      verify_reproducibility:
+        description: Rebuild every source variant and require an identical runtime manifest
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      qualify_featool:
+        description: Run authenticated FEATool + packaged PyRuntime qualification for every source variant
+        required: false
+        default: false
+        type: boolean
+      verify_reproducibility:
+        description: Rebuild every source variant and require an identical runtime manifest
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/build-windows-source-runtime.yml
+      - setup-windows/**
+      - test/**
+      - util/build_curl_windows_schannel.sh
+      - util/build_octave_runtime_windows_source.ps1
+      - util/build_octave_runtime_windows_source.sh
+      - util/qualify_octave_runtime_windows.ps1
+      - util/verify_octave_runtime.ps1
+      - util/windows_runtime_tool.py
+      - util/manylinux-deps.lock
+  pull_request:
+    paths:
+      - .github/workflows/build-windows-source-runtime.yml
+      - setup-windows/**
+      - test/**
+      - util/build_curl_windows_schannel.sh
+      - util/build_octave_runtime_windows_source.ps1
+      - util/build_octave_runtime_windows_source.sh
+      - util/qualify_octave_runtime_windows.ps1
+      - util/verify_octave_runtime.ps1
+      - util/windows_runtime_tool.py
+      - util/manylinux-deps.lock
+
+permissions:
+  contents: read
+
+env:
+  OCTAVE_VERSION: '11.3.0'
+  OCTAVE_SOURCE_URL: https://ftp.gnu.org/gnu/octave/octave-11.3.0.tar.xz
+  OCTAVE_SOURCE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
+  TOOLCHAIN_URL: https://github.com/gnu-octave/octave/releases/download/release-11-3-0/octave-11.3.0-w64.7z
+  TOOLCHAIN_SHA256: fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: stockcurl-fftw
+            curl_mode: stock
+            fft_backend: fftw
+          - variant: schannel-fftw
+            curl_mode: schannel
+            fft_backend: fftw
+          - variant: schannel-fftpack-probe
+            curl_mode: schannel
+            fft_backend: fftpack-probe
+
+    steps:
+      - name: Check out source-build lane
+        uses: actions/checkout@v7
+
+      - name: Resolve pinned curl source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $row = Get-Content -LiteralPath .\util\manylinux-deps.lock |
+            Where-Object { $_ -match '^curl\t' } |
+            Select-Object -First 1
+          if (-not $row) { throw 'curl is missing from util/manylinux-deps.lock' }
+          $fields = $row -split "`t"
+          if ($fields.Count -ne 5) { throw 'curl dependency lock row is malformed' }
+          "CURL_VERSION=$($fields[1])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CURL_ARCHIVE=$($fields[2])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CURL_SHA256=$($fields[3])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CURL_URL=$($fields[4])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Download and verify pinned inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Receive-Pinned([string]$Uri, [string]$ExpectedSha256, [string]$Destination) {
+            Invoke-WebRequest -Uri $Uri -OutFile $Destination
+            $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $ExpectedSha256.ToLowerInvariant()) {
+              throw "SHA-256 mismatch for $Uri`: expected $ExpectedSha256, got $actual"
+            }
+            Write-Host "Verified $([IO.Path]::GetFileName($Destination)) ($actual)"
+          }
+
+          $sourceArchive = Join-Path $env:RUNNER_TEMP "octave-$env:OCTAVE_VERSION.tar.xz"
+          $toolchainArchive = Join-Path $env:RUNNER_TEMP "octave-$env:OCTAVE_VERSION-w64.7z"
+          Receive-Pinned $env:OCTAVE_SOURCE_URL $env:OCTAVE_SOURCE_SHA256 $sourceArchive
+          Receive-Pinned $env:TOOLCHAIN_URL $env:TOOLCHAIN_SHA256 $toolchainArchive
+          "OCTAVE_SOURCE_ARCHIVE=$sourceArchive" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TOOLCHAIN_ARCHIVE=$toolchainArchive" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          if ('${{ matrix.curl_mode }}' -eq 'schannel') {
+            $curlArchive = Join-Path $env:RUNNER_TEMP $env:CURL_ARCHIVE
+            Receive-Pinned $env:CURL_URL $env:CURL_SHA256 $curlArchive
+            "CURL_SOURCE_ARCHIVE=$curlArchive" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Extract pinned Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $extract = Join-Path $env:RUNNER_TEMP 'octave-toolchain'
+          New-Item -ItemType Directory -Path $extract -Force | Out-Null
+          & 7z x $env:TOOLCHAIN_ARCHIVE "-o$extract" -y
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed with exit code $LASTEXITCODE" }
+
+          $cli = Get-ChildItem -LiteralPath $extract -Recurse -Filter octave-cli.exe -File |
+            Where-Object { $_.FullName -match '\\mingw64\\bin\\octave-cli\.exe$' } |
+            Select-Object -First 1
+          if (-not $cli) { throw 'Could not locate the pinned toolchain mingw64\bin\octave-cli.exe' }
+          $mingw = Split-Path -Parent (Split-Path -Parent $cli.FullName)
+          $toolchainRoot = Split-Path -Parent $mingw
+          $bash = Join-Path $toolchainRoot 'usr\bin\bash.exe'
+          if (-not (Test-Path -LiteralPath $bash -PathType Leaf)) { throw "Pinned toolchain bash is missing: $bash" }
+          & $bash -c 'export PATH=/mingw64/bin:/usr/bin; gcc --version | head -1; gfortran --version | head -1; make --version | head -1; pkg-config --version'
+          if ($LASTEXITCODE -ne 0) { throw "Pinned toolchain smoke check failed with exit code $LASTEXITCODE" }
+
+          "TOOLCHAIN_ROOT=$toolchainRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Extract source inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceExtract = Join-Path $env:RUNNER_TEMP 'octave-source'
+          New-Item -ItemType Directory -Path $sourceExtract -Force | Out-Null
+          & tar.exe -xJf $env:OCTAVE_SOURCE_ARCHIVE -C $sourceExtract
+          if ($LASTEXITCODE -ne 0) { throw "GNU Octave source extraction failed with exit code $LASTEXITCODE" }
+          $sourceRoot = Join-Path $sourceExtract "octave-$env:OCTAVE_VERSION"
+          if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot 'configure') -PathType Leaf)) {
+            throw "GNU Octave source root is missing configure: $sourceRoot"
+          }
+          "OCTAVE_SOURCE_ROOT=$sourceRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          if ('${{ matrix.curl_mode }}' -eq 'schannel') {
+            $curlExtract = Join-Path $env:RUNNER_TEMP 'curl-source'
+            New-Item -ItemType Directory -Path $curlExtract -Force | Out-Null
+            & tar.exe -xJf $env:CURL_SOURCE_ARCHIVE -C $curlExtract
+            if ($LASTEXITCODE -ne 0) { throw "curl source extraction failed with exit code $LASTEXITCODE" }
+            $curlRoot = Join-Path $curlExtract "curl-$env:CURL_VERSION"
+            if (-not (Test-Path -LiteralPath (Join-Path $curlRoot 'CMakeLists.txt') -PathType Leaf)) {
+              throw "curl source root is missing CMakeLists.txt: $curlRoot"
+            }
+            "CURL_SOURCE_ROOT=$curlRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Build source runtime variant
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-VariantBuild([string]$Runtime, [string]$Work) {
+            $arguments = @(
+              '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '.\util\build_octave_runtime_windows_source.ps1',
+              '-OctaveSource', $env:OCTAVE_SOURCE_ROOT,
+              '-ToolchainRoot', $env:TOOLCHAIN_ROOT,
+              '-Destination', $Runtime,
+              '-WorkRoot', $Work,
+              '-ExpectedVersion', $env:OCTAVE_VERSION,
+              '-OctaveSourceSha256', $env:OCTAVE_SOURCE_SHA256,
+              '-ToolchainSha256', $env:TOOLCHAIN_SHA256,
+              '-CurlMode', '${{ matrix.curl_mode }}',
+              '-FFTBackend', '${{ matrix.fft_backend }}'
+            )
+            if ('${{ matrix.curl_mode }}' -eq 'schannel') {
+              $arguments += @(
+                '-CurlSource', $env:CURL_SOURCE_ROOT,
+                '-CurlVersion', $env:CURL_VERSION,
+                '-CurlSourceSha256', $env:CURL_SHA256
+              )
+            }
+            & powershell.exe @arguments
+            if ($LASTEXITCODE -ne 0) { throw "Source runtime build failed with exit code $LASTEXITCODE" }
+          }
+
+          $runtime = Join-Path $env:RUNNER_TEMP 'source-runtime-${{ matrix.variant }}'
+          $work = Join-Path $env:RUNNER_TEMP 'source-build-${{ matrix.variant }}'
+          Invoke-VariantBuild $runtime $work
+
+          "SOURCE_RUNTIME=$runtime" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "SOURCE_BUILD_WORK=$work" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify source runtime profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceDistribution = "octave-$env:OCTAVE_VERSION-source+w64-toolchain"
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
+            -RuntimeRoot $env:SOURCE_RUNTIME `
+            -ExpectedProfile $expectedProfile `
+            -ExpectedVersion $env:OCTAVE_VERSION `
+            -ExpectedSourceDistribution $sourceDistribution
+          if ($LASTEXITCODE -ne 0) { throw "Source runtime verification failed with exit code $LASTEXITCODE" }
+
+          $manifest = Get-Content -LiteralPath (Join-Path $env:SOURCE_RUNTIME 'runtime-manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.build_kind -ne 'source' -or
+              $manifest.curl_mode -ne '${{ matrix.curl_mode }}' -or
+              $manifest.fft_backend -ne '${{ matrix.fft_backend }}') {
+            throw 'Source runtime manifest variant metadata is invalid'
+          }
+          if ($manifest.toolchain_provenance -notcontains 'octave_curl_protocol_option_guard=protocol-list-v2') {
+            throw 'Source runtime is missing the Octave protocol-pruned curl compatibility guard'
+          }
+          if ('${{ matrix.curl_mode }}' -eq 'schannel') {
+            if ($manifest.curl_version -ne $env:CURL_VERSION -or
+                $manifest.curl_source_sha256 -ne $env:CURL_SHA256.ToLowerInvariant() -or
+                -not $manifest.curl_runtime_dll -or
+                -not $manifest.curl_provider_sha256) {
+              throw 'Schannel curl provenance in the runtime manifest does not match the pinned input'
+            }
+          } elseif ($null -ne $manifest.curl_version -or
+                    $null -ne $manifest.curl_source_sha256 -or
+                    $null -ne $manifest.curl_runtime_dll -or
+                    $null -ne $manifest.curl_provider_sha256) {
+            throw 'Stock-curl variant unexpectedly records private curl provenance'
+          }
+          $requiredFlags = @(
+            '--without-qt',
+            '--without-fltk',
+            '--without-opengl',
+            '--without-magick',
+            '--without-freetype',
+            '--without-fontconfig',
+            '--disable-readline',
+            '--disable-java',
+            '--disable-docs',
+            '--disable-dependency-tracking'
+          )
+          foreach ($flag in $requiredFlags) {
+            if ($manifest.configure_args -notcontains $flag) {
+              throw "Source runtime configure arguments are missing $flag"
+            }
+          }
+          foreach ($helpDatabase in @('built-in-docstrings', 'doc-cache')) {
+            $helpPath = Join-Path $env:SOURCE_RUNTIME "mingw64\share\octave\$env:OCTAVE_VERSION\etc\$helpDatabase"
+            if (Test-Path -LiteralPath $helpPath) {
+              throw "Source no-help profile unexpectedly contains $helpDatabase"
+            }
+          }
+          if ('${{ matrix.fft_backend }}' -eq 'fftpack-probe') {
+            foreach ($flag in @('--without-fftw3', '--without-fftw3f')) {
+              if ($manifest.configure_args -notcontains $flag) { throw "FFTPACK fallback probe is missing $flag" }
+            }
+            if ($manifest.fft_requested_backend -ne 'fftpack' -or
+                $manifest.fft_contract -ne 'unavailable-in-pinned-octave-11.3.0') {
+              throw 'FFTPACK fallback probe manifest does not record the requested backend and observed contract'
+            }
+          }
+
+      - name: Validate HTTPS through source-built curl
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mingw = Join-Path $env:SOURCE_RUNTIME 'mingw64'
+          $bin = Join-Path $mingw 'bin'
+          $octave = Join-Path $bin 'octave-cli.exe'
+          $oldPath = $env:PATH
+          $oldOctaveHome = $env:OCTAVE_HOME
+          $oldOctaveExecHome = $env:OCTAVE_EXEC_HOME
+          $oldOctavePath = $env:OCTAVE_PATH
+          try {
+            $systemPath = @(
+              (Join-Path $env:SystemRoot 'System32'),
+              $env:SystemRoot,
+              (Join-Path $env:SystemRoot 'System32\Wbem')
+            ) -join ';'
+            $env:PATH = "$bin;$systemPath"
+            $env:OCTAVE_HOME = $mingw
+            $env:OCTAVE_EXEC_HOME = $mingw
+            Remove-Item Env:OCTAVE_PATH -ErrorAction SilentlyContinue
+            & $octave --quiet --no-init-all --no-window-system --eval "[txt,ok,msg]=urlread('https://example.com/'); assert(ok,msg); assert(~isempty(txt)); disp('WINDOWS_SOURCE_HTTPS=pass')"
+            if ($LASTEXITCODE -ne 0) { throw "HTTPS urlread probe failed with exit code $LASTEXITCODE" }
+          } finally {
+            $env:PATH = $oldPath
+            if ($null -eq $oldOctaveHome) { Remove-Item Env:OCTAVE_HOME -ErrorAction SilentlyContinue } else { $env:OCTAVE_HOME = $oldOctaveHome }
+            if ($null -eq $oldOctaveExecHome) { Remove-Item Env:OCTAVE_EXEC_HOME -ErrorAction SilentlyContinue } else { $env:OCTAVE_EXEC_HOME = $oldOctaveExecHome }
+            if ($null -eq $oldOctavePath) { Remove-Item Env:OCTAVE_PATH -ErrorAction SilentlyContinue } else { $env:OCTAVE_PATH = $oldOctavePath }
+          }
+
+      - name: Record source-build size evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content -LiteralPath (Join-Path $env:SOURCE_RUNTIME 'runtime-manifest.json') -Raw | ConvertFrom-Json
+          $metrics = [ordered]@{
+            variant = '${{ matrix.variant }}'
+            curl_mode = '${{ matrix.curl_mode }}'
+            fft_backend = '${{ matrix.fft_backend }}'
+            payload_files = [int]$manifest.payload_files
+            payload_bytes = [long]$manifest.payload_bytes
+            runtime_manifest_sha256 = (Get-FileHash -LiteralPath (Join-Path $env:SOURCE_RUNTIME 'runtime-manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+            qualification_eligible = ('${{ matrix.fft_backend }}' -eq 'fftw')
+            reproducibility_requested = ('${{ inputs.verify_reproducibility }}' -eq 'true')
+            runner_image_os = [string]$env:ImageOS
+            runner_image_version = [string]$env:ImageVersion
+            python_version = (python --version 2>&1 | Select-Object -First 1)
+            zstd_version = (& zstd.exe --version | Select-Object -First 1)
+          }
+          $metricsPath = Join-Path $env:RUNNER_TEMP 'source-build-metrics.json'
+          $metrics | ConvertTo-Json | Set-Content -LiteralPath $metricsPath -Encoding utf8
+          "SOURCE_BUILD_METRICS=$metricsPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Create deterministic source runtime archives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'artifacts\${{ matrix.variant }}'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          $archive = Join-Path $output 'featool-octave-runtime-win-x64-headless.tar.gz'
+          @'
+          import gzip
+          import sys
+          import tarfile
+
+          def normalize(entry):
+              entry.mtime = 0
+              return entry
+
+          source, archive_path = sys.argv[1:]
+          with open(archive_path, "wb") as output:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+                  with tarfile.open(fileobj=compressed, mode="w") as archive:
+                      archive.add(source, arcname=".", filter=normalize)
+          '@ | python - $env:SOURCE_RUNTIME $archive
+          if ($LASTEXITCODE -ne 0) { throw "Could not create $archive" }
+
+          $sourceDistribution = "octave-$env:OCTAVE_VERSION-source+w64-toolchain"
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
+            -RuntimeRoot $env:SOURCE_RUNTIME `
+            -ExpectedProfile $expectedProfile `
+            -ExpectedVersion $env:OCTAVE_VERSION `
+            -ExpectedSourceDistribution $sourceDistribution `
+            -ArchivePath $archive
+          if ($LASTEXITCODE -ne 0) { throw "gzip archive verification failed with exit code $LASTEXITCODE" }
+          $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$archiveHash  $([IO.Path]::GetFileName($archive))" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding ascii
+
+          $tarPath = Join-Path $env:RUNNER_TEMP 'source-runtime.tar'
+          @'
+          import gzip
+          import shutil
+          import sys
+          with gzip.open(sys.argv[1], "rb") as source, open(sys.argv[2], "wb") as destination:
+              shutil.copyfileobj(source, destination)
+          '@ | python - $archive $tarPath
+          if ($LASTEXITCODE -ne 0) { throw 'Could not recover deterministic tar payload' }
+          $runnerArchive = Join-Path $output 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          & zstd.exe -q -T0 -19 -f $tarPath -o $runnerArchive
+          if ($LASTEXITCODE -ne 0) { throw "Could not create $runnerArchive" }
+          Remove-Item -LiteralPath $tarPath -Force
+          $runnerHash = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$runnerHash  $([IO.Path]::GetFileName($runnerArchive))" | Set-Content -LiteralPath ($runnerArchive + '.sha256') -Encoding ascii
+
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
+            -RuntimeRoot $env:SOURCE_RUNTIME `
+            -ExpectedProfile $expectedProfile `
+            -ExpectedVersion $env:OCTAVE_VERSION `
+            -ExpectedSourceDistribution $sourceDistribution `
+            -ArchivePath $runnerArchive
+          if ($LASTEXITCODE -ne 0) { throw "zstd archive verification failed with exit code $LASTEXITCODE" }
+
+          Copy-Item -LiteralPath (Join-Path $env:SOURCE_RUNTIME 'runtime-manifest.json') -Destination (Join-Path $output 'runtime-manifest.json')
+          Copy-Item -LiteralPath $env:SOURCE_BUILD_METRICS -Destination (Join-Path $output 'source-build-evidence.json')
+          Copy-Item -LiteralPath (Join-Path $env:SOURCE_BUILD_WORK 'octave-build\configure-args.txt') -Destination (Join-Path $output 'configure-args.txt')
+          Copy-Item -LiteralPath (Join-Path $env:SOURCE_BUILD_WORK 'octave-build\configure.out') -Destination (Join-Path $output 'configure.out')
+          Copy-Item -LiteralPath (Join-Path $env:SOURCE_BUILD_WORK 'octave-build\toolchain.txt') -Destination (Join-Path $output 'toolchain.txt')
+
+          $metricsPath = Join-Path $output 'source-build-evidence.json'
+          $metrics = Get-Content -LiteralPath $metricsPath -Raw | ConvertFrom-Json
+          $metrics | Add-Member -NotePropertyName archive_gzip_bytes -NotePropertyValue ([long](Get-Item -LiteralPath $archive).Length)
+          $metrics | Add-Member -NotePropertyName archive_gzip_sha256 -NotePropertyValue $archiveHash
+          $metrics | Add-Member -NotePropertyName archive_zstd_bytes -NotePropertyValue ([long](Get-Item -LiteralPath $runnerArchive).Length)
+          $metrics | Add-Member -NotePropertyName archive_zstd_sha256 -NotePropertyValue $runnerHash
+          $metrics | ConvertTo-Json | Set-Content -LiteralPath $metricsPath -Encoding utf8
+
+      - name: Upload source runtime variant
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-runtime-win-x64-source-${{ matrix.variant }}
+          path: artifacts/${{ matrix.variant }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+      - name: Upload primary manifest for reproducibility check
+        if: ${{ inputs.verify_reproducibility }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-source-manifest-${{ matrix.variant }}
+          path: ${{ env.SOURCE_RUNTIME }}\runtime-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  reproducibility:
+    if: ${{ inputs.verify_reproducibility }}
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: stockcurl-fftw
+            curl_mode: stock
+            fft_backend: fftw
+          - variant: schannel-fftw
+            curl_mode: schannel
+            fft_backend: fftw
+          - variant: schannel-fftpack-probe
+            curl_mode: schannel
+            fft_backend: fftpack-probe
+
+    steps:
+      - name: Check out source-build lane
+        uses: actions/checkout@v7
+
+      - name: Resolve pinned curl source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $row = Get-Content -LiteralPath .\util\manylinux-deps.lock |
+            Where-Object { $_ -match '^curl\t' } |
+            Select-Object -First 1
+          if (-not $row) { throw 'curl is missing from util/manylinux-deps.lock' }
+          $fields = $row -split "`t"
+          if ($fields.Count -ne 5) { throw 'curl dependency lock row is malformed' }
+          "CURL_VERSION=$($fields[1])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CURL_ARCHIVE=$($fields[2])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CURL_SHA256=$($fields[3])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CURL_URL=$($fields[4])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Download and verify pinned inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Receive-Pinned([string]$Uri, [string]$ExpectedSha256, [string]$Destination) {
+            Invoke-WebRequest -Uri $Uri -OutFile $Destination
+            $actual = (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $ExpectedSha256.ToLowerInvariant()) {
+              throw "SHA-256 mismatch for $Uri`: expected $ExpectedSha256, got $actual"
+            }
+          }
+
+          $sourceArchive = Join-Path $env:RUNNER_TEMP "octave-$env:OCTAVE_VERSION.tar.xz"
+          $toolchainArchive = Join-Path $env:RUNNER_TEMP "octave-$env:OCTAVE_VERSION-w64.7z"
+          Receive-Pinned $env:OCTAVE_SOURCE_URL $env:OCTAVE_SOURCE_SHA256 $sourceArchive
+          Receive-Pinned $env:TOOLCHAIN_URL $env:TOOLCHAIN_SHA256 $toolchainArchive
+          "OCTAVE_SOURCE_ARCHIVE=$sourceArchive" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TOOLCHAIN_ARCHIVE=$toolchainArchive" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          if ('${{ matrix.curl_mode }}' -eq 'schannel') {
+            $curlArchive = Join-Path $env:RUNNER_TEMP $env:CURL_ARCHIVE
+            Receive-Pinned $env:CURL_URL $env:CURL_SHA256 $curlArchive
+            "CURL_SOURCE_ARCHIVE=$curlArchive" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Extract pinned Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $extract = Join-Path $env:RUNNER_TEMP 'octave-toolchain'
+          New-Item -ItemType Directory -Path $extract -Force | Out-Null
+          & 7z x $env:TOOLCHAIN_ARCHIVE "-o$extract" -y
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed with exit code $LASTEXITCODE" }
+          $cli = Get-ChildItem -LiteralPath $extract -Recurse -Filter octave-cli.exe -File |
+            Where-Object { $_.FullName -match '\\mingw64\\bin\\octave-cli\.exe$' } |
+            Select-Object -First 1
+          if (-not $cli) { throw 'Could not locate the pinned toolchain mingw64\bin\octave-cli.exe' }
+          $mingw = Split-Path -Parent (Split-Path -Parent $cli.FullName)
+          $toolchainRoot = Split-Path -Parent $mingw
+          "TOOLCHAIN_ROOT=$toolchainRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Extract source inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceExtract = Join-Path $env:RUNNER_TEMP 'octave-source'
+          New-Item -ItemType Directory -Path $sourceExtract -Force | Out-Null
+          & tar.exe -xJf $env:OCTAVE_SOURCE_ARCHIVE -C $sourceExtract
+          if ($LASTEXITCODE -ne 0) { throw "GNU Octave source extraction failed with exit code $LASTEXITCODE" }
+          $sourceRoot = Join-Path $sourceExtract "octave-$env:OCTAVE_VERSION"
+          if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot 'configure') -PathType Leaf)) {
+            throw "GNU Octave source root is missing configure: $sourceRoot"
+          }
+          "OCTAVE_SOURCE_ROOT=$sourceRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          if ('${{ matrix.curl_mode }}' -eq 'schannel') {
+            $curlExtract = Join-Path $env:RUNNER_TEMP 'curl-source'
+            New-Item -ItemType Directory -Path $curlExtract -Force | Out-Null
+            & tar.exe -xJf $env:CURL_SOURCE_ARCHIVE -C $curlExtract
+            if ($LASTEXITCODE -ne 0) { throw "curl source extraction failed with exit code $LASTEXITCODE" }
+            $curlRoot = Join-Path $curlExtract "curl-$env:CURL_VERSION"
+            if (-not (Test-Path -LiteralPath (Join-Path $curlRoot 'CMakeLists.txt') -PathType Leaf)) {
+              throw "curl source root is missing CMakeLists.txt: $curlRoot"
+            }
+            "CURL_SOURCE_ROOT=$curlRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Download primary manifest
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-source-manifest-${{ matrix.variant }}
+          path: ${{ runner.temp }}\primary-manifest
+
+      - name: Rebuild source variant from fresh work root
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:RUNNER_TEMP 'source-runtime-repeat-${{ matrix.variant }}'
+          $work = Join-Path $env:RUNNER_TEMP 'source-build-repeat-${{ matrix.variant }}'
+          $arguments = @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '.\util\build_octave_runtime_windows_source.ps1',
+            '-OctaveSource', $env:OCTAVE_SOURCE_ROOT,
+            '-ToolchainRoot', $env:TOOLCHAIN_ROOT,
+            '-Destination', $runtime,
+            '-WorkRoot', $work,
+            '-ExpectedVersion', $env:OCTAVE_VERSION,
+            '-OctaveSourceSha256', $env:OCTAVE_SOURCE_SHA256,
+            '-ToolchainSha256', $env:TOOLCHAIN_SHA256,
+            '-CurlMode', '${{ matrix.curl_mode }}',
+            '-FFTBackend', '${{ matrix.fft_backend }}'
+          )
+          if ('${{ matrix.curl_mode }}' -eq 'schannel') {
+            $arguments += @(
+              '-CurlSource', $env:CURL_SOURCE_ROOT,
+              '-CurlVersion', $env:CURL_VERSION,
+              '-CurlSourceSha256', $env:CURL_SHA256
+            )
+          }
+          & powershell.exe @arguments
+          if ($LASTEXITCODE -ne 0) { throw "Repeat source runtime build failed with exit code $LASTEXITCODE" }
+          "REPEAT_SOURCE_RUNTIME=$runtime" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Require byte-identical runtime manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $primaryManifest = Join-Path '${{ runner.temp }}\primary-manifest' 'runtime-manifest.json'
+          $repeatManifest = Join-Path $env:REPEAT_SOURCE_RUNTIME 'runtime-manifest.json'
+          $primaryHash = (Get-FileHash -LiteralPath $primaryManifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          $repeatHash = (Get-FileHash -LiteralPath $repeatManifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($primaryHash -ne $repeatHash) {
+            throw "Source runtime manifest is not reproducible: $primaryHash != $repeatHash"
+          }
+          $evidence = [ordered]@{
+            variant = '${{ matrix.variant }}'
+            primary_manifest_sha256 = $primaryHash
+            repeat_manifest_sha256 = $repeatHash
+            reproducibility_checked = $true
+          }
+          $evidencePath = Join-Path $env:RUNNER_TEMP 'source-reproducibility-evidence.json'
+          $evidence | ConvertTo-Json | Set-Content -LiteralPath $evidencePath -Encoding utf8
+          "SOURCE_REPRO_EVIDENCE=$evidencePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload reproducibility evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-source-reproducibility-${{ matrix.variant }}
+          path: ${{ env.SOURCE_REPRO_EVIDENCE }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  compare:
+    needs: [build, reproducibility]
+    if: ${{ always() && needs.build.result == 'success' && (needs.reproducibility.result == 'success' || needs.reproducibility.result == 'skipped') }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Download source-build evidence
+        uses: actions/download-artifact@v8
+        with:
+          pattern: featool-octave-runtime-win-x64-source-*
+          path: ${{ runner.temp }}\source-variants
+
+      - name: Download reproducibility evidence
+        if: ${{ inputs.verify_reproducibility }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: featool-octave-source-reproducibility-*
+          path: ${{ runner.temp }}\source-reproducibility
+
+      - name: Publish source-build comparison
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $benchmarkEnvironment = [ordered]@{
+            runner_image_os = [string]$env:ImageOS
+            runner_image_version = [string]$env:ImageVersion
+          }
+          $files = @(Get-ChildItem -LiteralPath '${{ runner.temp }}\source-variants' -Recurse -Filter source-build-evidence.json -File)
+          if ($files.Count -ne 3) { throw "Expected three source-build evidence files, found $($files.Count)" }
+          $reproducibility = @{}
+          if ('${{ inputs.verify_reproducibility }}' -eq 'true') {
+            $reproFiles = @(Get-ChildItem -LiteralPath '${{ runner.temp }}\source-reproducibility' -Recurse -Filter source-reproducibility-evidence.json -File)
+            if ($reproFiles.Count -ne 3) { throw "Expected three reproducibility evidence files, found $($reproFiles.Count)" }
+            foreach ($reproFile in $reproFiles) {
+              $repro = Get-Content -LiteralPath $reproFile.FullName -Raw | ConvertFrom-Json
+              $reproducibility[[string]$repro.variant] = $repro
+            }
+          }
+
+          function Invoke-VariantBenchmark([string]$Variant, [string]$FFTBackend, [string]$ArtifactDir) {
+            $archive = Join-Path $ArtifactDir 'featool-octave-runtime-win-x64-headless.tar.gz'
+            if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+              throw "Runtime archive is missing for $Variant`: $archive"
+            }
+            $runtime = Join-Path $env:RUNNER_TEMP "source-compare-$Variant"
+            if (Test-Path -LiteralPath $runtime) { Remove-Item -LiteralPath $runtime -Recurse -Force }
+            New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+            & tar.exe -xzf $archive -C $runtime
+            if ($LASTEXITCODE -ne 0) { throw "Could not extract comparison runtime for $Variant" }
+
+            $mingw = Join-Path $runtime 'mingw64'
+            $bin = Join-Path $mingw 'bin'
+            $octave = Join-Path $bin 'octave-cli.exe'
+            if (-not (Test-Path -LiteralPath $octave -PathType Leaf)) {
+              throw "Comparison runtime for $Variant is missing octave-cli.exe"
+            }
+
+            $oldPath = $env:PATH
+            $oldOctaveHome = $env:OCTAVE_HOME
+            $oldOctaveExecHome = $env:OCTAVE_EXEC_HOME
+            $oldOctavePath = $env:OCTAVE_PATH
+            try {
+              $systemPath = @(
+                (Join-Path $env:SystemRoot 'System32'),
+                $env:SystemRoot,
+                (Join-Path $env:SystemRoot 'System32\Wbem')
+              ) -join ';'
+              $env:PATH = "$bin;$systemPath"
+              $env:OCTAVE_HOME = $mingw
+              $env:OCTAVE_EXEC_HOME = $mingw
+              Remove-Item Env:OCTAVE_PATH -ErrorAction SilentlyContinue
+
+              1..2 | ForEach-Object {
+                & $octave --quiet --no-init-all --no-window-system --eval 'x=1+1;' *> $null
+                if ($LASTEXITCODE -ne 0) { throw "Startup warmup failed for $Variant" }
+              }
+              $samples = @()
+              1..7 | ForEach-Object {
+                $timer = [Diagnostics.Stopwatch]::StartNew()
+                & $octave --quiet --no-init-all --no-window-system --eval 'x=1+1;' *> $null
+                $timer.Stop()
+                if ($LASTEXITCODE -ne 0) { throw "Startup timing probe failed for $Variant" }
+                $samples += $timer.Elapsed.TotalMilliseconds
+              }
+              $sorted = @($samples | Sort-Object)
+              $startupMedianMs = [double]$sorted[3]
+
+              $fftSeconds = $null
+              $fftContract = 'available'
+              if ($FFTBackend -eq 'fftw') {
+                $fftOutput = @(& $octave --quiet --no-init-all --no-window-system --eval "rand('state',1); x=rand(1,2^18); tic; for i=1:20, y=fft(x); end; t=toc; assert(numel(y)==numel(x)); fprintf('FFT_BENCH_SECONDS=%.9f\n',t);" 2>&1)
+                if ($LASTEXITCODE -ne 0) { throw "FFT benchmark failed for $Variant" }
+                $fftLine = $fftOutput | Where-Object { $_ -match '^FFT_BENCH_SECONDS=' } | Select-Object -Last 1
+                if (-not $fftLine) { throw "FFT benchmark did not report timing for $Variant" }
+                $fftSeconds = [double]::Parse(($fftLine -split '=',2)[1], [Globalization.CultureInfo]::InvariantCulture)
+              } else {
+                $probe = "try, fft([1 2 3 4]); error('FEATOOL_FFTPACK_PROBE_UNEXPECTED_FFT_SUCCESS'); catch err, assert(~isempty(strfind(err.message,'support for FFTW was unavailable or disabled'))); end; disp('FFTPACK_FALLBACK_UNAVAILABLE_EXPECTED=pass');"
+                & $octave --quiet --no-init-all --no-window-system --eval $probe
+                if ($LASTEXITCODE -ne 0) { throw "Expected FFTPACK fallback-unavailable probe failed for $Variant" }
+                $fftContract = 'unavailable-in-pinned-octave-11.3.0'
+              }
+            } finally {
+              $env:PATH = $oldPath
+              if ($null -eq $oldOctaveHome) { Remove-Item Env:OCTAVE_HOME -ErrorAction SilentlyContinue } else { $env:OCTAVE_HOME = $oldOctaveHome }
+              if ($null -eq $oldOctaveExecHome) { Remove-Item Env:OCTAVE_EXEC_HOME -ErrorAction SilentlyContinue } else { $env:OCTAVE_EXEC_HOME = $oldOctaveExecHome }
+              if ($null -eq $oldOctavePath) { Remove-Item Env:OCTAVE_PATH -ErrorAction SilentlyContinue } else { $env:OCTAVE_PATH = $oldOctavePath }
+              Remove-Item -LiteralPath $runtime -Recurse -Force -ErrorAction SilentlyContinue
+            }
+
+            return [pscustomobject]@{
+              startup_median_ms = [math]::Round($startupMedianMs, 3)
+              fft_20x_2pow18_seconds = $(if ($null -eq $fftSeconds) { $null } else { [math]::Round($fftSeconds, 9) })
+              fft_contract = $fftContract
+            }
+          }
+
+          $rows = @()
+          $comparisonEnvironment = $null
+          foreach ($file in ($files | Sort-Object FullName)) {
+            $evidence = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+            $environment = [ordered]@{}
+            foreach ($field in @('runner_image_os', 'runner_image_version', 'python_version', 'zstd_version')) {
+              $value = [string]$evidence.$field
+              if ([string]::IsNullOrWhiteSpace($value)) {
+                throw "Source-build evidence for $($evidence.variant) is missing $field"
+              }
+              $environment[$field] = $value
+            }
+            if ($null -eq $comparisonEnvironment) {
+              $comparisonEnvironment = $environment
+            } else {
+              foreach ($field in $environment.Keys) {
+                if ($comparisonEnvironment[$field] -ne $environment[$field]) {
+                  throw "Source-build comparison mixes $field values: '$($comparisonEnvironment[$field])' != '$($environment[$field])'. Re-run the matrix on one hosted image/compressor revision before comparing archive sizes."
+                }
+              }
+            }
+            $reproducibilityChecked = $false
+            if ($reproducibility.ContainsKey([string]$evidence.variant)) {
+              $repro = $reproducibility[[string]$evidence.variant]
+              if (-not [bool]$repro.reproducibility_checked -or
+                  $repro.primary_manifest_sha256 -ne $evidence.runtime_manifest_sha256 -or
+                  $repro.repeat_manifest_sha256 -ne $evidence.runtime_manifest_sha256) {
+                throw "Reproducibility evidence does not match the primary manifest for $($evidence.variant)"
+              }
+              $reproducibilityChecked = $true
+            }
+            $benchmark = Invoke-VariantBenchmark $evidence.variant $evidence.fft_backend (Split-Path -Parent $file.FullName)
+            $rows += [pscustomobject][ordered]@{
+              variant = $evidence.variant
+              curl_mode = $evidence.curl_mode
+              fft_backend = $evidence.fft_backend
+              payload_files = [int]$evidence.payload_files
+              payload_bytes = [long]$evidence.payload_bytes
+              archive_gzip_bytes = [long]$evidence.archive_gzip_bytes
+              archive_zstd_bytes = [long]$evidence.archive_zstd_bytes
+              startup_median_ms = $benchmark.startup_median_ms
+              fft_20x_2pow18_seconds = $benchmark.fft_20x_2pow18_seconds
+              fft_contract = $benchmark.fft_contract
+              qualification_eligible = [bool]$evidence.qualification_eligible
+              reproducibility_checked = $reproducibilityChecked
+              benchmark_runner_image_os = $benchmarkEnvironment.runner_image_os
+              benchmark_runner_image_version = $benchmarkEnvironment.runner_image_version
+            }
+          }
+          $rows = @($rows | Sort-Object variant)
+          $summary = @(
+            '## Windows source-build comparison',
+            '',
+            'All startup and available FFT timings below were measured sequentially on this compare job runner. The fftpack-probe requests Octave 11.3''s documented --without-fftw3/--without-fftw3f fallback, but the exact pinned release source contains no bundled FFTPACK implementation for public fft/ifft and the hosted probe requires the resulting FFTW-unavailable error.',
+            "Build environment: $($comparisonEnvironment['runner_image_os']) $($comparisonEnvironment['runner_image_version']); $($comparisonEnvironment['python_version']); $($comparisonEnvironment['zstd_version'])",
+            "Benchmark environment: $($benchmarkEnvironment['runner_image_os']) $($benchmarkEnvironment['runner_image_version'])",
+            'Qualification eligibility means the artifact can enter the optional authenticated FEATool gate; it does not mean that gate ran in this workflow execution.',
+            '',
+            '| Variant | Payload MiB | gzip MiB | zstd MiB | Startup median ms | FFT benchmark s | Qualification eligibility |',
+            '| --- | ---: | ---: | ---: | ---: | ---: | --- |'
+          )
+          foreach ($row in $rows) {
+            $fftCell = if ($null -eq $row.fft_20x_2pow18_seconds) { 'unavailable' } else { '{0:N4}' -f $row.fft_20x_2pow18_seconds }
+            $qualificationCell = if ($row.qualification_eligible) { 'eligible' } else { 'ineligible: documented FFTPACK fallback unavailable' }
+            $summary += '| {0} | {1:N2} | {2:N2} | {3:N2} | {4:N1} | {5} | {6} |' -f `
+              $row.variant, ($row.payload_bytes / 1MB), ($row.archive_gzip_bytes / 1MB), `
+              ($row.archive_zstd_bytes / 1MB), $row.startup_median_ms, $fftCell, $qualificationCell
+          }
+          $summary -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          $comparison = Join-Path $env:RUNNER_TEMP 'source-build-comparison.json'
+          $rows | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $comparison -Encoding utf8
+          "SOURCE_BUILD_COMPARISON=$comparison" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload source-build comparison evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-runtime-win-x64-source-comparison
+          path: ${{ env.SOURCE_BUILD_COMPARISON }}
+          if-no-files-found: error
+          retention-days: 7
+
+  runner-setup:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: stockcurl-fftw
+            curl_mode: stock
+            fft_backend: fftw
+          - variant: schannel-fftw
+            curl_mode: schannel
+            fft_backend: fftw
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download source runtime variant
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-win-x64-source-${{ matrix.variant }}
+          path: ${{ runner.temp }}\runner-release
+
+      - name: Resolve local release URL
+        id: local-release
+        shell: pwsh
+        run: |
+          $path = (Resolve-Path -LiteralPath '${{ runner.temp }}\runner-release').Path
+          $uri = [Uri]::new($path + [IO.Path]::DirectorySeparatorChar)
+          "base-url=$($uri.AbsoluteUri.TrimEnd('/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Install source-built runner archive
+        id: setup
+        uses: ./setup-windows
+        with:
+          download-base-url: ${{ steps.local-release.outputs.base-url }}
+
+      - name: Run FEATool runtime contract through source-built shim
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expectedAsset = 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          if ('${{ steps.setup.outputs.asset }}' -ne $expectedAsset) {
+            throw "Runner setup selected '${{ steps.setup.outputs.asset }}', expected $expectedAsset"
+          }
+          $expectedShaPath = Join-Path '${{ runner.temp }}\runner-release' ($expectedAsset + '.sha256')
+          $expectedSha = ((Get-Content -LiteralPath $expectedShaPath -Raw).Trim() -split '\s+', 2)[0].ToLowerInvariant()
+          if ('${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant() -ne $expectedSha) {
+            throw 'Runner setup asset SHA-256 does not match the source-build artifact sidecar'
+          }
+          $manifest = Get-Content -LiteralPath (Join-Path '${{ steps.setup.outputs.runtime-root }}' 'runtime-manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.curl_mode -ne '${{ matrix.curl_mode }}' -or $manifest.fft_backend -ne '${{ matrix.fft_backend }}') {
+            throw 'Runner setup selected the wrong source-build variant'
+          }
+          $siteInit = Join-Path $env:RUNNER_TEMP 'hostile-site-init.m'
+          $versionInit = Join-Path $env:RUNNER_TEMP 'hostile-version-init.m'
+          "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" | Set-Content -LiteralPath $siteInit -Encoding ascii
+          "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" | Set-Content -LiteralPath $versionInit -Encoding ascii
+          $env:OCTAVE_SITE_INITFILE = $siteInit
+          $env:OCTAVE_VERSION_INITFILE = $versionInit
+          $env:FEATOOL_EXPECT_PACKAGED_MEX = '1'
+          $env:FEATOOL_CONTRACT_TEST_DIR = Join-Path $env:GITHUB_WORKSPACE 'test'
+          $contractCwd = Join-Path $env:RUNNER_TEMP 'featool-contract-cwd'
+          New-Item -ItemType Directory -Path $contractCwd -Force | Out-Null
+          Push-Location $contractCwd
+          try {
+            octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
+            if ($LASTEXITCODE -ne 0) { throw "FEATool runtime contract failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+
+  qualify:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualify_featool
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - stockcurl-fftw
+          - schannel-fftw
+    env:
+      FEATOOL_QUALIFICATION_URL: ${{ vars.FEATOOL_QUALIFICATION_URL }}
+      FEATOOL_QUALIFICATION_SHA256: ${{ vars.FEATOOL_QUALIFICATION_SHA256 }}
+      FEATOOL_QUALIFICATION_TOKEN: ${{ secrets.FEATOOL_QUALIFICATION_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require pinned FEATool qualification bundle
+        shell: pwsh
+        run: |
+          if (-not $env:FEATOOL_QUALIFICATION_URL) { throw 'Repository variable FEATOOL_QUALIFICATION_URL is required' }
+          if ($env:FEATOOL_QUALIFICATION_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Repository variable FEATOOL_QUALIFICATION_SHA256 must be a SHA-256 digest'
+          }
+
+      - name: Download source runtime variant
+        uses: actions/download-artifact@v8
+        with:
+          name: featool-octave-runtime-win-x64-source-${{ matrix.variant }}
+          path: ${{ runner.temp }}\qualified-release
+
+      - name: Resolve local release URL
+        id: local-release
+        shell: pwsh
+        run: |
+          $path = (Resolve-Path -LiteralPath '${{ runner.temp }}\qualified-release').Path
+          $uri = [Uri]::new($path + [IO.Path]::DirectorySeparatorChar)
+          "base-url=$($uri.AbsoluteUri.TrimEnd('/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Install source-built runtime archive
+        id: setup
+        uses: ./setup-windows
+        with:
+          download-base-url: ${{ steps.local-release.outputs.base-url }}
+
+      - name: Download and verify FEATool qualification bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'featool-qualification.zip'
+          $headers = @{ Accept = 'application/octet-stream' }
+          if ($env:FEATOOL_QUALIFICATION_TOKEN) { $headers.Authorization = "Bearer $env:FEATOOL_QUALIFICATION_TOKEN" }
+          Invoke-WebRequest -Uri $env:FEATOOL_QUALIFICATION_URL -Headers $headers -OutFile $archive
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:FEATOOL_QUALIFICATION_SHA256.ToLowerInvariant()) {
+            throw "FEATool qualification bundle SHA-256 mismatch: expected $env:FEATOOL_QUALIFICATION_SHA256, got $actual"
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'featool-qualification'
+          Expand-Archive -LiteralPath $archive -DestinationPath $root
+          foreach ($required in @(
+            'featool\featool.m',
+            'featool\bin\pyrt\win-x64\manifest.json',
+            'featool\bin\pyrt\win-x64\bridge.mex',
+            'test\test_smoke.m',
+            'test_runner.m'
+          )) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $required) -PathType Leaf)) {
+              throw "FEATool qualification bundle is missing $required"
+            }
+          }
+          "FEATOOL_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Run strict FEATool, MEX, Python and Tk qualification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expectedAsset = 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          if ('${{ steps.setup.outputs.asset }}' -ne $expectedAsset) {
+            throw "Qualification setup selected '${{ steps.setup.outputs.asset }}', expected $expectedAsset"
+          }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\qualify_octave_runtime_windows.ps1 `
+            -RuntimeRoot '${{ steps.setup.outputs.runtime-root }}' `
+            -FeatoolRoot $env:FEATOOL_ROOT `
+            -ValidatePackagedPyRuntime `
+            -StrictIsolation
+          if ($LASTEXITCODE -ne 0) { throw "Strict source-runtime qualification failed with exit code $LASTEXITCODE" }
+
+      - name: Record strict qualification evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtimeRoot = '${{ steps.setup.outputs.runtime-root }}'
+          $manifestPath = Join-Path $runtimeRoot 'runtime-manifest.json'
+          $installedAsset = '${{ steps.setup.outputs.asset }}'
+          $runnerArchive = Join-Path '${{ runner.temp }}\qualified-release' $installedAsset
+          if (-not (Test-Path -LiteralPath $runnerArchive -PathType Leaf)) {
+            throw "Qualified installed archive is missing: $runnerArchive"
+          }
+          $installedArchiveSha256 = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($installedArchiveSha256 -ne '${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant()) {
+            throw 'Qualified installed archive SHA-256 does not match setup-windows output'
+          }
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          $evidence = [ordered]@{
+            variant = '${{ matrix.variant }}'
+            curl_mode = [string]$manifest.curl_mode
+            fft_backend = [string]$manifest.fft_backend
+            runtime_manifest_sha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            installed_asset = $installedAsset
+            installed_asset_sha256 = '${{ steps.setup.outputs.asset-sha256 }}'.ToLowerInvariant()
+            installed_archive_sha256 = $installedArchiveSha256
+            strict_isolation = $true
+            packaged_pyruntime = $true
+            featool_qualification = 'pass'
+          }
+          $evidencePath = Join-Path $env:RUNNER_TEMP 'source-qualification-evidence.json'
+          $evidence | ConvertTo-Json | Set-Content -LiteralPath $evidencePath -Encoding utf8
+          "SOURCE_QUALIFICATION_EVIDENCE=$evidencePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Upload strict qualification evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: featool-octave-source-qualification-${{ matrix.variant }}
+          path: ${{ env.SOURCE_QUALIFICATION_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 7

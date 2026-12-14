@@ -4,6 +4,7 @@ param(
     [string]$RuntimeRoot,
     [string]$ExpectedProfile = '',
     [string]$ExpectedVersion = '11.3.0',
+    [string]$ExpectedSourceDistribution = '',
     [string]$ArchivePath = '',
     [string]$SevenZip = '7z.exe',
     [string]$Zstd = 'zstd.exe'
@@ -23,11 +24,16 @@ function Assert-RuntimeTree([string]$Root, [string]$Profile) {
     }
 
     $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    $SourceDistribution = if ($ExpectedSourceDistribution) {
+        $ExpectedSourceDistribution
+    } else {
+        "octave-$ExpectedVersion-w64"
+    }
     if ($Manifest.format_version -ne 1 -or
         $Manifest.artifact -ne 'featool-octave-runtime-win-x64' -or
         $Manifest.platform -ne 'win-x64' -or
         $Manifest.octave_version -ne $ExpectedVersion -or
-        $Manifest.source_distribution -ne "octave-$ExpectedVersion-w64") {
+        $Manifest.source_distribution -ne $SourceDistribution) {
         throw "Runtime manifest identity is invalid: $ManifestPath"
     }
     if ($Profile -and $Manifest.profile -ne $Profile) {
@@ -96,6 +102,7 @@ function Assert-RuntimeTree([string]$Root, [string]$Profile) {
         Profile = [string]$Manifest.profile
         Files = [int]$ActualFiles.Count
         Bytes = $PayloadBytes
+        ManifestSha256 = (Get-FileHash -LiteralPath $ManifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
 }
 
@@ -142,7 +149,9 @@ if ($ArchivePath) {
             throw "Archive extraction failed with exit code $LASTEXITCODE"
         }
         $ExtractedRuntime = Assert-RuntimeTree $ExtractRoot $ExpectedProfile
-        if ($ExtractedRuntime.Files -ne $Runtime.Files -or $ExtractedRuntime.Bytes -ne $Runtime.Bytes) {
+        if ($ExtractedRuntime.Files -ne $Runtime.Files -or
+            $ExtractedRuntime.Bytes -ne $Runtime.Bytes -or
+            $ExtractedRuntime.ManifestSha256 -ne $Runtime.ManifestSha256) {
             throw 'Extracted archive payload differs from the verified runtime tree'
         }
     } finally {

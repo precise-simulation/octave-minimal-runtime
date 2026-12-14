@@ -322,14 +322,46 @@ without ambient Octave/Python/Tk native fallback.
 
 ## Size floor and further reduction
 
-The remaining 125 MiB is already close to the practical floor for pruning the
-official Windows Octave binary distribution. Approximately 109 MiB is the
-54-file native `bin` closure, dominated by BLAS, `liboctave`/`liboctinterp`,
-LAPACK, HDF5, FFTW, Fortran runtime, and SuiteSparse. These files were mapped
-during the headless FEATool solve.
+The current hosted stock-distribution headless payload is approximately 90 MiB.
+Its PE import graph reaches every DLL staged in the 54-file native `bin` closure,
+so ordinary deletion of another stock DLL would prevent `octave-cli.exe` from
+loading. Further material native reductions require rebuilding Octave with
+optional dependencies disabled rather than additional binary pruning.
 
-Material reductions below this point would require a custom Octave build with
-optional dependencies disabled rather than ordinary runtime pruning.
+The repository now carries an experimental pinned Windows source-build lane in
+`.github/workflows/build-windows-source-runtime.yml`. Its baseline disables Qt,
+FLTK, OpenGL, GraphicsMagick, FreeType/fontconfig, readline, Java, documentation,
+and the unsupported native families already omitted by the stock headless
+payload. It then measures two incremental changes independently: a
+FILE/HTTP/HTTPS-only curl 8.23.0 build using Windows Schannel, followed by an
+explicit `schannel-fftpack-probe` using `--without-fftw3 --without-fftw3f` to
+request Octave's documented FFTPACK fallback. The exact pinned 11.3.0 source
+archive contains no bundled `liboctave/external/fftpack` implementation, while
+`dNDArray.cc` and `CNDArray.cc` guard the public FFT methods with `HAVE_FFTW`
+and throw when FFTW is disabled. The probe therefore records the requested
+FFTPACK backend and the unavailable public FFT contract as a rejected A/B result
+under a distinct profile. The lane records payload/archive sizes, the complete
+PE dependency graph, and
+source/build provenance for all three variants; one comparison job measures
+startup on the same hosted runner, benchmarks FFT on the two compatible FFTW
+artifacts, and verifies the documented FFTPACK fallback is unavailable in the
+pinned build. Only the FFTW archives must pass the generic runtime contract and MEX
+loader probe; manual authenticated runs use the same strict-isolation
+FEATool/Python/Tk qualifier as the stock Windows builder for those candidates and
+record the exact runtime-manifest and runner-archive hashes in qualification
+evidence.
+The source-built candidates are explicitly no-help profiles: runtime assembly
+removes `doc-cache` and `built-in-docstrings`, retaining the stock distribution
+profile as the help-enabled default while carrying the already-qualified ~2.8 MiB
+content reduction into the source-build measurements.
+An opt-in reproducibility mode rebuilds each source variant from a fresh work
+root and requires the complete runtime-manifest hash to match before the variant
+can be considered for promotion.
+
+No source-built variant becomes a release input until hosted comparison and
+repeat-build reproducibility establish its actual size/performance tradeoff and
+the authenticated FEATool qualification bundle passes against that exact
+artifact.
 
 The approximate current development-layout footprint is:
 
