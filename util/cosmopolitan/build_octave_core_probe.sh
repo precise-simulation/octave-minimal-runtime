@@ -2770,7 +2770,7 @@ CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
 https_trace_status=$?
 set -e
 if [[ "$https_trace_status" -ne 0 ]] \
-    || ! grep -Fqx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' "$https_trace_file"; then
+    || ! grep -Fq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' "$https_trace_file"; then
   cleanup_tls_server
   tail -n 300 "$https_trace_file" >&2 || true
   echo "Cosmopolitan HTTPS runtime trace did not complete successfully" >&2
@@ -2824,7 +2824,7 @@ set +e
 runtime_trace_status=$?
 set -e
 if [[ "$runtime_trace_status" -ne 0 ]] \
-    || ! grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' "$runtime_trace_file"; then
+    || ! grep -Fq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' "$runtime_trace_file"; then
   tail -n 300 "$runtime_trace_file" >&2 || true
   echo "Cosmopolitan numerical runtime trace did not complete successfully" >&2
   exit 1

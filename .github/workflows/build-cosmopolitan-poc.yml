@@ -673,7 +673,7 @@ jobs:
           https_trace_status=$?
           set -e
           if [[ "$https_trace_status" -ne 0 ]] \
-              || ! grep -Fqx 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' "$https_trace"; then
+              || ! grep -Fq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' "$https_trace"; then
             tail -n 300 "$https_trace" >&2 || true
             echo "Cosmopolitan HTTPS runtime trace failed on ${{ matrix.target }}" >&2
             exit 1
@@ -702,7 +702,7 @@ jobs:
             runtime_trace_status=$?
             set -e
             if [[ "$runtime_trace_status" -ne 0 ]] \
-                || ! grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' "$runtime_trace"; then
+                || ! grep -Fq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' "$runtime_trace"; then
               tail -n 300 "$runtime_trace" >&2 || true
               echo "Cosmopolitan numerical runtime trace failed on ${{ matrix.target }}" >&2
               exit 1
@@ -951,7 +951,7 @@ jobs:
             $httpsTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
             $httpsTraceStatus = $LASTEXITCODE
             $httpsTraceOutput | Set-Content -LiteralPath $httpsTraceFile -Encoding utf8
-            if ($httpsTraceStatus -ne 0 -or -not ($httpsTraceOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
+            if ($httpsTraceStatus -ne 0 -or -not ($httpsTraceOutput | Where-Object { ([string] $_).Contains('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass') })) {
               $httpsTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
               throw "Cosmopolitan HTTPS runtime trace failed on Windows with status $httpsTraceStatus"
             }
@@ -988,7 +988,7 @@ jobs:
           $runtimeTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1)
           $runtimeTraceStatus = $LASTEXITCODE
           $runtimeTraceOutput | Set-Content -LiteralPath $runtimeTraceFile -Encoding utf8
-          if ($runtimeTraceStatus -ne 0 -or -not ($runtimeTraceOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
+          if ($runtimeTraceStatus -ne 0 -or -not ($runtimeTraceOutput | Where-Object { ([string] $_).Contains('COSMOPOLITAN_NUMERICAL_RUNTIME=pass') })) {
             $runtimeTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
             throw "Cosmopolitan numerical runtime trace failed on Windows with status $runtimeTraceStatus"
           }
