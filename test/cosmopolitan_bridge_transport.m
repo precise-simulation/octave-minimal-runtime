@@ -16,11 +16,10 @@ function cosmopolitan_bridge_transport (mode)
            "Octave did not report its invocation path");
   endif
 
-  probe_dir = fileparts (mfilename ("fullpath"));
-  escaped_probe_dir = strrep (probe_dir, "'", "''");
-  child_eval = sprintf ( ...
-    "addpath('%s'); cosmopolitan_bridge_transport('child')", ...
-    escaped_probe_dir);
+  % The qualified APE runs with --no-init-path, so keep this probe restricted
+  % to built-ins.  popen2 inherits the parent's working directory, which is the
+  % artifact directory containing this script.
+  child_eval = "addpath(pwd); cosmopolitan_bridge_transport('child')";
   child_args = {"--quiet", "--no-history", "--no-init-file", ...
                 "--no-site-file", "--no-init-path", "--eval", child_eval};
 
@@ -72,6 +71,10 @@ function cosmopolitan_bridge_transport (mode)
     if (! child_reaped)
       error ("cosmopolitan_bridge_transport:waitpid", ...
              "probe child did not exit after EOF: %s", wait_message);
+    endif
+    if (! WIFEXITED (child_status) || WEXITSTATUS (child_status) != 0)
+      error ("cosmopolitan_bridge_transport:child_status", ...
+             "probe child did not exit normally with status 0");
     endif
   unwind_protect_cleanup
     l_safe_close (child_in);
