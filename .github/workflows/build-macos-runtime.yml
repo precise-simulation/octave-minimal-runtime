@@ -76,6 +76,11 @@ jobs:
 
     strategy:
       fail-fast: false
+      # Hosted macOS arm64 capacity is constrained enough that requesting both
+      # profiles concurrently can leave one matrix job unassigned until GitHub
+      # cancels it. Build them sequentially so the release lane needs one
+      # arm64 runner at a time.
+      max-parallel: 1
       matrix:
         profile: [headless, qt]
     env:
