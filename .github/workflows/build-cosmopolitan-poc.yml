@@ -623,6 +623,14 @@ jobs:
             --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')"
 
           tls_dir="$out/tls-probe"
+          (
+            cd "$tls_dir"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum --check --strict SHA256SUMS
+            else
+              shasum -a 256 --check SHA256SUMS
+            fi
+          )
           tls_port_file="$RUNNER_TEMP/cosmopolitan-octave-tls-${{ matrix.target }}.port"
           tls_server_log="$RUNNER_TEMP/cosmopolitan-octave-tls-${{ matrix.target }}.log"
           rm -f "$tls_port_file" "$tls_server_log"
@@ -656,6 +664,7 @@ jobs:
           run_probe "Octave curl HTTPS" "OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass" \
             --quiet --no-history --no-init-file --no-site-file --no-init-path \
             --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')"
+          forbidden_native_dependency_pattern='(^|[/\\])(lib)?(openblas|blas|cblas|lapack|lapacke|arpack|gfortran|quadmath|f2c|suitesparse(config|_config)?|amd|camd|colamd|ccolamd|umfpack|cholmod|spqr|klu|fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z(lib)?|pcre2-8|readline|ncurses(w)?|tinfo)[^/\\[:space:]]*\.(so(\.[0-9]+)*|dylib|dll)'
           https_trace="$RUNNER_TEMP/cosmopolitan-octave-https-${{ matrix.target }}.trace"
           set +e
           "$ape" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
@@ -669,10 +678,8 @@ jobs:
             echo "Cosmopolitan HTTPS runtime trace failed on ${{ matrix.target }}" >&2
             exit 1
           fi
-          if grep -Eai \
-              '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
-              "$https_trace"; then
-            echo "Cosmopolitan HTTPS trace referenced an external optional native library on ${{ matrix.target }}" >&2
+          if grep -Eai "$forbidden_native_dependency_pattern" "$https_trace"; then
+            echo "Cosmopolitan HTTPS trace referenced an external bundled native dependency on ${{ matrix.target }}" >&2
             exit 1
           fi
           printf '%s\n' "OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass target=${{ matrix.target }}"
@@ -700,10 +707,8 @@ jobs:
               echo "Cosmopolitan numerical runtime trace failed on ${{ matrix.target }}" >&2
               exit 1
             fi
-            if grep -Eai \
-                '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
-                "$runtime_trace"; then
-              echo "Cosmopolitan runtime trace referenced an external optional native library on ${{ matrix.target }}" >&2
+            if grep -Eai "$forbidden_native_dependency_pattern" "$runtime_trace"; then
+              echo "Cosmopolitan runtime trace referenced an external bundled native dependency on ${{ matrix.target }}" >&2
               exit 1
             fi
             printf '%s\n' "OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass target=${{ matrix.target }}"
@@ -826,48 +831,81 @@ jobs:
           $env:OCTAVE_PATH = ''
 
           $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(1+1)' 2>&1)
+          $outputStatus = $LASTEXITCODE
           $output | ForEach-Object { Write-Host $_ }
-          if (-not ($output | Where-Object { ([string] $_).Trim() -eq '2' })) {
-            throw "Unexpected Octave core output: $($output -join ' | ')"
+          if ($outputStatus -ne 0 -or -not ($output | Where-Object { ([string] $_).Trim() -eq '2' })) {
+            throw "Unexpected Octave core result (status $outputStatus): $($output -join ' | ')"
           }
 
           $blasOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)
+          $blasStatus = $LASTEXITCODE
           $blasOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($blasOutput | Where-Object { ([string] $_).Trim() -eq '19' })) {
-            throw "Unexpected Octave BLAS output: $($blasOutput -join ' | ')"
+          if ($blasStatus -ne 0 -or -not ($blasOutput | Where-Object { ([string] $_).Trim() -eq '19' })) {
+            throw "Unexpected Octave BLAS result (status $blasStatus): $($blasOutput -join ' | ')"
           }
 
           $f2cOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)
+          $f2cStatus = $LASTEXITCODE
           $f2cOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($f2cOutput | Where-Object { ([string] $_).Trim() -eq '1' })) {
-            throw "Unexpected Octave bundled-Fortran output: $($f2cOutput -join ' | ')"
+          if ($f2cStatus -ne 0 -or -not ($f2cOutput | Where-Object { ([string] $_).Trim() -eq '1' })) {
+            throw "Unexpected Octave bundled-Fortran result (status $f2cStatus): $($f2cOutput -join ' | ')"
           }
 
           $fftwOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); if (norm(f-expected,Inf)>=1e-12); error('FFTW double probe failed'); endif; fs=fft(single([1,2,3,4])); if (norm(double(fs)-expected,Inf)>=1e-5); error('FFTW single probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass')" 2>&1)
+          $fftwStatus = $LASTEXITCODE
           $fftwOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($fftwOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass' })) {
-            throw "Unexpected Octave FFTW output: $($fftwOutput -join ' | ')"
+          if ($fftwStatus -ne 0 -or -not ($fftwOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass' })) {
+            throw "Unexpected Octave FFTW result (status $fftwStatus): $($fftwOutput -join ' | ')"
           }
 
           $hdf5Output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "fn=[tempname() '.h5']; q=[8,1,6;3,5,7;4,9,2]; save('-hdf5',fn,'q'); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error('HDF5 roundtrip probe failed'); endif; unlink(fn); disp('OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass')" 2>&1)
+          $hdf5Status = $LASTEXITCODE
           $hdf5Output | ForEach-Object { Write-Host $_ }
-          if (-not ($hdf5Output | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass' })) {
-            throw "Unexpected Octave HDF5 output: $($hdf5Output -join ' | ')"
+          if ($hdf5Status -ne 0 -or -not ($hdf5Output | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass' })) {
+            throw "Unexpected Octave HDF5 result (status $hdf5Status): $($hdf5Output -join ' | ')"
           }
 
           $qhullOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p,'Qt Qbb Qc Qz'); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')" 2>&1)
+          $qhullStatus = $LASTEXITCODE
           $qhullOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($qhullOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass' })) {
-            throw "Unexpected Octave Qhull output: $($qhullOutput -join ' | ')"
+          if ($qhullStatus -ne 0 -or -not ($qhullOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass' })) {
+            throw "Unexpected Octave Qhull result (status $qhullStatus): $($qhullOutput -join ' | ')"
           }
 
           $curlFileOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')" 2>&1)
+          $curlFileStatus = $LASTEXITCODE
           $curlFileOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($curlFileOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass' })) {
-            throw "Unexpected Octave curl file URL output: $($curlFileOutput -join ' | ')"
+          if ($curlFileStatus -ne 0 -or -not ($curlFileOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass' })) {
+            throw "Unexpected Octave curl file URL result (status $curlFileStatus): $($curlFileOutput -join ' | ')"
           }
 
           $tlsDir = Join-Path $out 'tls-probe'
+          $tlsChecksumFile = Join-Path $tlsDir 'SHA256SUMS'
+          $tlsExpectedNames = @('ca.crt', 'server.crt', 'server.key', 'https_server.py')
+          $tlsChecksums = @{}
+          foreach ($line in Get-Content -LiteralPath $tlsChecksumFile) {
+            if ($line -notmatch '^([0-9a-fA-F]{64})  (ca[.]crt|server[.]crt|server[.]key|https_server[.]py)$') {
+              throw "Unexpected TLS fixture checksum entry: $line"
+            }
+            $tlsName = $Matches[2]
+            if ($tlsChecksums.ContainsKey($tlsName)) {
+              throw "Duplicate TLS fixture checksum entry: $tlsName"
+            }
+            $tlsChecksums[$tlsName] = $Matches[1].ToLowerInvariant()
+          }
+          if ($tlsChecksums.Count -ne $tlsExpectedNames.Count) {
+            throw "TLS fixture checksum manifest contained $($tlsChecksums.Count) entries, expected $($tlsExpectedNames.Count)"
+          }
+          foreach ($tlsName in $tlsExpectedNames) {
+            if (-not $tlsChecksums.ContainsKey($tlsName)) {
+              throw "TLS fixture checksum manifest is missing $tlsName"
+            }
+            $tlsActual = (Get-FileHash -LiteralPath (Join-Path $tlsDir $tlsName) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($tlsActual -ne $tlsChecksums[$tlsName]) {
+              throw "TLS fixture SHA-256 mismatch for $($tlsName): expected $($tlsChecksums[$tlsName]), got $tlsActual"
+            }
+          }
+          $forbiddenNativeDependency = '(?i)(^|[/\\])(?:lib)?(?:openblas|blas|cblas|lapack|lapacke|arpack|gfortran|quadmath|f2c|suitesparse(?:config|_config)?|amd|camd|colamd|ccolamd|umfpack|cholmod|spqr|klu|fftw3f?|hdf5|qhull(?:_r)?|curl|ssl|crypto|z(?:lib)?|pcre2-8|readline|ncurses(?:w)?|tinfo)[^/\\\s]*[.](?:so(?:[.][0-9]+)*|dylib|dll)'
           $tlsPortFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-tls-windows.port'
           $tlsServerLog = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-tls-windows.log'
           $tlsServerOut = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-tls-windows.out'
@@ -903,22 +941,24 @@ jobs:
             $tlsPort = (Get-Content -LiteralPath $tlsPortFile -Raw).Trim()
             $env:CURLOPT_CAINFO = $caCert.Replace('\', '/')
             $httpsOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
+            $httpsStatus = $LASTEXITCODE
             $httpsOutput | ForEach-Object { Write-Host $_ }
-            if (-not ($httpsOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
-              throw "Unexpected Octave curl HTTPS output: $($httpsOutput -join ' | ')"
+            if ($httpsStatus -ne 0 -or -not ($httpsOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
+              throw "Unexpected Octave curl HTTPS result (status $httpsStatus): $($httpsOutput -join ' | ')"
             }
 
             $httpsTraceFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-https-windows.trace'
             $httpsTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
+            $httpsTraceStatus = $LASTEXITCODE
             $httpsTraceOutput | Set-Content -LiteralPath $httpsTraceFile -Encoding utf8
-            if (-not ($httpsTraceOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
+            if ($httpsTraceStatus -ne 0 -or -not ($httpsTraceOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
               $httpsTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
-              throw 'Cosmopolitan HTTPS runtime trace failed on Windows'
+              throw "Cosmopolitan HTTPS runtime trace failed on Windows with status $httpsTraceStatus"
             }
-            $httpsNativeDependencyMatches = @($httpsTraceOutput | Where-Object { ([string] $_) -match '(?i)(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\\s]*\.dll)' })
+            $httpsNativeDependencyMatches = @($httpsTraceOutput | Where-Object { ([string] $_) -match $forbiddenNativeDependency })
             if ($httpsNativeDependencyMatches.Count -gt 0) {
               $httpsNativeDependencyMatches | ForEach-Object { Write-Host $_ }
-              throw 'Cosmopolitan HTTPS trace referenced an external optional native library on Windows'
+              throw 'Cosmopolitan HTTPS trace referenced an external bundled native dependency on Windows'
             }
             Write-Host 'OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass target=windows'
           }
@@ -931,41 +971,45 @@ jobs:
 
           Set-Location -LiteralPath $out
           $scriptOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path 'octave-m-script-probe.m' 2>&1)
+          $scriptStatus = $LASTEXITCODE
           $scriptOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($scriptOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_M_SCRIPT=pass' })) {
-            throw "Unexpected Octave .m script output: $($scriptOutput -join ' | ')"
+          if ($scriptStatus -ne 0 -or -not ($scriptOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_M_SCRIPT=pass' })) {
+            throw "Unexpected Octave .m script result (status $scriptStatus): $($scriptOutput -join ' | ')"
           }
 
           $numericalParityOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1)
+          $numericalParityStatus = $LASTEXITCODE
           $numericalParityOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($numericalParityOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
-            throw "Unexpected Octave numerical parity output: $($numericalParityOutput -join ' | ')"
+          if ($numericalParityStatus -ne 0 -or -not ($numericalParityOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
+            throw "Unexpected Octave numerical parity result (status $numericalParityStatus): $($numericalParityOutput -join ' | ')"
           }
 
           $runtimeTraceFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-runtime-windows.trace'
           $runtimeTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1)
+          $runtimeTraceStatus = $LASTEXITCODE
           $runtimeTraceOutput | Set-Content -LiteralPath $runtimeTraceFile -Encoding utf8
-          if (-not ($runtimeTraceOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
+          if ($runtimeTraceStatus -ne 0 -or -not ($runtimeTraceOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
             $runtimeTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
-            throw 'Cosmopolitan numerical runtime trace failed on Windows'
+            throw "Cosmopolitan numerical runtime trace failed on Windows with status $runtimeTraceStatus"
           }
-          $forbiddenNativeDependency = '(?i)(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\\s]*\.dll)'
           $nativeDependencyMatches = @($runtimeTraceOutput | Where-Object { ([string] $_) -match $forbiddenNativeDependency })
           if ($nativeDependencyMatches.Count -gt 0) {
             $nativeDependencyMatches | ForEach-Object { Write-Host $_ }
-            throw 'Cosmopolitan runtime trace referenced an external optional native library on Windows'
+            throw 'Cosmopolitan runtime trace referenced an external bundled native dependency on Windows'
           }
           Write-Host 'OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass target=windows'
 
           $contractOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); featool_runtime_contract('cosmopolitan-reduced')" 2>&1)
+          $contractStatus = $LASTEXITCODE
           $contractOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($contractOutput | Where-Object { ([string] $_).Trim() -eq 'FEATOOL_RUNTIME_CONTRACT=pass' })) {
-            throw "Unexpected reduced runtime contract output: $($contractOutput -join ' | ')"
+          if ($contractStatus -ne 0 -or -not ($contractOutput | Where-Object { ([string] $_).Trim() -eq 'FEATOOL_RUNTIME_CONTRACT=pass' })) {
+            throw "Unexpected reduced runtime contract result (status $contractStatus): $($contractOutput -join ' | ')"
           }
 
           $staticDldOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path 'octave-static-dld-probe.m' 2>&1)
+          $staticDldStatus = $LASTEXITCODE
           $staticDldOutput | ForEach-Object { Write-Host $_ }
-          if (-not ($staticDldOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_STATIC_DLD:gzip=pass' })) {
-            throw "Unexpected static DLD probe output: $($staticDldOutput -join ' | ')"
+          if ($staticDldStatus -ne 0 -or -not ($staticDldOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_STATIC_DLD:gzip=pass' })) {
+            throw "Unexpected static DLD probe result (status $staticDldStatus): $($staticDldOutput -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"

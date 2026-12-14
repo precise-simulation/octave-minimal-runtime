@@ -536,9 +536,14 @@ if [[ ! -f "$hdf5_library" || ! -f "$hdf5_prefix/include/hdf5.h" ]]; then
   echo "HDF5 static integration payload was not produced" >&2
   exit 1
 fi
-if nm -u "$hdf5_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >/dev/null; then
+hdf5_undefined_symbols="$evidence_dir/hdf5-undefined-symbols.txt"
+if ! nm -u "$hdf5_library" > "$hdf5_undefined_symbols"; then
+  echo "unable to inspect HDF5 static archive undefined symbols" >&2
+  exit 1
+fi
+if grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' "$hdf5_undefined_symbols" >/dev/null; then
   echo "HDF5 static archive unexpectedly retains dynamic-loader references" >&2
-  nm -u "$hdf5_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
+  grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' "$hdf5_undefined_symbols" >&2
   exit 1
 fi
 hdf5_smoke_source="$work_dir/hdf5-runtime-smoke.c"
@@ -696,11 +701,14 @@ if [[ ! -f "$openssl_ssl_library" || ! -f "$openssl_crypto_library" \
   echo "OpenSSL static integration payload was not produced" >&2
   exit 1
 fi
-if nm -u "$openssl_ssl_library" "$openssl_crypto_library" \
-    | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >/dev/null; then
+openssl_undefined_symbols="$evidence_dir/openssl-undefined-symbols.txt"
+if ! nm -u "$openssl_ssl_library" "$openssl_crypto_library" > "$openssl_undefined_symbols"; then
+  echo "unable to inspect OpenSSL static archive undefined symbols" >&2
+  exit 1
+fi
+if grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' "$openssl_undefined_symbols" >/dev/null; then
   echo "OpenSSL static archives unexpectedly retain dynamic-loader references" >&2
-  nm -u "$openssl_ssl_library" "$openssl_crypto_library" \
-    | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
+  grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' "$openssl_undefined_symbols" >&2
   exit 1
 fi
 
@@ -780,9 +788,14 @@ if [[ ! -f "$curl_library" || ! -f "$curl_prefix/include/curl/curl.h" ]]; then
   echo "curl static integration payload was not produced" >&2
   exit 1
 fi
-if nm -u "$curl_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >/dev/null; then
+curl_undefined_symbols="$evidence_dir/curl-undefined-symbols.txt"
+if ! nm -u "$curl_library" > "$curl_undefined_symbols"; then
+  echo "unable to inspect curl static archive undefined symbols" >&2
+  exit 1
+fi
+if grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' "$curl_undefined_symbols" >/dev/null; then
   echo "curl static archive unexpectedly retains dynamic-loader references" >&2
-  nm -u "$curl_library" | grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' >&2
+  grep -E '[[:space:]](dlopen|dlsym|dlclose|dlerror)$' "$curl_undefined_symbols" >&2
   exit 1
 fi
 
@@ -2747,6 +2760,7 @@ if [[ "$https_status" -ne 0 ]] \
 fi
 
 https_trace_file="$evidence_dir/octave-linux-https-runtime-trace.txt"
+forbidden_native_dependency_pattern='(^|[/\\])(lib)?(openblas|blas|cblas|lapack|lapacke|arpack|gfortran|quadmath|f2c|suitesparse(config|_config)?|amd|camd|colamd|ccolamd|umfpack|cholmod|spqr|klu|fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z(lib)?|pcre2-8|readline|ncurses(w)?|tinfo)[^/\\[:space:]]*\.(so(\.[0-9]+)*|dylib|dll)'
 set +e
 CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -2763,11 +2777,11 @@ if [[ "$https_trace_status" -ne 0 ]] \
   exit 1
 fi
 if grep -Eai \
-    '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
+    "$forbidden_native_dependency_pattern" \
     "$https_trace_file" > "$evidence_dir/octave-linux-https-runtime-trace-native-deps.txt"; then
   cleanup_tls_server
   cat "$evidence_dir/octave-linux-https-runtime-trace-native-deps.txt" >&2
-  echo "Cosmopolitan HTTPS trace referenced an external optional native library" >&2
+  echo "Cosmopolitan HTTPS trace referenced an external bundled native dependency" >&2
   exit 1
 fi
 cleanup_tls_server
@@ -2816,10 +2830,10 @@ if [[ "$runtime_trace_status" -ne 0 ]] \
   exit 1
 fi
 if grep -Eai \
-    '(lib(fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z)\.(so([.][0-9]+)*|dylib)|(^|[/\\])(fftw3f?|hdf5|qhull(_r)?|libcurl|curl|libssl|libcrypto|zlib)[^/\\[:space:]]*\.dll)' \
+    "$forbidden_native_dependency_pattern" \
     "$runtime_trace_file" > "$evidence_dir/octave-linux-runtime-trace-native-deps.txt"; then
   cat "$evidence_dir/octave-linux-runtime-trace-native-deps.txt" >&2
-  echo "Cosmopolitan runtime trace referenced an external optional native library" >&2
+  echo "Cosmopolitan runtime trace referenced an external bundled native dependency" >&2
   exit 1
 fi
 printf 'OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass\n' \
