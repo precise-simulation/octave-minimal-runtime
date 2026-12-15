@@ -81,8 +81,9 @@ sha256sum "$ape_executable" > "$ape_executable.sha256"
 } > "$evidence_dir/hello-build.txt"
 
 file "$ape_executable" > "$evidence_dir/hello-file.txt"
-if [[ "$COSMO_ARCH" == aarch64 && -e "$toolchain_dir/bin/ape.elf" ]]; then
-  file "$toolchain_dir/bin/ape.elf" >> "$evidence_dir/hello-file.txt"
+if [[ "$COSMO_ARCH" == aarch64 ]]; then
+  find "$toolchain_dir/bin" -maxdepth 1 -type f -name 'ape*' -print \
+    > "$evidence_dir/ape-loader-files.txt"
 fi
 printf '%s\n' "$linux_output" > "$evidence_dir/linux-run.txt"
 

@@ -153,7 +153,7 @@ jobs:
             ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com
             ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com.sha256
             ${{ runner.temp }}/cosmopolitan-poc-aarch64/evidence/**
-            ${{ runner.temp }}/cosmopolitan-poc-aarch64/cosmocc/bin/ape-m1.c
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/cosmocc/bin/ape*
           if-no-files-found: error
           retention-days: 7
 
@@ -177,11 +177,12 @@ jobs:
           root="$RUNNER_TEMP/cosmopolitan-poc-aarch64"
           ape="$root/out/hello-aarch64.com"
           checksum_file="$ape.sha256"
-          loader_source="$root/cosmocc/bin/ape-m1.c"
+          loader_source="$(find "$root/cosmocc/bin" -maxdepth 1 -type f -name 'ape*.c' -print -quit)"
           loader="$root/ape"
           expected="$(awk '{print $1}' "$checksum_file")"
           actual="$(shasum -a 256 "$ape" | awk '{print $1}')"
           test "$actual" = "$expected"
+          test -n "$loader_source"
           test -f "$loader_source"
           cc -O2 -o "$loader" "$loader_source"
           chmod +x "$ape"
@@ -326,6 +327,103 @@ jobs:
             throw "Unexpected f2c probe output: $($output -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
+
+  openblas-aarch64-probe:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run AArch64 OpenBLAS and SuiteSparse probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          work="$RUNNER_TEMP/cosmopolitan-openblas-aarch64"
+          bash util/cosmopolitan/build_openblas_probe.sh "$work"
+          bash util/cosmopolitan/build_suitesparse_probe.sh "$work"
+
+      - name: Upload AArch64 OpenBLAS and SuiteSparse products
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: |
+            ${{ runner.temp }}/cosmopolitan-openblas-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-openblas-aarch64/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  f2c-aarch64-probe:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run AArch64 f2c probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          bash util/cosmopolitan/build_f2c_probe.sh "$RUNNER_TEMP/cosmopolitan-f2c-aarch64"
+
+      - name: Upload AArch64 f2c products
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: |
+            ${{ runner.temp }}/cosmopolitan-f2c-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-f2c-aarch64/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  arpack-aarch64-probe:
+    needs:
+      - openblas-aarch64-probe
+      - f2c-aarch64-probe
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download AArch64 OpenBLAS and SuiteSparse products
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-arpack-aarch64-inputs/openblas
+
+      - name: Download AArch64 f2c products
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-arpack-aarch64-inputs/f2c
+
+      - name: Build and run AArch64 ARPACK probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-arpack-aarch64-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-arpack-aarch64-inputs/f2c/out/integration"
+          bash util/cosmopolitan/build_arpack_probe.sh "$RUNNER_TEMP/cosmopolitan-arpack-aarch64"
+
+      - name: Upload AArch64 ARPACK product
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-arpack
+          path: |
+            ${{ runner.temp }}/cosmopolitan-arpack-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-arpack-aarch64/evidence/**
+          if-no-files-found: error
+          retention-days: 7
 
   arpack-probe:
     needs:

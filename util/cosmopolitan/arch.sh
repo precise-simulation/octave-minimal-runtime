@@ -35,9 +35,21 @@ cosmo_run_ape ()
   shift 2
 
   if [[ "$COSMO_ARCH" == aarch64 && "$(uname -s)" == Linux ]]; then
-    local loader="${COSMO_APE_LOADER:-$toolchain_dir/bin/ape.elf}"
+    local loader="${COSMO_APE_LOADER:-}"
+    if [[ -z "$loader" ]]; then
+      for candidate in \
+          "$toolchain_dir/bin/ape-aarch64.elf" \
+          "$toolchain_dir/bin/ape-arm64.elf" \
+          "$toolchain_dir/bin/ape.elf"; do
+        if [[ -x "$candidate" ]]; then
+          loader="$candidate"
+          break
+        fi
+      done
+    fi
     if [[ ! -x "$loader" ]]; then
-      echo "expected Cosmopolitan APE loader is missing: $loader" >&2
+      echo "expected Cosmopolitan AArch64 APE loader is missing under $toolchain_dir/bin" >&2
+      find "$toolchain_dir/bin" -maxdepth 1 -type f -name 'ape*' -print >&2 || true
       return 1
     fi
     "$loader" "$ape" "$@"
