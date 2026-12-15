@@ -139,8 +139,7 @@ blas_ape="$output_dir/openblas-blas-probe.com"
   -DNO_SYSV_IPC -DNO_NUMA_SYSCALLS -DNO_AFFINITY -DNO_WARMUP \
   "$script_dir/openblas_blas_probe.c" "$openblas_library" -lm \
   -o "$blas_linked"
-"$objcopy" -S -O binary "$blas_linked" "$blas_ape"
-chmod +x "$blas_ape"
+cosmo_emit_image "$objcopy" "$blas_linked" "$blas_ape"
 
 blas_output="$(cosmo_run_ape "$toolchain_dir" "$blas_ape")"
 printf '%s\n' "$blas_output"
@@ -160,8 +159,7 @@ lapack_linked="$work_dir/openblas-lapack-probe.dbg"
 lapack_ape="$output_dir/openblas-lapack-probe.com"
 "$compiler" -Os -mtiny "$script_dir/openblas_lapack_probe.c" \
   "$openblas_library" -lm -o "$lapack_linked"
-"$objcopy" -S -O binary "$lapack_linked" "$lapack_ape"
-chmod +x "$lapack_ape"
+cosmo_emit_image "$objcopy" "$lapack_linked" "$lapack_ape"
 lapack_output="$(cosmo_run_ape "$toolchain_dir" "$lapack_ape")"
 printf '%s\n' "$lapack_output"
 if [[ "$lapack_output" != "COSMOPOLITAN_OPENBLAS_LAPACK=pass" ]]; then

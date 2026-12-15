@@ -132,8 +132,7 @@ ape_executable="$output_dir/umfpack-probe.com"
   "$umfpack_library" "$amd_library" "$config_library" "$openblas_library" \
   -Wl,--end-group -lm \
   -o "$linked_executable"
-"$objcopy" -S -O binary "$linked_executable" "$ape_executable"
-chmod +x "$ape_executable"
+cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
 
 linux_output="$(cosmo_run_ape "$toolchain_dir" "$ape_executable")"
 printf '%s\n' "$linux_output"

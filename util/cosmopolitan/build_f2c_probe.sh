@@ -163,8 +163,7 @@ linked_executable="$work_dir/f2c-probe.dbg"
 ape_executable="$output_dir/f2c-probe.com"
 "$compiler" -Os -mtiny "$script_dir/f2c_probe.c" "$fortran_object" \
   "$target_prefix/lib/libf2c.a" -lm -o "$linked_executable"
-"$objcopy" -S -O binary "$linked_executable" "$ape_executable"
-chmod +x "$ape_executable"
+cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
 
 linux_output="$(cosmo_run_ape "$toolchain_dir" "$ape_executable")"
 printf '%s\n' "$linux_output"

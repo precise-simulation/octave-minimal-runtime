@@ -28,6 +28,20 @@ case "$COSMO_ARCH" in
 esac
 readonly -a COSMO_FFTW_CONFIGURE_ARGS
 
+cosmo_emit_image ()
+{
+  local objcopy="$1"
+  local linked="$2"
+  local output="$3"
+
+  if [[ "$COSMO_ARCH" == aarch64 ]]; then
+    "$objcopy" -S "$linked" "$output"
+  else
+    "$objcopy" -S -O binary "$linked" "$output"
+  fi
+  chmod +x "$output"
+}
+
 cosmo_run_ape ()
 {
   local toolchain_dir="$1"

@@ -53,8 +53,7 @@ export LC_ALL=C
 export SOURCE_DATE_EPOCH=0
 
 "$compiler" -Os -mtiny -U__DATE__ -U__TIME__ -o "$linked_executable" "$source_file"
-"$objcopy" -S -O binary "$linked_executable" "$ape_executable"
-chmod +x "$ape_executable"
+cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
 
 linux_output="$(cosmo_run_ape "$toolchain_dir" "$ape_executable")"
 printf '%s\n' "$linux_output"
