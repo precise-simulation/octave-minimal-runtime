@@ -46,6 +46,19 @@ recursive directories, groups native-library families, and records gzip/zstd
 archive sizes. These reports are build evidence rather than public release
 assets; they provide a consistent baseline for subsequent minimization work.
 
+The Linux workflow has manual-only `dependency_experiment` choices for the two
+largest remaining closure candidates: `linear-algebra` builds pinned OpenBLAS,
+SuiteSparse, and ARPACK as one private family. Its OpenBLAS build keeps the generic
+common-code target and the built-in Prescott fallback, with only the Sandy Bridge,
+Haswell, Zen, and Skylake-X optimized dispatch families. The `hdf5` experiment
+builds pinned zlib and HDF5. The default is `none`,
+including release, push, pull-request, and reusable workflow builds. Experiment
+runs still execute the normal numerical, HDF5, curl, relocation, ABI,
+runner-setup, and packaged-MEX contract checks; additional manifest assertions
+reject fallback to the system dependency family. The emitted size report and
+experiment evidence are intended for A/B qualification before any candidate is
+promoted into the production Linux path.
+
 ## GitHub Actions
 
 `.github/workflows/build-windows-runtime.yml` is the canonical build and runs

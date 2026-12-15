@@ -10,7 +10,8 @@ Usage: build_octave_runtime_linux.sh \
   --source-dir DIR --build-dir DIR --destination DIR \
   --source-archive NAME --source-sha256 SHA256 \
   --build-image IMAGE --glibc-baseline VERSION \
-  [--dependency-prefix DIR] [--curl-prefix DIR] [--python COMMAND] \
+  [--dependency-prefix DIR] [--curl-prefix DIR] \
+  [--linear-algebra-prefix DIR] [--hdf5-prefix DIR] [--python COMMAND] \
   [--expected-build-glibc VERSION] [--expected-gcc-major N] \
   [--jobs N] [--graphics-support] [--validate]
 
@@ -29,6 +30,8 @@ build_image=""
 glibc_baseline=""
 dependency_prefix=""
 curl_prefix=""
+linear_algebra_prefix=""
+hdf5_prefix=""
 python_command="python3"
 expected_build_glibc=""
 expected_gcc_major=""
@@ -47,6 +50,8 @@ while [[ $# -gt 0 ]]; do
     --glibc-baseline) glibc_baseline="$2"; shift 2 ;;
     --dependency-prefix) dependency_prefix="$2"; shift 2 ;;
     --curl-prefix) curl_prefix="$2"; shift 2 ;;
+    --linear-algebra-prefix) linear_algebra_prefix="$2"; shift 2 ;;
+    --hdf5-prefix) hdf5_prefix="$2"; shift 2 ;;
     --python) python_command="$2"; shift 2 ;;
     --expected-build-glibc) expected_build_glibc="$2"; shift 2 ;;
     --expected-gcc-major) expected_gcc_major="$2"; shift 2 ;;
@@ -104,13 +109,13 @@ if [[ -n "$dependency_prefix" ]]; then
     printf 'error: dependency prefix library directories are missing: %s\n' "$dependency_prefix" >&2
     exit 1
   fi
+  if [[ -n "$curl_prefix" || -n "$linear_algebra_prefix" || -n "$hdf5_prefix" ]]; then
+    printf 'error: --dependency-prefix cannot be combined with auxiliary dependency prefixes\n' >&2
+    exit 2
+  fi
 fi
 if [[ -n "$curl_prefix" ]]; then
   curl_prefix="$(realpath "$curl_prefix")"
-  if [[ -n "$dependency_prefix" ]]; then
-    printf 'error: --curl-prefix cannot be combined with --dependency-prefix\n' >&2
-    exit 2
-  fi
   if [[ ! -f "$curl_prefix/include/curl/curl.h" ]]; then
     printf 'error: curl prefix header is missing: %s/include/curl/curl.h\n' "$curl_prefix" >&2
     exit 1
@@ -121,6 +126,27 @@ if [[ -n "$curl_prefix" ]]; then
   fi
   if [[ ! -d "$curl_prefix/lib" ]] && [[ ! -d "$curl_prefix/lib64" ]]; then
     printf 'error: curl prefix library directories are missing: %s\n' "$curl_prefix" >&2
+    exit 1
+  fi
+fi
+if [[ -n "$linear_algebra_prefix" ]]; then
+  linear_algebra_prefix="$(realpath "$linear_algebra_prefix")"
+  if [[ ! -f "$linear_algebra_prefix/include/openblas_config.h" ]] ||
+     [[ ! -f "$linear_algebra_prefix/include/suitesparse/umfpack.h" ]]; then
+    printf 'error: linear-algebra prefix headers are incomplete: %s\n' "$linear_algebra_prefix" >&2
+    exit 1
+  fi
+  if [[ ! -f "$linear_algebra_prefix/lib/libopenblas.so" ]] ||
+     [[ ! -f "$linear_algebra_prefix/lib/libarpack.so" ]] ||
+     [[ ! -f "$linear_algebra_prefix/lib/libumfpack.so" ]]; then
+    printf 'error: linear-algebra prefix shared libraries are incomplete: %s/lib\n' "$linear_algebra_prefix" >&2
+    exit 1
+  fi
+fi
+if [[ -n "$hdf5_prefix" ]]; then
+  hdf5_prefix="$(realpath "$hdf5_prefix")"
+  if [[ ! -f "$hdf5_prefix/include/hdf5.h" ]] || [[ ! -f "$hdf5_prefix/lib/libhdf5.so" ]]; then
+    printf 'error: HDF5 prefix is incomplete: %s\n' "$hdf5_prefix" >&2
     exit 1
   fi
 fi
@@ -231,8 +257,37 @@ if [[ -n "$dependency_prefix" ]]; then
   export BLAS_LIBS="-lopenblas"
   export LAPACK_LIBS="-lopenblas"
 else
-  export CPPFLAGS="${CPPFLAGS:-} -I/usr/include/hdf5/serial -I/usr/include/suitesparse"
-  export LDFLAGS="${LDFLAGS:-} -L/usr/lib/x86_64-linux-gnu/hdf5/serial"
+  auxiliary_cppflags=""
+  auxiliary_ldflags=""
+  if [[ -n "$linear_algebra_prefix" ]]; then
+    linear_ldflags="-L$linear_algebra_prefix/lib -Wl,-rpath-link,$linear_algebra_prefix/lib"
+    auxiliary_cppflags="$auxiliary_cppflags -I$linear_algebra_prefix/include -I$linear_algebra_prefix/include/suitesparse"
+    auxiliary_ldflags="$auxiliary_ldflags $linear_ldflags"
+    export BLAS_LIBS="$linear_ldflags -lopenblas"
+    export LAPACK_LIBS="$BLAS_LIBS"
+    export LD_LIBRARY_PATH="$linear_algebra_prefix/lib:${LD_LIBRARY_PATH:-}"
+  fi
+  if [[ -n "$hdf5_prefix" ]]; then
+    hdf5_ldflags="-L$hdf5_prefix/lib -Wl,-rpath-link,$hdf5_prefix/lib"
+    auxiliary_cppflags="$auxiliary_cppflags -I$hdf5_prefix/include"
+    auxiliary_ldflags="$auxiliary_ldflags $hdf5_ldflags"
+    export HDF5_CPPFLAGS="-I$hdf5_prefix/include"
+    export HDF5_LDFLAGS="$hdf5_ldflags"
+    export HDF5_LIBS="-lhdf5"
+    export LD_LIBRARY_PATH="$hdf5_prefix/lib:${LD_LIBRARY_PATH:-}"
+  fi
+  base_cppflags="${CPPFLAGS:-} -I/usr/include/hdf5/serial -I/usr/include/suitesparse"
+  base_ldflags="${LDFLAGS:-} -L/usr/lib/x86_64-linux-gnu/hdf5/serial"
+  if [[ -n "$auxiliary_cppflags" ]]; then
+    export CPPFLAGS="${auxiliary_cppflags# } $base_cppflags"
+  else
+    export CPPFLAGS="$base_cppflags"
+  fi
+  if [[ -n "$auxiliary_ldflags" ]]; then
+    export LDFLAGS="${auxiliary_ldflags# } $base_ldflags"
+  else
+    export LDFLAGS="$base_ldflags"
+  fi
   if [[ -n "$curl_prefix" ]]; then
     curl_pc_source=""
     for candidate in \
@@ -259,7 +314,20 @@ else
     # Shadow only libcurl.pc while leaving all other dependency metadata on the
     # Ubuntu system search path.
     unset PKG_CONFIG_LIBDIR
-    export PKG_CONFIG_PATH="$curl_pkgconfig_dir"
+    if [[ -n "$linear_algebra_prefix" ]]; then
+      linear_pkgconfig_path=""
+      for candidate in \
+        "$linear_algebra_prefix/lib/pkgconfig" \
+        "$linear_algebra_prefix/lib64/pkgconfig" \
+        "$linear_algebra_prefix/share/pkgconfig"; do
+        if [[ -d "$candidate" ]]; then
+          linear_pkgconfig_path="${linear_pkgconfig_path:+$linear_pkgconfig_path:}$candidate"
+        fi
+      done
+      export PKG_CONFIG_PATH="$curl_pkgconfig_dir${linear_pkgconfig_path:+:$linear_pkgconfig_path}"
+    else
+      export PKG_CONFIG_PATH="$curl_pkgconfig_dir"
+    fi
     export CURL_CPPFLAGS="-I$curl_prefix/include"
     export CURL_LDFLAGS="-L$curl_prefix/lib -L$curl_prefix/lib64 -Wl,-rpath-link,$curl_prefix/lib -Wl,-rpath-link,$curl_prefix/lib64"
     curl_pkg_prefix="$(pkg-config --variable=prefix libcurl)"
@@ -293,6 +361,8 @@ printf 'python=%s\n' "$(command -v "$python_command")"
 "$python_command" --version
 printf 'dependency_prefix=%s\n' "${dependency_prefix:-none}"
 printf 'curl_prefix=%s\n' "${curl_prefix:-none}"
+printf 'linear_algebra_prefix=%s\n' "${linear_algebra_prefix:-none}"
+printf 'hdf5_prefix=%s\n' "${hdf5_prefix:-none}"
 if [[ -n "$curl_prefix" ]]; then
   printf 'curl_pkg_config_prefix=%s\n' "$curl_pkg_prefix"
   printf 'curl_pkg_config_version=%s\n' "$curl_pkg_version"
@@ -311,6 +381,18 @@ fi
 if [[ -n "$curl_prefix" ]] &&
    ! grep -Eq '^[[:space:]]*CURL libraries:[[:space:]]+[^[:space:]]' "$build_dir/configure.out"; then
   printf 'error: Octave configure did not enable cURL\n' >&2
+  exit 1
+fi
+if [[ -n "$linear_algebra_prefix" ]]; then
+  if ! grep -Eq '^[[:space:]]*BLAS libraries:[[:space:]].*openblas' "$build_dir/configure.out" ||
+     ! grep -Eq '^[[:space:]]*LAPACK libraries:[[:space:]].*openblas' "$build_dir/configure.out"; then
+    printf 'error: Octave configure did not select private OpenBLAS for BLAS/LAPACK\n' >&2
+    exit 1
+  fi
+fi
+if [[ -n "$hdf5_prefix" ]] &&
+   ! grep -F "HDF5 LDFLAGS:" "$build_dir/configure.out" | grep -F "$hdf5_prefix/lib" >/dev/null; then
+  printf 'error: Octave configure did not select the private HDF5 prefix\n' >&2
   exit 1
 fi
 if [[ "$graphics_support" -eq 1 ]] &&
@@ -495,6 +577,14 @@ if [[ -n "$dependency_prefix" ]]; then
 fi
 if [[ -n "$curl_prefix" ]]; then
   runtime_prepare_args+=(--dependency-prefix "$curl_prefix")
+fi
+if [[ -n "$linear_algebra_prefix" ]]; then
+  runtime_prepare_args+=(--dependency-prefix "$linear_algebra_prefix")
+  runtime_prepare_args+=(--forbidden-prefix "$linear_algebra_prefix")
+fi
+if [[ -n "$hdf5_prefix" ]]; then
+  runtime_prepare_args+=(--dependency-prefix "$hdf5_prefix")
+  runtime_prepare_args+=(--forbidden-prefix "$hdf5_prefix")
 fi
 "$python_command" "${runtime_prepare_args[@]}"
 
