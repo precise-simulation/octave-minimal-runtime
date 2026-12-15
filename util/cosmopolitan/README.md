@@ -446,3 +446,13 @@ trace gates still reject host copies of the numerical/TLS libraries, arbitrary
 a spawned host process. The exact success sentinels are
 `COSMOPOLITAN_COMPANION_TRANSPORT:popen2=pass` and
 `COSMOPOLITAN_NATIVE_COMPANION_TK=pass`.
+
+Milestone 9 is qualified by workflow run `49531226867` at commit `e0c87ba35`.
+The exact 53,202,944-byte APE has SHA-256
+`c61a5a4e27f98fa0a8ad197badb160803f44e44118b0bbc78324302395a5f484`.
+The persistent companion transport and standalone runtime contract passed during
+the Linux build; the same APE then passed the normal Linux, Windows, and Intel
+macOS core replays. The native companion gate passed with Tcl/Tk 8.6.14 on Linux
+under Xvfb and Tcl/Tk 9.0.4 on Intel macOS. The host-specific sentinels were
+`LINUX_COSMOPOLITAN_NATIVE_COMPANION_TK=pass` and
+`MACOS_COSMOPOLITAN_NATIVE_COMPANION_TK=pass`.

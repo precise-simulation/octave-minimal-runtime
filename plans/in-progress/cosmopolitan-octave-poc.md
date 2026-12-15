@@ -42,8 +42,8 @@ contract fork.
 ## Current status
 
 - Milestones 1-8: complete on x86-64.
-- Milestone 9: in progress; persistent companion transport is implemented and a
-  repository-owned Tcl/Tk native-companion gate is being qualified on Linux and
+- Milestone 9: complete on x86-64; persistent companion transport and the
+  repository-owned Tcl/Tk native-companion gate are qualified on Linux and
   Intel macOS.
 - Milestone 10: pending; AArch64 and one-file packaging have not started.
 
@@ -125,7 +125,7 @@ copies of the bundled numerical/TLS dependencies.
 Workflow run `49188262038` built the qualified candidate and run `49191687879`
 completed the cross-host qualification. The recorded APE was 53,198,848 bytes.
 
-## Milestone 9: generic host-native companion and Tk — in progress
+## Milestone 9: generic host-native companion and Tk — complete
 
 Milestone 9 is source-independent. It qualifies two runtime capabilities:
 
@@ -176,6 +176,17 @@ secret, external application checkout, or separate runtime package is required.
 Milestone 9 closes when both required hosts emit the exact native-companion
 sentinel while the existing runtime-contract, numerical, static-DLD, and native
 dependency-trace gates remain green.
+
+Workflow run `49531226867` at commit `e0c87ba35` closes Milestone 9. The exact
+53,202,944-byte x86-64 APE has SHA-256
+`c61a5a4e27f98fa0a8ad197badb160803f44e44118b0bbc78324302395a5f484`.
+The core build emitted `COSMOPOLITAN_COMPANION_TRANSPORT:popen2=pass` and
+`OCTAVE_RUNTIME_CONTRACT=pass`; the normal Linux, Windows, and Intel-macOS core
+replays also passed. The Linux native-companion job loaded Tcl/Tk 8.6.14 under
+Xvfb and emitted `LINUX_COSMOPOLITAN_NATIVE_COMPANION_TK=pass`. The Intel-macOS
+job loaded Tcl/Tk 9.0.4 and emitted
+`MACOS_COSMOPOLITAN_NATIVE_COMPANION_TK=pass`. A byte scan of the qualified APE
+also found none of the removed application/runtime identifiers.
 
 ## Milestone 10: AArch64 and one-file packaging — pending
 
