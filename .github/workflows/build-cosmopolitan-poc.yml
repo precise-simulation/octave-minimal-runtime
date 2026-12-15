@@ -829,6 +829,7 @@ jobs:
           verify_sha256 "$ape"
           verify_sha256 "$companion"
           verify_sha256 "$integration"
+          chmod +x "$ape"
           if [[ "$(file_sha256 "$companion")" != "$(file_sha256 "$repo_companion")" ]]; then
             echo "artifact Tcl/Tk companion does not match the current branch source" >&2
             exit 1
