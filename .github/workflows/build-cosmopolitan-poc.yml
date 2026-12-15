@@ -570,6 +570,7 @@ jobs:
           test "$(awk '{print $1; exit}' "$contract.sha256")" = "$(shasum -a 256 "$contract" | awk '{print $1}')"
           test "$(awk '{print $1; exit}' "$numerical.sha256")" = "$(shasum -a 256 "$numerical" | awk '{print $1}')"
           cc -O2 -o "$loader" "$loader_source"
+          chmod +x "$ape"
 
           export OCTAVE_HOME=
           export OCTAVE_EXEC_HOME=
