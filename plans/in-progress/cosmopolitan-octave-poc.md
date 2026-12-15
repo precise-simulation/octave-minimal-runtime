@@ -45,7 +45,11 @@ contract fork.
 - Milestone 9: complete on x86-64; persistent companion transport and the
   repository-owned Tcl/Tk native-companion gate are qualified on Linux and
   Intel macOS.
-- Milestone 10: pending; AArch64 and one-file packaging have not started.
+- Milestone 10: in progress. The AArch64 toolchain, hello path, f2c closure,
+  OpenBLAS/LAPACK, SuiteSparse/UMFPACK, and ARPACK are qualified on Linux
+  AArch64; the Linux AArch64 Octave core and Apple Silicon replay are the active
+  gates. One-file packaging remains deferred until both machine images are
+  independently green.
 
 ## Milestone 1: toolchain and hello-world APE — complete
 
@@ -188,7 +192,7 @@ job loaded Tcl/Tk 9.0.4 and emitted
 `MACOS_COSMOPOLITAN_NATIVE_COMPANION_TK=pass`. A byte scan of the qualified APE
 also found none of the removed application/runtime identifiers.
 
-## Milestone 10: AArch64 and one-file packaging — pending
+## Milestone 10: AArch64 and one-file packaging — in progress
 
 After x86-64 Milestone 9 closes:
 
@@ -205,11 +209,21 @@ After x86-64 Milestone 9 closes:
 Acceptance requires one artifact to select the correct machine image and the
 same standalone runtime contract to pass on every claimed OS/architecture pair.
 
+The first AArch64 qualification slice is complete. Workflow run `49541157955`
+proved the native Linux AArch64 hello image, f2c/libf2c closure,
+OpenBLAS/C-LAPACK, SuiteSparse_config/AMD/UMFPACK, and ARPACK probes. The ARM
+image path retains a stripped ELF machine image for Cosmopolitan's ARM loader
+and later `apelink`; x86-64 retains the established raw APE image conversion.
+The follow-up run `49542052253` also replayed the exact Linux-built AArch64
+hello image successfully on Apple Silicon. The AArch64 Octave-core and optional
+dependency closure are still being qualified before multi-architecture
+packaging begins.
+
 ## Qualification matrix
 
 | Gate | Linux x86-64 | Windows x86-64 | macOS x86-64 | Linux AArch64 | macOS AArch64 |
 | --- | --- | --- | --- | --- | --- |
-| Hello-world APE | required | required | observed | later | later |
+| Hello-world APE | required | required | observed | pass | pass |
 | Static Octave core | required | required | required | later | later |
 | Standalone runtime contract | required | required | required | later | later |
 | Numerical/optional dependency parity | required | required | required | later | later |

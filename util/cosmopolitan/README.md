@@ -1,8 +1,10 @@
 # Cosmopolitan proof-of-concept support
 
-This directory contains the first implementation slice from
-`plans/in-progress/cosmopolitan-octave-poc.md`: a reproducible x86-64
-Cosmopolitan toolchain bootstrap and hello-world APE gate.
+This directory contains the implementation slices from
+`plans/in-progress/cosmopolitan-octave-poc.md`: a reproducible Cosmopolitan
+toolchain bootstrap, dependency qualification ladder, and static Octave core.
+The scripts default to `COSMO_ARCH=x86_64`; Milestone 10 also qualifies
+`COSMO_ARCH=aarch64` on native Linux ARM runners.
 
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream
@@ -10,12 +12,20 @@ The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0`
 before extraction.
 
-`build_hello.sh` deliberately uses the architecture-specific
-`x86_64-unknown-cosmo-cc` compiler. It converts the linked image to a raw APE
-with `x86_64-linux-cosmo-objcopy`, runs that APE on the Linux build host, and
-records the toolchain identity, source digest, output digest, output size, and
-host identity. The GitHub Actions workflow uploads that exact `hello-x86_64.com`
-and runs it again on a Windows x86-64 hosted runner.
+`arch.sh` maps the selected architecture to Cosmopolitan's architecture-specific
+compiler and binutils prefixes. On x86-64, `build_hello.sh` preserves the
+existing raw-APE conversion with `objcopy -O binary`. On AArch64, it preserves a
+stripped ELF machine image, which Cosmopolitan's AArch64 loader executes and
+which can later be supplied to `apelink`. The workflow runs each image on its
+native Linux build host; x86-64 is replayed on Windows and AArch64 is replayed
+on Apple Silicon with the loader source shipped by the same pinned toolchain.
+
+For targeted requalification, manual workflow dispatches can reuse qualified
+artifacts by run ID. `qualified_artifacts_run_id` and
+`qualified_octave_core_run_id` cover the x86-64 dependency/core chain;
+`qualified_aarch64_artifacts_run_id` and
+`qualified_aarch64_octave_core_run_id` provide the equivalent AArch64 path.
+Ordinary push runs still rebuild the complete dependency chain.
 
 To reproduce the Linux half locally:
 
@@ -28,7 +38,8 @@ written under `evidence/`.
 
 `build_openblas_probe.sh` implements the first numerical dependency spike. It
 uses the repository-pinned OpenBLAS 0.3.34 source with `NOFORTRAN=1`,
-`NO_SHARED=1`, `TARGET=GENERIC`, and threading disabled. The script first builds
+`NO_SHARED=1`, threading disabled, and an explicit architecture target:
+`TARGET=GENERIC` on x86-64 and `TARGET=ARMV8` on AArch64. The script first builds
 OpenBLAS's normal static `libs` target, then explicitly builds its `netlib`
 target. This distinction matters: the initial `libs`-only feasibility build
 provided `dgesv_` but not Octave's configure-time `cheev_` requirement. With
@@ -58,11 +69,11 @@ used by the LAPACK check.
 Octave core. It pins Netlib's host `f2c` translator source and `libf2c` runtime,
 plus the public-domain `fort77` 1.18 compiler driver. The translator itself is a
 native build-host tool; `libf2c` and every translated Fortran object are built
-with Cosmopolitan. Because modern x86-64 C uses 8-byte `long` while Octave and
-the selected BLAS ABI use 4-byte Fortran INTEGER values, the probe applies the
-adaptation recommended by Netlib's `libf2c` README and uses `int` for f2c's
-default INTEGER/logical/length typedefs. A small Fortran power function is then
-translated, linked with `libf2c`, and executed as `f2c-probe.com`.
+with Cosmopolitan. Because the supported LP64 C targets use 8-byte `long` while
+Octave and the selected BLAS ABI use 4-byte Fortran INTEGER values, the probe
+applies the adaptation recommended by Netlib's `libf2c` README and uses `int`
+for f2c's default INTEGER/logical/length typedefs. A small Fortran power function
+is then translated, linked with `libf2c`, and executed as `f2c-probe.com`.
 
 `build_arpack_probe.sh` extends that same f2c ABI to the repository-pinned
 ARPACK-NG 3.9.1 source. The serial archive is built from 84 fixed-form sources:
@@ -266,15 +277,15 @@ for Linux/musl. The PoC extends the same branch to `__COSMOPOLITAN__`, avoiding
 gnulib's unsupported-platform `#error` without changing locale semantics.
 
 Cosmopolitan's libc++ needs a static-build-specific adjustment when Octave is
-compiled with the supported x86-only GCC wrapper. GCC cannot express libc++'s
+compiled with Cosmopolitan's GCC wrapper. GCC cannot express libc++'s
 `exclude_from_explicit_instantiation` attribute, so libc++ normally substitutes
 `always_inline`. Large Octave translation units then hit hard GCC inliner errors
 (`max-inline-insns-auto`, recursive inlining, and large-function growth). The PoC
 patches the pinned libc++ `__config` so Cosmopolitan GCC leaves that fallback
 empty for this fully static build. Hidden visibility and libc++'s ABI tag remain
 in place, while the pinned static libc++ archive supplies explicit
-instantiations. C, C++, and translated Fortran remain on the supported x86-only
-Cosmopolitan GCC wrappers at `-O2`.
+instantiations. C, C++, and translated Fortran remain on Cosmopolitan's
+architecture-specific GCC wrappers at `-O2`.
 
 Two small Octave source adjustments are needed only when the normally separate
 libraries are folded into one static CLI. `oct-convn.h` defines `convert_enum`

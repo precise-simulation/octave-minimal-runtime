@@ -13,6 +13,16 @@ on:
         required: false
         default: ''
         type: string
+      qualified_aarch64_artifacts_run_id:
+        description: Optional prior run ID whose AArch64 OpenBLAS/f2c/ARPACK artifacts already passed qualification
+        required: false
+        default: ''
+        type: string
+      qualified_aarch64_octave_core_run_id:
+        description: Optional prior run ID whose AArch64 Octave core artifact already passed Linux qualification
+        required: false
+        default: ''
+        type: string
   push:
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
@@ -329,6 +339,7 @@ jobs:
           Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
 
   openblas-aarch64-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_aarch64_artifacts_run_id == '' && inputs.qualified_aarch64_octave_core_run_id == '') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
 
@@ -357,6 +368,7 @@ jobs:
           retention-days: 7
 
   f2c-aarch64-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_aarch64_artifacts_run_id == '' && inputs.qualified_aarch64_octave_core_run_id == '') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
 
@@ -386,6 +398,7 @@ jobs:
     needs:
       - openblas-aarch64-probe
       - f2c-aarch64-probe
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.qualified_aarch64_artifacts_run_id == '' && inputs.qualified_aarch64_octave_core_run_id == '')) && needs.openblas-aarch64-probe.result == 'success' && needs.f2c-aarch64-probe.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
 
@@ -430,30 +443,64 @@ jobs:
       - openblas-aarch64-probe
       - f2c-aarch64-probe
       - arpack-aarch64-probe
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_octave_core_run_id == '') && ((github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '') || needs.arpack-aarch64-probe.result == 'success') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
 
     steps:
       - name: Check out runtime builder
         uses: actions/checkout@v7
 
       - name: Download AArch64 OpenBLAS and SuiteSparse products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_artifacts_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-aarch64-openblas
           path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/openblas
 
+      - name: Download qualified AArch64 OpenBLAS and SuiteSparse products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/openblas
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_artifacts_run_id }}
+
       - name: Download AArch64 f2c products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_artifacts_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-aarch64-f2c
           path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/f2c
 
+      - name: Download qualified AArch64 f2c products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/f2c
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_artifacts_run_id }}
+
       - name: Download AArch64 ARPACK product
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_artifacts_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-aarch64-arpack
           path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/arpack
+
+      - name: Download qualified AArch64 ARPACK product from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/arpack
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_artifacts_run_id }}
 
       - name: Configure, build, and qualify AArch64 Octave core
         shell: bash
@@ -481,15 +528,29 @@ jobs:
 
   run-octave-core-aarch64-macos:
     needs: octave-core-aarch64-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_octave_core_run_id != '') || needs.octave-core-aarch64-probe.result == 'success') }}
     runs-on: macos-15
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
 
     steps:
       - name: Download Linux-built AArch64 Octave core
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_octave_core_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-aarch64-octave-core
           path: ${{ runner.temp }}/cosmopolitan-octave-core-aarch64
+
+      - name: Download qualified AArch64 Octave core from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core-aarch64
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_octave_core_run_id }}
 
       - name: Verify and run AArch64 Octave contracts on Apple Silicon
         shell: bash
@@ -513,12 +574,28 @@ jobs:
           export OCTAVE_HOME=
           export OCTAVE_EXEC_HOME=
           export OCTAVE_PATH=
+          set +e
+          smoke_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp("MACOS_AARCH64_OCTAVE_START=pass")' 2>&1)"
+          smoke_status=$?
+          set -e
+          printf '%s\n' "$smoke_output"
+          test "$smoke_status" -eq 0
+          printf '%s\n' "$smoke_output" | grep -Fqx 'MACOS_AARCH64_OCTAVE_START=pass'
+
+          set +e
           contract_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1)"
+          contract_status=$?
+          set -e
           printf '%s\n' "$contract_output"
+          test "$contract_status" -eq 0
           printf '%s\n' "$contract_output" | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
 
+          set +e
           numerical_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); cosmopolitan_numerical_runtime()' 2>&1)"
+          numerical_status=$?
+          set -e
           printf '%s\n' "$numerical_output"
+          test "$numerical_status" -eq 0
           printf '%s\n' "$numerical_output" | grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass'
           printf 'MACOS_AARCH64_OCTAVE_CORE=pass\n'
 
