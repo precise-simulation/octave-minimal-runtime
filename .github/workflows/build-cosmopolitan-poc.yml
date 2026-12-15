@@ -129,6 +129,62 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-hello-aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run AArch64 hello APE
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          bash util/cosmopolitan/build_hello.sh "$RUNNER_TEMP/cosmopolitan-poc-aarch64"
+
+      - name: Upload AArch64 hello APE and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-hello
+          path: |
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com.sha256
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-hello-aarch64-macos:
+    needs: build-hello-aarch64
+    runs-on: macos-15
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built AArch64 hello APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-hello
+          path: ${{ runner.temp }}/cosmopolitan-poc-aarch64
+
+      - name: Verify and run the same APE on Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          root="$RUNNER_TEMP/cosmopolitan-poc-aarch64"
+          ape="$root/out/hello-aarch64.com"
+          checksum_file="$ape.sha256"
+          expected="$(awk '{print $1}' "$checksum_file")"
+          actual="$(shasum -a 256 "$ape" | awk '{print $1}')"
+          test "$actual" = "$expected"
+          chmod +x "$ape"
+          output="$($ape)"
+          printf '%s\n' "$output"
+          test "$output" = 'COSMOPOLITAN_HELLO=pass'
+          printf 'MACOS_AARCH64_COSMOPOLITAN_HELLO=pass sha256=%s\n' "$actual"
+
   openblas-probe:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_artifacts_run_id == '' && inputs.qualified_octave_core_run_id == '') }}
     runs-on: ubuntu-24.04

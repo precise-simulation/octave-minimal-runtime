@@ -13,6 +13,7 @@ readonly COSMOCC_SHA256="a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cf
 readonly COSMOCC_URL="https://github.com/jart/cosmopolitan/releases/download/${COSMOPOLITAN_VERSION}/${COSMOCC_ARCHIVE}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/arch.sh"
 source_file="$script_dir/hello.c"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
 download_dir="$work_dir/download"
@@ -21,8 +22,8 @@ build_dir="$work_dir/build"
 output_dir="$work_dir/out"
 evidence_dir="$work_dir/evidence"
 archive="$download_dir/$COSMOCC_ARCHIVE"
-linked_executable="$build_dir/hello-x86_64.dbg"
-ape_executable="$output_dir/hello-x86_64.com"
+linked_executable="$build_dir/hello-${COSMO_ARCH}.dbg"
+ape_executable="$output_dir/hello-${COSMO_ARCH}.com"
 
 rm -rf "$download_dir" "$toolchain_dir" "$build_dir" "$output_dir" "$evidence_dir"
 mkdir -p "$download_dir" "$toolchain_dir" "$build_dir" "$output_dir" "$evidence_dir"
@@ -38,8 +39,8 @@ curl \
 printf '%s  %s\n' "$COSMOCC_SHA256" "$archive" | sha256sum --check --strict
 unzip -q "$archive" -d "$toolchain_dir"
 
-compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
-objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
+compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-cc"
+objcopy="$toolchain_dir/bin/${COSMO_BINUTILS_PREFIX}-objcopy"
 
 for required_file in "$compiler" "$objcopy"; do
   if [[ ! -x "$required_file" ]]; then
@@ -62,11 +63,12 @@ if [[ "$linux_output" != "COSMOPOLITAN_HELLO=pass" ]]; then
   exit 1
 fi
 
-sha256sum "$ape_executable" > "$output_dir/hello-x86_64.com.sha256"
+sha256sum "$ape_executable" > "$ape_executable.sha256"
 
 {
   printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"
   printf 'cosmopolitan_commit=%s\n' "$COSMOPOLITAN_COMMIT"
+  printf 'architecture=%s\n' "$COSMO_ARCH"
   printf 'cosmocc_url=%s\n' "$COSMOCC_URL"
   printf 'cosmocc_sha256=%s\n' "$COSMOCC_SHA256"
   printf 'source_sha256=%s\n' "$(sha256sum "$source_file" | awk '{print $1}')"
