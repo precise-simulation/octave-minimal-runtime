@@ -30,7 +30,7 @@ env:
   OCTAVE_VERSION: '11.3.0'
   OCTAVE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
   MACOSX_DEPLOYMENT_TARGET: '15.0'
-  RUNTIME_ASSET: featool-octave-runtime-macos-x64-headless
+  RUNTIME_ASSET: octave-minimal-runtime-macos-x64-headless
 
 jobs:
   compare:
@@ -123,10 +123,10 @@ jobs:
               "deployment_target",
           )
           expected = {
-              "artifact": "featool-octave-runtime-macos-x86_64",
+              "artifact": "octave-minimal-runtime-macos-x86_64",
               "platform": "macos-x86_64",
               "architecture": "x86_64",
-              "profile": "headless-cli-featool",
+              "profile": "headless-cli-minimal",
               "octave_version": sys.argv[3],
               "source_sha256": sys.argv[5].lower(),
               "deployment_target": sys.argv[4],
@@ -192,7 +192,7 @@ jobs:
               LANG=C \
               LC_ALL=C \
               OPENBLAS_NUM_THREADS="$threads" \
-              "$runtime/bin/featool-octave" --quiet --eval \
+              "$runtime/bin/octave-runtime" --quiet --eval \
               "A=reshape(sin(1:1048576),1024,1024); B=A'*A+eye(1024); W=A(1:128,1:128)*A(1:128,1:128)'; assert(rows(W)==128); tic; C=A*A'; R=chol(B); S=svd(A(1:384,1:384)); Z=complex(A(1:512,1:512),fliplr(A(1:512,1:512))); CZ=Z*Z'; elapsed=toc; assert(norm(C-C','fro')/norm(C,'fro')<1e-12); assert(norm(R'*R-B,'fro')/norm(B,'fro')<1e-10); assert(all(S>=0)); assert(norm(CZ-CZ','fro')/norm(CZ,'fro')<1e-12); printf('BENCH_SECONDS=%.9f\\n',elapsed);" \
               | awk -F= '/^BENCH_SECONDS=/{print $2}'
           }

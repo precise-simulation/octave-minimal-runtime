@@ -5,7 +5,7 @@ summary: Build and qualify the Linux x86-64 GNU Octave 11.3.0 runtime in a pinne
 area: deployment
 priority: P1
 depends_on:
-  - plans/in-progress/stripped-octave-runtime-featool.md
+  - plans/in-progress/stripped-octave-runtime.md
 children: []
 affected_files:
   - plans/completed/manylinux-glibc217-github-workers.md
@@ -28,7 +28,7 @@ affected_files:
 
 Produce the existing headless GNU Octave 11.3.0 Linux x86-64 runtime on GitHub
 hosted runners with a maximum required glibc symbol version of `GLIBC_2.17`.
-The artifact remains a standalone FEATool runtime archive rather than a Python
+The artifact remains a standalone application runtime archive rather than a Python
 wheel.  The manylinux2014 image is used as the controlled glibc 2.17 build
 environment; the release claim is that every delivered ELF object is compatible
 with the selected glibc floor and that all non-host native dependencies required
@@ -84,7 +84,7 @@ GitHub hosted ubuntu-24.04 runner
   +-- docker run <digest-pinned manylinux2014_x86_64>
   |     |
   |     +-- enable the GCC 10 toolchain supplied by the image
-  |     +-- build pinned third-party dependencies into /opt/featool-deps
+  |     +-- build pinned third-party dependencies into /opt/octave-minimal-deps
   |     +-- build GNU Octave 11.3.0
   |     +-- stage the relocatable ELF closure
   |     +-- enforce GLIBC <= 2.17
@@ -107,8 +107,8 @@ lane remains intact and a second `manylinux2014` lane can be run on pull request
 manual dispatches, and the feature branch used for qualification.
 
 Initially give the new artifact a distinct Actions artifact name such as
-`featool-octave-runtime-linux-x64-glibc217`.  Keep the archive filename inside
-that artifact as `featool-octave-runtime-linux-x64.tar.zst` so promotion later
+`octave-minimal-runtime-linux-x64-glibc217`.  Keep the archive filename inside
+that artifact as `octave-minimal-runtime-linux-x64.tar.zst` so promotion later
 does not require changing downstream release naming.
 
 The lane should perform these host-side steps before entering Docker:
@@ -130,7 +130,7 @@ archives, cache content, and output directories should cross the boundary.
 ## Phase 2: Build a pinned native dependency prefix
 
 Add `util/build_manylinux_deps.sh`.  Its responsibility is to create a private
-prefix such as `/opt/featool-deps` containing the runtime-linked dependencies
+prefix such as `/opt/octave-minimal-deps` containing the runtime-linked dependencies
 needed by the Octave configuration.  This removes the current Debian-specific
 HDF5 and SuiteSparse include/library assumptions and avoids depending on EOL
 CentOS 7 development packages.
@@ -161,9 +161,9 @@ Each dependency build must use the same compiler family and glibc environment as
 Octave.  Install `.pc` files into the private prefix and export, at minimum:
 
 ```bash
-CPPFLAGS="-I/opt/featool-deps/include"
-LDFLAGS="-L/opt/featool-deps/lib -L/opt/featool-deps/lib64"
-PKG_CONFIG_PATH="/opt/featool-deps/lib/pkgconfig:/opt/featool-deps/lib64/pkgconfig"
+CPPFLAGS="-I/opt/octave-minimal-deps/include"
+LDFLAGS="-L/opt/octave-minimal-deps/lib -L/opt/octave-minimal-deps/lib64"
+PKG_CONFIG_PATH="/opt/octave-minimal-deps/lib/pkgconfig:/opt/octave-minimal-deps/lib64/pkgconfig"
 ```
 
 Add dependency version, source URL, SHA-256, configure flags, compiler identity,
@@ -361,10 +361,10 @@ Promotion sequence:
 4. download that release asset and repeat archive verification independently;
 5. change the canonical Linux artifact producer to the glibc 2.17 lane;
 6. retain the Ubuntu 22.04 lane temporarily as a non-release diagnostic lane;
-7. remove the old lane after the glibc 2.17 artifact has completed normal FEATool
+7. remove the old lane after the glibc 2.17 artifact has completed normal application
    integration qualification and there is no remaining diagnostic need.
 
-The public filename remains `featool-octave-runtime-linux-x64.tar.zst`.  Record
+The public filename remains `octave-minimal-runtime-linux-x64.tar.zst`.  Record
 the selected glibc floor and build-image digest in the embedded manifest so the
 compatibility contract travels with the archive.
 
@@ -455,8 +455,8 @@ artifact producer while the Ubuntu 22.04 lane remains available under an
 explicit diagnostic artifact name.
 
 Final promotion completed in PR #3 (`b697821`) with the manylinux artifact as
-the canonical `featool-octave-runtime-linux-x64` producer and the Ubuntu 22.04
-checkpoint retained as `featool-octave-runtime-linux-x64-ubuntu22-diagnostic`.
+the canonical `octave-minimal-runtime-linux-x64` producer and the Ubuntu 22.04
+checkpoint retained as `octave-minimal-runtime-linux-x64-ubuntu22-diagnostic`.
 Hosted branch run `46015814264` and tag-driven test release run `46018413342`
 built commit `32951dd` independently and produced byte-identical canonical
 Linux archives, checksum files, manifests, and configure output.  Test release
@@ -501,8 +501,8 @@ manifest remains
 ## Non-goals for this plan
 
 This plan does not add Qt/native Octave graphics, package a Python wheel, claim
-formal manylinux wheel-policy compliance, or complete the external FEATool and
-PyRuntime qualification inputs described in the parent runtime plan.  Those are
+formal manylinux wheel-policy compliance, or complete the external application and
+external product qualification inputs described in the parent runtime plan. Those are
 separate release concerns.  The scope here is the standalone headless GNU Octave
 Linux runtime, its native dependency closure, and a verified glibc 2.17 floor on
 GitHub-hosted workers.

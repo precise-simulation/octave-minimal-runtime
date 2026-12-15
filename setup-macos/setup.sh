@@ -68,9 +68,9 @@ else
   base_url="https://github.com/$repository/releases/$release_path"
 fi
 
-download_dir="$RUNNER_TEMP/featool-octave-download"
-runtime_root="$RUNNER_TEMP/featool-octave-runtime"
-shim_dir="$RUNNER_TEMP/featool-octave-bin"
+download_dir="$RUNNER_TEMP/octave-runtime-download"
+runtime_root="$RUNNER_TEMP/octave-minimal-runtime"
+shim_dir="$RUNNER_TEMP/octave-runtime-bin"
 rm -rf "$download_dir" "$runtime_root" "$shim_dir"
 mkdir -p "$download_dir" "$runtime_root" "$shim_dir"
 
@@ -100,8 +100,8 @@ verify_download() {
   printf '%s' "$actual_sha256"
 }
 
-runner_asset="featool-octave-runtime-macos-$asset_arch-headless-runner.tar.zst"
-standard_asset="featool-octave-runtime-macos-$asset_arch-headless.tar.gz"
+runner_asset="octave-minimal-runtime-macos-$asset_arch-headless-runner.tar.zst"
+standard_asset="octave-minimal-runtime-macos-$asset_arch-headless.tar.gz"
 runner_archive="$download_dir/$runner_asset"
 if command -v zstd >/dev/null 2>&1 && \
     curl --fail --location --retry 4 --output "$runner_archive" "$base_url/$runner_asset"; then
@@ -127,7 +127,7 @@ fi
 cat > "$shim_dir/octave" <<'EOF'
 #!/bin/sh
 set -eu
-runtime_root="${FEATOOL_OCTAVE_RUNTIME:?FEATOOL_OCTAVE_RUNTIME must be set}"
+runtime_root="${OCTAVE_MINIMAL_RUNTIME:?OCTAVE_MINIMAL_RUNTIME must be set}"
 export OCTAVE_HOME="$runtime_root"
 export OCTAVE_EXEC_HOME="$runtime_root"
 export PATH="$runtime_root/bin:$PATH"
@@ -138,7 +138,7 @@ EOF
 chmod 0755 "$shim_dir/octave"
 ln -s octave "$shim_dir/octave-cli"
 
-printf 'FEATOOL_OCTAVE_RUNTIME=%s\n' "$runtime_root" >> "$GITHUB_ENV"
+printf 'OCTAVE_MINIMAL_RUNTIME=%s\n' "$runtime_root" >> "$GITHUB_ENV"
 printf 'OCTAVE_HOME=%s\n' "$runtime_root" >> "$GITHUB_ENV"
 printf 'OCTAVE_EXEC_HOME=%s\n' "$runtime_root" >> "$GITHUB_ENV"
 printf '%s\n' "$shim_dir" >> "$GITHUB_PATH"
@@ -146,5 +146,5 @@ printf 'runtime-root=%s\n' "$runtime_root" >> "$GITHUB_OUTPUT"
 printf 'asset=%s\n' "$asset" >> "$GITHUB_OUTPUT"
 printf 'asset-sha256=%s\n' "$actual_sha256" >> "$GITHUB_OUTPUT"
 
-FEATOOL_OCTAVE_RUNTIME="$runtime_root" \
+OCTAVE_MINIMAL_RUNTIME="$runtime_root" \
   "$shim_dir/octave" --quiet --eval "disp(['GNU Octave ', OCTAVE_VERSION])"

@@ -30,7 +30,7 @@ function Assert-RuntimeTree([string]$Root, [string]$Profile) {
         "octave-$ExpectedVersion-w64"
     }
     if ($Manifest.format_version -ne 1 -or
-        $Manifest.artifact -ne 'featool-octave-runtime-win-x64' -or
+        $Manifest.artifact -ne 'octave-minimal-runtime-win-x64' -or
         $Manifest.platform -ne 'win-x64' -or
         $Manifest.octave_version -ne $ExpectedVersion -or
         $Manifest.source_distribution -ne $SourceDistribution) {
@@ -115,7 +115,7 @@ Write-Output "runtime_bytes=$($Runtime.Bytes)"
 if ($ArchivePath) {
     $ArchivePath = (Resolve-Path -LiteralPath $ArchivePath).Path
     $TempRoot = [IO.Path]::GetTempPath()
-    $ExtractRoot = Join-Path $TempRoot ('featool-octave-archive-check-' + [guid]::NewGuid().ToString('N'))
+    $ExtractRoot = Join-Path $TempRoot ('octave-runtime-archive-check-' + [guid]::NewGuid().ToString('N'))
     $TempTar = $null
     New-Item -ItemType Directory -Path $ExtractRoot -Force | Out-Null
     try {
@@ -127,7 +127,7 @@ if ($ArchivePath) {
             if (-not $ZstdPath) {
                 $ZstdPath = $ZstdCommand.Definition
             }
-            $TempTar = Join-Path $TempRoot ('featool-octave-archive-check-' + [guid]::NewGuid().ToString('N') + '.tar')
+            $TempTar = Join-Path $TempRoot ('octave-runtime-archive-check-' + [guid]::NewGuid().ToString('N') + '.tar')
             & $ZstdPath -q -d -f $ArchivePath -o $TempTar
             if ($LASTEXITCODE -ne 0) {
                 throw "zstd archive decompression failed with exit code $LASTEXITCODE"

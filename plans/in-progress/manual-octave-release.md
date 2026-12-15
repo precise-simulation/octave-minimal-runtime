@@ -80,8 +80,7 @@ the tag so a new tag cannot publish the old pinned runtime.
 Use the existing package names and qualification checks, including the current
 Linux glibc 2.35 baseline and macOS deployment target and module checks. Verify
 the expected runtime version in the Windows build and all available manifests.
-The existing FEATool-specific Windows qualification continues to run through
-its explicit dispatch, with its separate private inputs.
+The source-independent Windows qualification runs through the hosted runner path with no private product inputs.
 
 ## Publish and recover
 

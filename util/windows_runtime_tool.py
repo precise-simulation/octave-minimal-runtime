@@ -14,7 +14,7 @@ from collections import deque
 from pathlib import Path
 
 
-ARTIFACT = "featool-octave-runtime-win-x64"
+ARTIFACT = "octave-minimal-runtime-win-x64"
 PE_SUFFIXES = {".exe", ".dll", ".oct", ".mex"}
 SOURCE_DATE_EPOCH = "1780272000"
 PRUNED_SHARE_SUFFIXES = {
@@ -398,9 +398,9 @@ def write_manifest(
         "format_version": 1,
         "artifact": ARTIFACT,
         "profile": (
-            "headless-cli-featool-nohelp"
+            "headless-cli-minimal-nohelp"
             if fft_backend == "fftw"
-            else "headless-cli-featool-nohelp-fftpack-probe"
+            else "headless-cli-minimal-nohelp-fftpack-probe"
         ),
         "platform": "win-x64",
         "octave_version": octave_version,
@@ -456,7 +456,7 @@ def prepare(args: argparse.Namespace) -> None:
     destination.mkdir(parents=True)
     shutil.copytree(install_root, runtime_mingw, dirs_exist_ok=True)
 
-    qualification_dir = runtime_mingw / "share" / "featool" / "qualification"
+    qualification_dir = runtime_mingw / "share" / "octave-minimal-runtime" / "qualification"
     qualification_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(args.qualification_mex.resolve(), qualification_dir / "octave_runtime_mex_probe.mex")
 

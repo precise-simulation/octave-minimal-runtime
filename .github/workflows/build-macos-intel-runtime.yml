@@ -90,7 +90,7 @@ jobs:
     timeout-minutes: 5
     env:
       COMPARE_RUN_ID: ${{ inputs.performance_compare_run_id }}
-      RUNTIME_ASSET: featool-octave-runtime-macos-x64-headless
+      RUNTIME_ASSET: octave-minimal-runtime-macos-x64-headless
 
     steps:
       - name: Validate requested OpenBLAS comparison baseline
@@ -130,8 +130,8 @@ jobs:
       matrix:
         profile: [headless, qt]
     env:
-      RUNTIME_ASSET: featool-octave-runtime-macos-x64-${{ matrix.profile }}
-      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
+      RUNTIME_ASSET: octave-minimal-runtime-macos-x64-${{ matrix.profile }}
+      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'qt-graphics' || 'headless-cli-minimal' }}
 
     steps:
       - name: Check out runtime builder
@@ -194,7 +194,7 @@ jobs:
             suite-sparse
             zstd
           )
-          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+          if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
             formulae+=(qtbase qttools qt5compat qscintilla2)
           fi
           # Homebrew stopped publishing new Intel bottles in September 2026.
@@ -218,8 +218,8 @@ jobs:
           archive="$RUNNER_TEMP/$openblas_archive"
           curl --fail --location --retry 4 --output "$archive" "$openblas_url"
           printf '%s  %s\n' "$openblas_sha256" "$archive" | shasum -a 256 --check
-          prefix="/private/tmp/featool-openblas"
-          work_dir="/private/tmp/featool-openblas-build"
+          prefix="/private/tmp/octave-minimal-openblas"
+          work_dir="/private/tmp/octave-minimal-openblas-build"
           provenance="$RUNNER_TEMP/macos-openblas-provenance.txt"
           rm -rf "$prefix" "$work_dir"
           bash ./util/build_openblas_macos.sh \
@@ -245,8 +245,8 @@ jobs:
           archive="$RUNNER_TEMP/$arpack_archive"
           curl --fail --location --retry 4 --output "$archive" "$arpack_url"
           printf '%s  %s\n' "$arpack_sha256" "$archive" | shasum -a 256 --check
-          prefix="/private/tmp/featool-arpack"
-          work_dir="/private/tmp/featool-arpack-build"
+          prefix="/private/tmp/octave-minimal-arpack"
+          work_dir="/private/tmp/octave-minimal-arpack-build"
           provenance="$RUNNER_TEMP/macos-arpack-provenance.txt"
           rm -rf "$prefix" "$work_dir"
           bash ./util/build_arpack_macos.sh \
@@ -283,11 +283,11 @@ jobs:
         run: |
           set -euxo pipefail
           build_dir="/private/tmp/octave-build"
-          runtime_dir="$RUNNER_TEMP/featool-octave-macos-x86_64"
+          runtime_dir="$RUNNER_TEMP/octave-runtime-macos-x86_64"
           rm -rf "$build_dir"
           mkdir -p "$build_dir" "$runtime_dir"
           profile_arg=""
-          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+          if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
             profile_arg=--graphics-support
           fi
           bash ./util/build_octave_runtime_macos.sh \
@@ -392,7 +392,7 @@ jobs:
             cd "$output"
             shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256"
           )
-          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             runner_archive="$output/$RUNTIME_ASSET-runner.tar.zst"
             zstd -q -T0 -19 -f "$tar_file" -o "$runner_archive"
             (
@@ -424,7 +424,7 @@ jobs:
             --smoke
 
           du -sh "$MACOS_RUNTIME" "$archive"
-          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             du -sh "$output/$RUNTIME_ASSET-runner.tar.zst"
           fi
 
@@ -433,22 +433,22 @@ jobs:
         run: |
           set -euxo pipefail
           archive="$GITHUB_WORKSPACE/artifacts/$RUNTIME_ASSET.tar.gz"
-          extracted="$RUNNER_TEMP/featool-octave-macos-x86_64-no-homebrew"
-          home="$RUNNER_TEMP/featool-octave-no-homebrew-home"
+          extracted="$RUNNER_TEMP/octave-runtime-macos-x86_64-no-homebrew"
+          home="$RUNNER_TEMP/octave-runtime-no-homebrew-home"
           rm -rf "$extracted" "$home"
           mkdir -p "$extracted" "$home"
 
           gtar="$(brew --prefix gnu-tar)/libexec/gnubin/tar"
           "$gtar" -xzf "$archive" -C "$extracted"
           runtime="$extracted"
-          test -x "$runtime/bin/featool-octave"
+          test -x "$runtime/bin/octave-runtime"
           test -x "$runtime/bin/mkoctfile"
-          test -f "$runtime/share/featool/qualification/octave_runtime_mex_probe.c"
-          test -f "$runtime/share/featool/qualification/octave_runtime_oct_probe.cc"
+          test -f "$runtime/share/octave-minimal-runtime/qualification/octave_runtime_mex_probe.c"
+          test -f "$runtime/share/octave-minimal-runtime/qualification/octave_runtime_oct_probe.cc"
           printf '%s\n' "error('ambient user startup file was loaded');" > "$home/.octaverc"
 
           homebrew_prefix="$(brew --prefix)"
-          disabled_dir="$homebrew_prefix/.featool-runtime-disabled"
+          disabled_dir="$homebrew_prefix/.octave-minimal-runtime-disabled"
           test "$homebrew_prefix" = /usr/local
           test ! -e "$disabled_dir"
           restore_homebrew() {
@@ -463,7 +463,7 @@ jobs:
           # hide its contents rather than renaming the directory itself.
           sudo mkdir "$disabled_dir"
           sudo find "$homebrew_prefix" -mindepth 1 -maxdepth 1 \
-            ! -name .featool-runtime-disabled -exec mv {} "$disabled_dir/" \;
+            ! -name .octave-minimal-runtime-disabled -exec mv {} "$disabled_dir/" \;
           test ! -e "$homebrew_prefix/bin/brew"
 
           env -i \
@@ -471,7 +471,7 @@ jobs:
             PATH="/usr/bin:/bin" \
             LANG=C \
             LC_ALL=C \
-            "$runtime/bin/featool-octave" \
+            "$runtime/bin/octave-runtime" \
             --quiet \
             --eval "assert(strcmp(OCTAVE_VERSION,'$OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); assert(~isempty(jsonencode(struct('a',1)))); disp('MACOS_NO_HOMEBREW_RUNTIME=pass')"
 
@@ -482,7 +482,7 @@ jobs:
               LANG=C \
               LC_ALL=C \
               OPENBLAS_NUM_THREADS="$openblas_threads" \
-              "$runtime/bin/featool-octave" \
+              "$runtime/bin/octave-runtime" \
               --quiet \
               --eval "A=reshape(sin(1:1600),40,40); B=A'*A+eye(40); tic; C=A*A'; Z=complex(A,fliplr(A)); CZ=Z*Z'; R=chol(B); [U,S,V]=svd(A); [Q,D]=eig(B); elapsed=toc; assert(norm(C-C','fro')/max(1,norm(C,'fro'))<1e-12); assert(norm(CZ-CZ','fro')/max(1,norm(CZ,'fro'))<1e-12); assert(norm(R'*R-B,'fro')/norm(B,'fro')<1e-10); assert(norm(U*S*V'-A,'fro')/norm(A,'fro')<1e-10); assert(norm(B*Q-Q*D,'fro')/norm(B,'fro')<1e-10); printf('MACOS_DENSE_BLAS_THREADS=$openblas_threads elapsed=%.6f\\n',elapsed);"
           done
@@ -494,7 +494,7 @@ jobs:
             LANG=C \
             LC_ALL=C \
             "$runtime/bin/mkoctfile" \
-            --mex "$runtime/share/featool/qualification/octave_runtime_mex_probe.c" \
+            --mex "$runtime/share/octave-minimal-runtime/qualification/octave_runtime_mex_probe.c" \
             -o "$mex"
           oct="$RUNNER_TEMP/octave_runtime_oct_probe.oct"
           env -i \
@@ -503,7 +503,7 @@ jobs:
             LANG=C \
             LC_ALL=C \
             "$runtime/bin/mkoctfile" \
-            "$runtime/share/featool/qualification/octave_runtime_oct_probe.cc" \
+            "$runtime/share/octave-minimal-runtime/qualification/octave_runtime_oct_probe.cc" \
             -o "$oct"
           for config_var in CPPFLAGS CXXFLAGS LDFLAGS F77 FLIBS BLAS_LIBS LAPACK_LIBS FFTW3_LDFLAGS FFTW3F_LDFLAGS OCT_LINK_OPTS OCT_LINK_DEPS OCTAVE_LINK_OPTS; do
             config_value="$(env -i \
@@ -542,13 +542,13 @@ jobs:
             PATH="/usr/bin:/bin" \
             LANG=C \
             LC_ALL=C \
-            "$runtime/bin/featool-octave" \
+            "$runtime/bin/octave-runtime" \
             --quiet \
             --eval "addpath('$RUNNER_TEMP'); y=octave_runtime_no_homebrew_probe(41); assert(y==42); z=octave_runtime_oct_probe(41); assert(z==42); disp('MACOS_NO_HOMEBREW_MEX=pass'); disp('MACOS_NO_HOMEBREW_OCT=pass')"
 
-          if [[ "$RUNTIME_PROFILE" == featool-qt-graphics ]]; then
+          if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
             qt_result="$(env -i HOME="$home" PATH="/usr/bin:/bin" LANG=C LC_ALL=C \
-              QT_QPA_PLATFORM=cocoa "$runtime/bin/featool-octave-qt" --quiet \
+              QT_QPA_PLATFORM=cocoa "$runtime/bin/octave-runtime-qt" --quiet \
               "$GITHUB_WORKSPACE/util/qualify_qt_graphics.m")"
             printf '%s\n' "$qt_result"
             grep -Fx 'QT_GRAPHICS=pass' <<<"$qt_result"
@@ -600,7 +600,7 @@ jobs:
       - name: Download freshly built headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-macos-x64-headless
+          name: octave-minimal-runtime-macos-x64-headless
           path: ${{ runner.temp }}/runner-release
 
       - name: Set runner environment sentinel
@@ -618,22 +618,22 @@ jobs:
         run: |
           set -euo pipefail
           test "${{ steps.setup.outputs.asset }}" = \
-            featool-octave-runtime-macos-x64-headless-runner.tar.zst
+            octave-minimal-runtime-macos-x64-headless-runner.tar.zst
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
           octave-cli --quiet --eval \
             "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_CLI_SETUP=pass')"
           site_init="$RUNNER_TEMP/hostile-site-init.m"
           version_init="$RUNNER_TEMP/hostile-version-init.m"
-          printf '%s\n' "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
-          printf '%s\n' "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
+          printf '%s\n' "error('OCTAVE_RUNTIME_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
+          printf '%s\n' "error('OCTAVE_RUNTIME_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
           export OCTAVE_SITE_INITFILE="$site_init"
           export OCTAVE_VERSION_INITFILE="$version_init"
-          export FEATOOL_EXPECT_PACKAGED_MEX=1
-          export FEATOOL_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
-          contract_cwd="$RUNNER_TEMP/featool-contract-cwd"
+          export OCTAVE_RUNTIME_EXPECT_PACKAGED_MEX=1
+          export OCTAVE_RUNTIME_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
+          contract_cwd="$RUNNER_TEMP/octave-runtime-contract-cwd"
           mkdir -p "$contract_cwd"
           cd "$contract_cwd"
-          octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
+          octave-cli --quiet --eval "addpath(getenv('OCTAVE_RUNTIME_CONTRACT_TEST_DIR')); octave_runtime_contract"
 
   openblas-compatibility:
     if: ${{ inputs.performance_compare_run_id != '' }}
@@ -641,7 +641,7 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 20
     env:
-      RUNTIME_ASSET: featool-octave-runtime-macos-x64-headless
+      RUNTIME_ASSET: octave-minimal-runtime-macos-x64-headless
 
     steps:
       - name: Download current macOS x86_64 headless runtime
@@ -705,10 +705,10 @@ jobs:
               "deployment_target",
           )
           expected = {
-              "artifact": "featool-octave-runtime-macos-x86_64",
+              "artifact": "octave-minimal-runtime-macos-x86_64",
               "platform": "macos-x86_64",
               "architecture": "x86_64",
-              "profile": "headless-cli-featool",
+              "profile": "headless-cli-minimal",
               "octave_version": sys.argv[3],
               "source_sha256": sys.argv[5].lower(),
               "deployment_target": sys.argv[4],
@@ -774,7 +774,7 @@ jobs:
               LANG=C \
               LC_ALL=C \
               OPENBLAS_NUM_THREADS="$threads" \
-              "$runtime/bin/featool-octave" --quiet --eval \
+              "$runtime/bin/octave-runtime" --quiet --eval \
               "A=reshape(sin(1:1048576),1024,1024); B=A'*A+eye(1024); W=A(1:128,1:128)*A(1:128,1:128)'; assert(rows(W)==128); tic; C=A*A'; R=chol(B); S=svd(A(1:384,1:384)); Z=complex(A(1:512,1:512),fliplr(A(1:512,1:512))); CZ=Z*Z'; elapsed=toc; assert(norm(C-C','fro')/norm(C,'fro')<1e-12); assert(norm(R'*R-B,'fro')/norm(B,'fro')<1e-10); assert(all(S>=0)); assert(norm(CZ-CZ','fro')/norm(CZ,'fro')<1e-12); printf('BENCH_SECONDS=%.9f\\n',elapsed);" \
               | awk -F= '/^BENCH_SECONDS=/{print $2}'
           }
@@ -840,8 +840,8 @@ jobs:
       matrix:
         profile: [headless, qt]
     env:
-      RUNTIME_ASSET: featool-octave-runtime-macos-x64-${{ matrix.profile }}
-      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'featool-qt-graphics' || 'headless-cli-featool' }}
+      RUNTIME_ASSET: octave-minimal-runtime-macos-x64-${{ matrix.profile }}
+      RUNTIME_PROFILE: ${{ matrix.profile == 'qt' && 'qt-graphics' || 'headless-cli-minimal' }}
 
     steps:
       - name: Download current macOS x86_64 runtime
@@ -886,7 +886,7 @@ jobs:
             (
               cd "$directory"
               sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
-              if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+              if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
                 sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"
               fi
             )
@@ -898,7 +898,7 @@ jobs:
             "$GITHUB_RUN_ID" "$COMPARE_RUN_ID" "$current_sha" "$previous_sha" \
             | tee "$evidence/comparison.txt"
           test "$current_sha" = "$previous_sha"
-          if [[ "$RUNTIME_PROFILE" == headless-cli-featool ]]; then
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             current_runner_sha="$(sha256sum "$current/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
             previous_runner_sha="$(sha256sum "$previous/$RUNTIME_ASSET-runner.tar.zst" | awk '{print $1}')"
             printf 'current_runner_sha256=%s\ncomparison_runner_sha256=%s\n' \

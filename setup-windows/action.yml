@@ -1,5 +1,5 @@
 name: Setup minimal GNU Octave for Windows
-description: Download and activate the released Windows x64 headless FEATool Octave runtime.
+description: Download and activate the released Windows x64 headless minimal Octave runtime.
 inputs:
   release:
     description: Release tag to install, or latest.

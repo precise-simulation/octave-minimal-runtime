@@ -18,18 +18,10 @@ param(
     [string]$CurlSourceSha256 = '8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5',
     [ValidateSet('fftw', 'fftpack-probe')]
     [string]$FFTBackend = 'fftw',
-    [string]$FeatoolRoot = '',
-    [string]$PyRuntimeSource = '',
-    [switch]$ValidatePackagedPyRuntime,
-    [switch]$StrictIsolation,
     [switch]$ConfigureOnly
 )
 
 $ErrorActionPreference = 'Stop'
-
-if ($FFTBackend -eq 'fftpack-probe' -and $FeatoolRoot) {
-    throw 'FFTBackend=fftpack-probe requests Octave 11.3''s documented FFTPACK fallback, but the pinned release source/runtime exposes no working public fft/ifft fallback; this probe cannot run FEATool qualification'
-}
 
 function Get-FullPath([string]$Path) {
     if ([IO.Path]::IsPathRooted($Path)) {
@@ -117,13 +109,6 @@ $WorkRoot = Get-FullPath $WorkRoot
 if ($CurlSource) {
     $CurlSource = Get-FullPath (Resolve-Path -LiteralPath $CurlSource).Path
 }
-if ($FeatoolRoot) {
-    $FeatoolRoot = Get-FullPath (Resolve-Path -LiteralPath $FeatoolRoot).Path
-}
-if ($PyRuntimeSource) {
-    $PyRuntimeSource = Get-FullPath (Resolve-Path -LiteralPath $PyRuntimeSource).Path
-}
-
 if ($FFTBackend -eq 'fftpack-probe') {
     $BundledFftpack = Join-Path $OctaveSource 'liboctave\external\fftpack'
     if (Test-Path -LiteralPath $BundledFftpack) {
@@ -143,15 +128,6 @@ if ($FFTBackend -eq 'fftpack-probe') {
 
 if ($CurlMode -eq 'schannel' -and -not $CurlSource) {
     throw 'CurlSource is required when CurlMode=schannel'
-}
-if ($ValidatePackagedPyRuntime -and -not $FeatoolRoot) {
-    throw 'FeatoolRoot is required with ValidatePackagedPyRuntime'
-}
-if ($StrictIsolation -and -not $FeatoolRoot) {
-    throw 'FeatoolRoot is required with StrictIsolation'
-}
-if ($PyRuntimeSource -and -not $FeatoolRoot) {
-    throw 'FeatoolRoot is required with PyRuntimeSource'
 }
 $ToolchainMingw = Join-Path $ToolchainRoot 'mingw64'
 $ToolchainBin = Join-Path $ToolchainMingw 'bin'
@@ -199,14 +175,14 @@ New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
 
 $OctaveBuild = Join-Path $WorkRoot 'octave-build'
 $OctaveSourceAlias = Join-Path $WorkRoot 'octave-source'
-$InstallRoot = Join-Path $ToolchainRoot 'opt\featool-octave-source'
-$InstallRootMsys = '/opt/featool-octave-source'
+$InstallRoot = Join-Path $ToolchainRoot 'opt\octave-runtime-source'
+$InstallRootMsys = '/opt/octave-runtime-source'
 $ConfigureArgsFile = Join-Path $OctaveBuild 'configure-args.txt'
 $ToolchainProvenance = Join-Path $OctaveBuild 'toolchain.txt'
 $QualificationMex = Join-Path $OctaveBuild 'qualification\octave_runtime_mex_probe.mex'
 $CurlPrefix = ''
 $ExpectedCurlDll = ''
-$CurlPrefixMsys = '/opt/featool-curl-schannel'
+$CurlPrefixMsys = '/opt/octave-minimal-curl-schannel'
 
 New-Item -ItemType Junction -Path $OctaveSourceAlias -Target $OctaveSource | Out-Null
 if (Test-Path -LiteralPath $InstallRoot) {
@@ -220,7 +196,7 @@ $MexSourceMsys = Convert-ToMsysPath (Join-Path $RepositoryRoot 'test\fixtures\oc
 
 if ($CurlMode -eq 'schannel') {
     $CurlBuild = Join-Path $WorkRoot 'curl-build'
-    $CurlPrefix = Join-Path $ToolchainRoot 'opt\featool-curl-schannel'
+    $CurlPrefix = Join-Path $ToolchainRoot 'opt\octave-minimal-curl-schannel'
     if (Test-Path -LiteralPath $CurlPrefix) {
         Remove-Item -LiteralPath $CurlPrefix -Recurse -Force
     }
@@ -342,7 +318,7 @@ try {
         @"
 try
   fft([1 2 3 4]);
-  error('FEATOOL_FFTPACK_PROBE_UNEXPECTED_FFT_SUCCESS');
+  error('OCTAVE_RUNTIME_FFTPACK_PROBE_UNEXPECTED_FFT_SUCCESS');
 catch err
   assert(~isempty(strfind(err.message,'support for FFTW was unavailable or disabled')));
 end
@@ -367,25 +343,6 @@ disp('WINDOWS_SOURCE_RUNTIME=pass');
     if ($null -eq $OldOctaveHome) { Remove-Item Env:OCTAVE_HOME -ErrorAction SilentlyContinue } else { $env:OCTAVE_HOME = $OldOctaveHome }
     if ($null -eq $OldOctaveExecHome) { Remove-Item Env:OCTAVE_EXEC_HOME -ErrorAction SilentlyContinue } else { $env:OCTAVE_EXEC_HOME = $OldOctaveExecHome }
     if ($null -eq $OldOctavePath) { Remove-Item Env:OCTAVE_PATH -ErrorAction SilentlyContinue } else { $env:OCTAVE_PATH = $OldOctavePath }
-}
-
-if ($FeatoolRoot) {
-    $Qualifier = Join-Path $PSScriptRoot 'qualify_octave_runtime_windows.ps1'
-    $QualifierArguments = @{
-        RuntimeRoot = $Destination
-        FeatoolRoot = $FeatoolRoot
-        ExcludedOctaveRoot = $ToolchainRoot
-    }
-    if ($PyRuntimeSource) {
-        $QualifierArguments.PyRuntimeSource = $PyRuntimeSource
-    }
-    if ($ValidatePackagedPyRuntime) {
-        $QualifierArguments.ValidatePackagedPyRuntime = $true
-    }
-    if ($StrictIsolation) {
-        $QualifierArguments.StrictIsolation = $true
-    }
-    & $Qualifier @QualifierArguments
 }
 
 Write-Output 'windows_source_build=pass'

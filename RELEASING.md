@@ -7,7 +7,7 @@ and [`util/octave_release.py`](util/octave_release.py).
 
 ## Choose the release path
 
-Use **Actions → Release latest GNU Octave → Run workflow** for the normal
+Use **Actions > Release latest GNU Octave > Run workflow** for the normal
 upstream-version release. Run it from the default branch with **Build only**
 unchecked. The resolver finds the latest stable GNU Octave version, verifies the
 official source and Windows archives and detached signatures, and compares that
@@ -47,6 +47,8 @@ for development and regression testing. Do not update those defaults merely to
 publish a newer upstream version: the release resolver passes the verified
 version, URLs, and SHA-256 values into each reusable build workflow.
 
+The release is a standalone GNU Octave runtime. Do not add application source code, private qualification bundles, application-specific Python runtimes, or product installers to this workflow or its release assets.
+
 The current release contract is:
 
 | Platform | Profiles | Release contract |
@@ -84,7 +86,7 @@ rerunning it.
 ## Published assets
 
 Archives use
-`featool-octave-runtime-<platform>-<arch>-<profile>.tar.gz`, with a matching
+`octave-minimal-runtime-<platform>-<arch>-<profile>.tar.gz`, with a matching
 `.sha256` file for every archive. Every headless profile additionally publishes a
 `-runner.tar.zst` archive and matching checksum for GitHub-hosted runner use.
 Linux and macOS packages also publish their runtime manifests separately.
@@ -96,6 +98,13 @@ source evidence JSON files and `curl-8.23.0-COPYING` so the evidence behind the
 receipt and the custom libcurl notice remain durable release assets. Every release
 includes `release-metadata.json` with the verified upstream URLs and hashes,
 workflow commit, and the exact same Windows headless selection receipt.
+
+After a new release is public, dispatch the three manual runner setup smoke tests
+(`Test Windows runner setup`, `Test Linux runner setup`, and `Test macOS runner
+setup`). They install the public `latest` release using the setup actions and run
+the same source-independent contract. These workflows are intentionally manual so
+an asset-namespace migration can be validated after publication without requiring
+legacy release-name fallbacks in the setup actions.
 
 The publisher validates the complete expected asset set before making the draft
 public. It checks embedded Windows headless/Qt manifests and the selection

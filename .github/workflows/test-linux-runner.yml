@@ -2,18 +2,6 @@ name: Test Linux runner setup
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/test-linux-runner.yml
-      - setup-linux/**
-      - test/**
-  pull_request:
-    paths:
-      - .github/workflows/test-linux-runner.yml
-      - setup-linux/**
-      - test/**
 
 permissions:
   contents: read
@@ -24,10 +12,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Install current released runtime
+      - name: Install latest released runtime
         uses: ./setup-linux
-        with:
-          release: v11.3.0-6
       - name: Run Octave through runner shims
         shell: bash
         run: |
@@ -35,21 +21,21 @@ jobs:
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp(['RUNNER_OCTAVE=', OCTAVE_VERSION])"
           OCTAVE_PATH="$RUNNER_TEMP" octave-cli --quiet --eval \
             "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_SETUP=pass')"
-      - name: Run FEATool runtime contract through runner shim
+      - name: Run Octave runtime contract through runner shim
         shell: bash
         run: |
           set -euo pipefail
           site_init="$RUNNER_TEMP/hostile-site-init.m"
           version_init="$RUNNER_TEMP/hostile-version-init.m"
-          printf '%s\n' "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
-          printf '%s\n' "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
+          printf '%s\n' "error('OCTAVE_RUNTIME_HOSTILE_SITE_INIT_EXECUTED');" > "$site_init"
+          printf '%s\n' "error('OCTAVE_RUNTIME_HOSTILE_VERSION_INIT_EXECUTED');" > "$version_init"
           export OCTAVE_SITE_INITFILE="$site_init"
           export OCTAVE_VERSION_INITFILE="$version_init"
-          export FEATOOL_EXPECT_LD_LIBRARY_PATH_ISOLATION=1
-          export FEATOOL_EXPECT_PACKAGED_MEX=1
+          export OCTAVE_RUNTIME_EXPECT_LD_LIBRARY_PATH_ISOLATION=1
+          export OCTAVE_RUNTIME_EXPECT_PACKAGED_MEX=1
           export LD_LIBRARY_PATH="$RUNNER_TEMP/missing-library-path"
-          export FEATOOL_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
-          contract_cwd="$RUNNER_TEMP/featool-contract-cwd"
+          export OCTAVE_RUNTIME_CONTRACT_TEST_DIR="$GITHUB_WORKSPACE/test"
+          contract_cwd="$RUNNER_TEMP/octave-runtime-contract-cwd"
           mkdir -p "$contract_cwd"
           cd "$contract_cwd"
-          octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
+          octave-cli --quiet --eval "addpath(getenv('OCTAVE_RUNTIME_CONTRACT_TEST_DIR')); octave_runtime_contract"

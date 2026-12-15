@@ -201,7 +201,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $sourceDistribution = "octave-$env:OCTAVE_VERSION-source+w64-toolchain"
-          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-minimal-nohelp' } else { 'headless-cli-minimal-nohelp-fftpack-probe' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:SOURCE_RUNTIME `
             -ExpectedProfile $expectedProfile `
@@ -323,7 +323,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $output = Join-Path $env:GITHUB_WORKSPACE 'artifacts\${{ matrix.variant }}'
           New-Item -ItemType Directory -Path $output -Force | Out-Null
-          $archive = Join-Path $output 'featool-octave-runtime-win-x64-headless.tar.gz'
+          $archive = Join-Path $output 'octave-minimal-runtime-win-x64-headless.tar.gz'
           @'
           import gzip
           import sys
@@ -342,7 +342,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Could not create $archive" }
 
           $sourceDistribution = "octave-$env:OCTAVE_VERSION-source+w64-toolchain"
-          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-minimal-nohelp' } else { 'headless-cli-minimal-nohelp-fftpack-probe' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:SOURCE_RUNTIME `
             -ExpectedProfile $expectedProfile `
@@ -362,14 +362,14 @@ jobs:
               shutil.copyfileobj(source, destination)
           '@ | python - $archive $tarPath
           if ($LASTEXITCODE -ne 0) { throw 'Could not recover deterministic tar payload' }
-          $runnerArchive = Join-Path $output 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          $runnerArchive = Join-Path $output 'octave-minimal-runtime-win-x64-headless-runner.tar.zst'
           & zstd.exe -q -T0 -19 -f $tarPath -o $runnerArchive
           if ($LASTEXITCODE -ne 0) { throw "Could not create $runnerArchive" }
           Remove-Item -LiteralPath $tarPath -Force
           $runnerHash = (Get-FileHash -LiteralPath $runnerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
           "$runnerHash  $([IO.Path]::GetFileName($runnerArchive))" | Set-Content -LiteralPath ($runnerArchive + '.sha256') -Encoding ascii
 
-          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-featool-nohelp' } else { 'headless-cli-featool-nohelp-fftpack-probe' }
+          $expectedProfile = if ('${{ matrix.fft_backend }}' -eq 'fftw') { 'headless-cli-minimal-nohelp' } else { 'headless-cli-minimal-nohelp-fftpack-probe' }
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:SOURCE_RUNTIME `
             -ExpectedProfile $expectedProfile `
@@ -395,7 +395,7 @@ jobs:
       - name: Upload source runtime variant
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-win-x64-source-${{ matrix.variant }}
+          name: octave-minimal-runtime-win-x64-source-${{ matrix.variant }}
           path: artifacts/${{ matrix.variant }}
           if-no-files-found: error
           compression-level: 0
@@ -406,7 +406,7 @@ jobs:
         if: ${{ inputs.verify_reproducibility }}
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-source-manifest-${{ matrix.variant }}
+          name: octave-runtime-source-manifest-${{ matrix.variant }}
           path: ${{ env.SOURCE_RUNTIME }}\runtime-manifest.json
           if-no-files-found: error
           compression-level: 0
@@ -521,7 +521,7 @@ jobs:
       - name: Download primary manifest
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-source-manifest-${{ matrix.variant }}
+          name: octave-runtime-source-manifest-${{ matrix.variant }}
           path: ${{ runner.temp }}\primary-manifest
 
       - name: Rebuild source variant from fresh work root
@@ -577,7 +577,7 @@ jobs:
       - name: Upload reproducibility evidence
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-source-reproducibility-${{ matrix.variant }}
+          name: octave-runtime-source-reproducibility-${{ matrix.variant }}
           path: ${{ env.SOURCE_REPRO_EVIDENCE }}
           if-no-files-found: error
           compression-level: 0
@@ -593,14 +593,14 @@ jobs:
       - name: Download source-build evidence
         uses: actions/download-artifact@v8
         with:
-          pattern: featool-octave-runtime-win-x64-source-*
+          pattern: octave-minimal-runtime-win-x64-source-*
           path: ${{ runner.temp }}\source-variants
 
       - name: Download reproducibility evidence
         if: ${{ inputs.verify_reproducibility }}
         uses: actions/download-artifact@v8
         with:
-          pattern: featool-octave-source-reproducibility-*
+          pattern: octave-runtime-source-reproducibility-*
           path: ${{ runner.temp }}\source-reproducibility
 
       - name: Publish source-build comparison
@@ -624,7 +624,7 @@ jobs:
           }
 
           function Invoke-VariantBenchmark([string]$Variant, [string]$FFTBackend, [string]$ArtifactDir) {
-            $archive = Join-Path $ArtifactDir 'featool-octave-runtime-win-x64-headless.tar.gz'
+            $archive = Join-Path $ArtifactDir 'octave-minimal-runtime-win-x64-headless.tar.gz'
             if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
               throw "Runtime archive is missing for $Variant`: $archive"
             }
@@ -680,7 +680,7 @@ jobs:
                 if (-not $fftLine) { throw "FFT benchmark did not report timing for $Variant" }
                 $fftSeconds = [double]::Parse(($fftLine -split '=',2)[1], [Globalization.CultureInfo]::InvariantCulture)
               } else {
-                $probe = "try, fft([1 2 3 4]); error('FEATOOL_FFTPACK_PROBE_UNEXPECTED_FFT_SUCCESS'); catch err, assert(~isempty(strfind(err.message,'support for FFTW was unavailable or disabled'))); end; disp('FFTPACK_FALLBACK_UNAVAILABLE_EXPECTED=pass');"
+                $probe = "try, fft([1 2 3 4]); error('OCTAVE_RUNTIME_FFTPACK_PROBE_UNEXPECTED_FFT_SUCCESS'); catch err, assert(~isempty(strfind(err.message,'support for FFTW was unavailable or disabled'))); end; disp('FFTPACK_FALLBACK_UNAVAILABLE_EXPECTED=pass');"
                 & $octave --quiet --no-init-all --no-window-system --eval $probe
                 if ($LASTEXITCODE -ne 0) { throw "Expected FFTPACK fallback-unavailable probe failed for $Variant" }
                 $fftContract = 'unavailable-in-pinned-octave-11.3.0'
@@ -706,8 +706,8 @@ jobs:
             $evidence = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
             $artifactDir = Split-Path -Parent $file.FullName
             $manifestPath = Join-Path $artifactDir 'runtime-manifest.json'
-            $gzipArchive = Join-Path $artifactDir 'featool-octave-runtime-win-x64-headless.tar.gz'
-            $zstdArchive = Join-Path $artifactDir 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+            $gzipArchive = Join-Path $artifactDir 'octave-minimal-runtime-win-x64-headless.tar.gz'
+            $zstdArchive = Join-Path $artifactDir 'octave-minimal-runtime-win-x64-headless-runner.tar.zst'
             foreach ($required in @($manifestPath, $gzipArchive, $zstdArchive)) {
               if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
                 throw "Source-build artifact for $($evidence.variant) is missing $required"
@@ -796,7 +796,7 @@ jobs:
       - name: Upload source-build comparison evidence
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-win-x64-source-comparison
+          name: octave-minimal-runtime-win-x64-source-comparison
           path: ${{ env.SOURCE_BUILD_COMPARISON }}
           if-no-files-found: error
           retention-days: 7
@@ -821,20 +821,20 @@ jobs:
       - name: Download source runtime variant
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-win-x64-source-${{ matrix.variant }}
+          name: octave-minimal-runtime-win-x64-source-${{ matrix.variant }}
           path: ${{ runner.temp }}\runner-release
 
       - name: Download source comparison evidence
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-win-x64-source-comparison
+          name: octave-minimal-runtime-win-x64-source-comparison
           path: ${{ runner.temp }}\source-comparison
 
       - name: Download reproducibility evidence
         if: ${{ inputs.verify_reproducibility }}
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-source-reproducibility-${{ matrix.variant }}
+          name: octave-runtime-source-reproducibility-${{ matrix.variant }}
           path: ${{ runner.temp }}\source-reproducibility
 
       - name: Resolve local release URL
@@ -855,7 +855,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $expectedAsset = 'featool-octave-runtime-win-x64-headless-runner.tar.zst'
+          $expectedAsset = 'octave-minimal-runtime-win-x64-headless-runner.tar.zst'
           if ('${{ steps.setup.outputs.asset }}' -ne $expectedAsset) {
             throw "Runner setup selected '${{ steps.setup.outputs.asset }}', expected $expectedAsset"
           }
@@ -870,18 +870,18 @@ jobs:
           }
           $siteInit = Join-Path $env:RUNNER_TEMP 'hostile-site-init.m'
           $versionInit = Join-Path $env:RUNNER_TEMP 'hostile-version-init.m'
-          "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" | Set-Content -LiteralPath $siteInit -Encoding ascii
-          "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" | Set-Content -LiteralPath $versionInit -Encoding ascii
+          "error('OCTAVE_RUNTIME_HOSTILE_SITE_INIT_EXECUTED');" | Set-Content -LiteralPath $siteInit -Encoding ascii
+          "error('OCTAVE_RUNTIME_HOSTILE_VERSION_INIT_EXECUTED');" | Set-Content -LiteralPath $versionInit -Encoding ascii
           $env:OCTAVE_SITE_INITFILE = $siteInit
           $env:OCTAVE_VERSION_INITFILE = $versionInit
-          $env:FEATOOL_EXPECT_PACKAGED_MEX = '1'
-          $env:FEATOOL_CONTRACT_TEST_DIR = Join-Path $env:GITHUB_WORKSPACE 'test'
-          $contractCwd = Join-Path $env:RUNNER_TEMP 'featool-contract-cwd'
+          $env:OCTAVE_RUNTIME_EXPECT_PACKAGED_MEX = '1'
+          $env:OCTAVE_RUNTIME_CONTRACT_TEST_DIR = Join-Path $env:GITHUB_WORKSPACE 'test'
+          $contractCwd = Join-Path $env:RUNNER_TEMP 'octave-runtime-contract-cwd'
           New-Item -ItemType Directory -Path $contractCwd -Force | Out-Null
           Push-Location $contractCwd
           try {
-            octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
-            if ($LASTEXITCODE -ne 0) { throw "FEATool runtime contract failed with exit code $LASTEXITCODE" }
+            octave-cli --quiet --eval "addpath(getenv('OCTAVE_RUNTIME_CONTRACT_TEST_DIR')); octave_runtime_contract"
+            if ($LASTEXITCODE -ne 0) { throw "Octave runtime contract failed with exit code $LASTEXITCODE" }
           } finally {
             Pop-Location
           }
@@ -904,7 +904,7 @@ jobs:
 
           $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
           if ($manifest.build_kind -ne 'source' -or
-              $manifest.profile -ne 'headless-cli-featool-nohelp' -or
+              $manifest.profile -ne 'headless-cli-minimal-nohelp' -or
               $manifest.octave_version -ne $env:OCTAVE_VERSION -or
               $manifest.curl_mode -ne '${{ matrix.curl_mode }}' -or
               $manifest.fft_backend -ne '${{ matrix.fft_backend }}') {
@@ -962,7 +962,7 @@ jobs:
             comparison_evidence_sha256 = (Get-FileHash -LiteralPath $comparisonPath -Algorithm SHA256).Hash.ToLowerInvariant()
             reproducibility_evidence_sha256 = $reproducibilityEvidenceSha256
             reproducibility_checked = $reproducibilityChecked
-            qualification_suite = 'test/featool_runtime_contract.m'
+            qualification_suite = 'test/octave_runtime_contract.m'
             qualification = 'pass'
             promotion_eligible = $reproducibilityChecked
             workflow_run_id = '${{ github.run_id }}'
@@ -975,7 +975,7 @@ jobs:
       - name: Upload minimal qualification evidence
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-source-minimal-qualification-${{ matrix.variant }}
+          name: octave-runtime-source-minimal-qualification-${{ matrix.variant }}
           path: ${{ env.SOURCE_MINIMAL_QUALIFICATION_EVIDENCE }}
           if-no-files-found: error
           compression-level: 0

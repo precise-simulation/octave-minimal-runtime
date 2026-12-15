@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare and verify the relocatable FEATool GNU Octave Linux runtime."""
+"""Prepare and verify the relocatable standalone GNU Octave Linux runtime."""
 
 from __future__ import annotations
 
@@ -19,11 +19,11 @@ import tempfile
 from typing import Iterable
 
 
-ARTIFACT = "featool-octave-runtime-linux-x64"
+ARTIFACT = "octave-minimal-runtime-linux-x64"
 PLATFORM = "linux-x64"
 OCTAVE_VERSION = "11.3.0"
-PROFILE = "headless-cli-featool"
-QT_PROFILE = "featool-qt-graphics"
+PROFILE = "headless-cli-minimal"
+QT_PROFILE = "qt-graphics"
 MANIFEST_NAME = "runtime-manifest.json"
 DEPENDENCY_DIR = Path("lib/runtime-deps")
 
@@ -1262,10 +1262,10 @@ def verify_tree(root: Path, expected_profile: str, smoke: bool) -> dict[str, obj
 
 
 def run_smoke(root: Path) -> None:
-    launcher = root / "bin/featool-octave"
+    launcher = root / "bin/octave-runtime"
     if not launcher.is_file():
         raise RuntimeErrorWithContext(f"runtime launcher is missing: {launcher}")
-    with tempfile.TemporaryDirectory(prefix="featool-octave-smoke-") as home:
+    with tempfile.TemporaryDirectory(prefix="octave-runtime-smoke-") as home:
         Path(home, ".octaverc").write_text(
             "error('ambient user startup file was loaded');\\n",
             encoding="utf-8",
@@ -1306,7 +1306,7 @@ def verify_archive(
     archive = archive.resolve()
     if not archive.is_file():
         raise RuntimeErrorWithContext(f"archive is missing: {archive}")
-    with tempfile.TemporaryDirectory(prefix="featool-octave-archive-") as temp:
+    with tempfile.TemporaryDirectory(prefix="octave-runtime-archive-") as temp:
         root = Path(temp)
         run(["tar", "-xf", str(archive), "-C", str(root)])
         verify_tree(root, expected_profile, smoke)

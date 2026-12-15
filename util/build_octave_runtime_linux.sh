@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROFILE="headless-cli-featool"
-CONFIGURED_PREFIX="/opt/featool-octave"
+PROFILE="headless-cli-minimal"
+CONFIGURED_PREFIX="/opt/octave-runtime"
 
 usage() {
   cat <<'EOF'
@@ -52,7 +52,7 @@ while [[ $# -gt 0 ]]; do
     --expected-gcc-major) expected_gcc_major="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     --validate) validate=1; shift ;;
-    --graphics-support) graphics_support=1; PROFILE="featool-qt-graphics"; shift ;;
+    --graphics-support) graphics_support=1; PROFILE="qt-graphics"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -383,7 +383,7 @@ rm -rf "$install_root"
 
 # Ship the qualification MEX with the runtime so the exact archived payload can
 # exercise MEX loading again in clean compatibility containers.
-qualification_dir="$destination/share/featool/qualification"
+qualification_dir="$destination/share/octave-minimal-runtime/qualification"
 mkdir -p "$qualification_dir"
 cp "$probe_dir/octave_runtime_mex_probe.mex" \
   "$qualification_dir/octave_runtime_mex_probe.mex"
@@ -433,7 +433,7 @@ if [[ -f "$source_dir/COPYING" ]]; then
   cp "$source_dir/COPYING" "$destination/licenses/GNU-Octave-COPYING"
 fi
 
-cat > "$destination/bin/featool-octave" <<'EOF'
+cat > "$destination/bin/octave-runtime" <<'EOF'
 #!/bin/sh
 set -eu
 case "$0" in
@@ -458,15 +458,15 @@ if [ -z "${CURLOPT_CAINFO:-}" ] && [ -z "${CURLOPT_CAPATH:-}" ]; then
     fi
   done
 fi
-if [ "${0##*/}" = featool-octave-qt ]; then
+if [ "${0##*/}" = octave-runtime-qt ]; then
   unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
   exec "$runtime_root/bin/octave" --no-gui --no-init-all "$@"
 fi
 exec "$runtime_root/bin/octave-cli" --no-window-system --no-init-all "$@"
 EOF
-chmod 0755 "$destination/bin/featool-octave"
+chmod 0755 "$destination/bin/octave-runtime"
 if [[ "$graphics_support" -eq 1 ]]; then
-  ln -s featool-octave "$destination/bin/featool-octave-qt"
+  ln -s octave-runtime "$destination/bin/octave-runtime-qt"
 fi
 
 runtime_prepare_args=(
@@ -496,7 +496,7 @@ fi
 if [[ "$validate" -eq 1 ]]; then
   validation_home="$build_dir/validation-home"
   mkdir -p "$validation_home"
-  runtime_launcher="$destination/bin/featool-octave"
+  runtime_launcher="$destination/bin/octave-runtime"
   octave_probe_dir="${qualification_dir//\\//}"
   octave_probe_dir="${octave_probe_dir//\'/\'\'}"
   eval_code="assert(strcmp(OCTAVE_VERSION,'$OCTAVE_VERSION')); A=sparse([4 -1;-1 4]); b=[1;2]; x=A\\b; assert(norm(A*x-b)<1e-12); e=eigs(sparse(diag(1:5)),1); assert(abs(e-5)<1e-8); f=fft([1 2 3 4]); assert(numel(f)==4); p=[0 0;1 0;0 1;1 1]; k=convhull(p(:,1),p(:,2)); assert(numel(k)>=4); t=delaunay(p(:,1),p(:,2)); assert(rows(t)>=2); fn=[tempname() '.h5']; q=magic(3); save('-hdf5',fn,'q'); clear q; load(fn); assert(isequal(q,magic(3))); unlink(fn); fn=tempname(); fid=fopen(fn,'w'); fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); assert(strcmp(strtrim(txt),'curl-ok')); assert(~isempty(jsonencode(struct('a',1)))); disp('LINUX_NUMERICAL_RUNTIME=pass');"
@@ -549,7 +549,7 @@ EOF
     -config "$tls_probe_dir/openssl.cnf" \
     -keyout "$tls_probe_dir/ca.key" \
     -out "$tls_probe_dir/ca.crt" \
-    -subj '/CN=FEATool Runtime Test CA' \
+    -subj '/CN=Octave Runtime Test CA' \
     -days 1
   env LD_LIBRARY_PATH="$openssl_env" "$openssl_command" req \
     -newkey rsa:2048 -nodes \

@@ -18,13 +18,7 @@ on:
         required: false
         type: string
         default: fd3cf0e885467a15211b8ceded42800432a5462481324d49a896ef257e05d1a0
-  workflow_dispatch:
-    inputs:
-      qualify_featool:
-        description: Run authenticated FEATool + packaged PyRuntime qualification
-        required: false
-        default: false
-        type: boolean
+  workflow_dispatch: {}
   push:
     branches:
       - main
@@ -33,7 +27,6 @@ on:
       - setup-windows/**
       - test/**
       - util/build_octave_runtime.ps1
-      - util/qualify_octave_runtime_windows.ps1
       - util/verify_octave_runtime.ps1
   pull_request:
     paths:
@@ -41,7 +34,6 @@ on:
       - setup-windows/**
       - test/**
       - util/build_octave_runtime.ps1
-      - util/qualify_octave_runtime_windows.ps1
       - util/verify_octave_runtime.ps1
 
 permissions:
@@ -127,7 +119,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $destination = Join-Path $env:RUNNER_TEMP 'featool-octave-headless'
+          $destination = Join-Path $env:RUNNER_TEMP 'octave-runtime-headless'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
             -OctaveRoot $env:OCTAVE_ROOT `
             -Destination $destination `
@@ -143,7 +135,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:HEADLESS_RUNTIME `
-            -ExpectedProfile 'headless-cli-featool' `
+            -ExpectedProfile 'headless-cli-minimal' `
             -ExpectedVersion $env:OCTAVE_VERSION
           if ($LASTEXITCODE -ne 0) {
             throw "Headless runtime manifest verification failed with exit code $LASTEXITCODE"
@@ -235,7 +227,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $destination = Join-Path $env:RUNNER_TEMP 'featool-octave-qt'
+          $destination = Join-Path $env:RUNNER_TEMP 'octave-runtime-qt'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
             -OctaveRoot $env:OCTAVE_ROOT `
             -Destination $destination `
@@ -252,7 +244,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\verify_octave_runtime.ps1 `
             -RuntimeRoot $env:QT_RUNTIME `
-            -ExpectedProfile 'featool-qt-graphics' `
+            -ExpectedProfile 'qt-graphics' `
             -ExpectedVersion $env:OCTAVE_VERSION
           if ($LASTEXITCODE -ne 0) {
             throw "Qt runtime manifest verification failed with exit code $LASTEXITCODE"
@@ -365,12 +357,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $profiles = @(
-            @{ Name = 'headless'; Source = $env:HEADLESS_RUNTIME; Profile = 'headless-cli-featool'; Graphics = $false },
-            @{ Name = 'qt'; Source = $env:QT_RUNTIME; Profile = 'featool-qt-graphics'; Graphics = $true }
+            @{ Name = 'headless'; Source = $env:HEADLESS_RUNTIME; Profile = 'headless-cli-minimal'; Graphics = $false },
+            @{ Name = 'qt'; Source = $env:QT_RUNTIME; Profile = 'qt-graphics'; Graphics = $true }
           )
 
           foreach ($profile in $profiles) {
-            $repeat = Join-Path $env:RUNNER_TEMP ("featool-octave-repeat-" + $profile.Name)
+            $repeat = Join-Path $env:RUNNER_TEMP ("octave-runtime-repeat-" + $profile.Name)
             $arguments = @(
               '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '.\util\build_octave_runtime.ps1',
               '-OctaveRoot', $env:OCTAVE_ROOT,
@@ -409,8 +401,8 @@ jobs:
           New-Item -ItemType Directory -Path $output -Force | Out-Null
 
           $archives = @(
-            @{ Name = 'featool-octave-runtime-win-x64-headless'; Source = $env:HEADLESS_RUNTIME; Profile = 'headless-cli-featool' },
-            @{ Name = 'featool-octave-runtime-win-x64-qt'; Source = $env:QT_RUNTIME; Profile = 'featool-qt-graphics' }
+            @{ Name = 'octave-minimal-runtime-win-x64-headless'; Source = $env:HEADLESS_RUNTIME; Profile = 'headless-cli-minimal' },
+            @{ Name = 'octave-minimal-runtime-win-x64-qt'; Source = $env:QT_RUNTIME; Profile = 'qt-graphics' }
           )
 
           foreach ($item in $archives) {
@@ -444,7 +436,7 @@ jobs:
             "$hash  $([IO.Path]::GetFileName($archive))" |
               Set-Content -LiteralPath ($archive + '.sha256') -Encoding ascii
 
-            if ($item.Profile -eq 'headless-cli-featool') {
+            if ($item.Profile -eq 'headless-cli-minimal') {
               $tarPath = Join-Path $env:RUNNER_TEMP ($item.Name + '.tar')
               $runnerArchive = Join-Path $output ($item.Name + '-runner.tar.zst')
               @'
@@ -482,12 +474,12 @@ jobs:
       - name: Upload headless runtime
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-win-x64-headless
+          name: octave-minimal-runtime-win-x64-headless
           path: |
-            artifacts/featool-octave-runtime-win-x64-headless.tar.gz
-            artifacts/featool-octave-runtime-win-x64-headless.tar.gz.sha256
-            artifacts/featool-octave-runtime-win-x64-headless-runner.tar.zst
-            artifacts/featool-octave-runtime-win-x64-headless-runner.tar.zst.sha256
+            artifacts/octave-minimal-runtime-win-x64-headless.tar.gz
+            artifacts/octave-minimal-runtime-win-x64-headless.tar.gz.sha256
+            artifacts/octave-minimal-runtime-win-x64-headless-runner.tar.zst
+            artifacts/octave-minimal-runtime-win-x64-headless-runner.tar.zst.sha256
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -496,10 +488,10 @@ jobs:
       - name: Upload Qt graphics runtime
         uses: actions/upload-artifact@v7
         with:
-          name: featool-octave-runtime-win-x64-qt
+          name: octave-minimal-runtime-win-x64-qt
           path: |
-            artifacts/featool-octave-runtime-win-x64-qt.tar.gz
-            artifacts/featool-octave-runtime-win-x64-qt.tar.gz.sha256
+            artifacts/octave-minimal-runtime-win-x64-qt.tar.gz
+            artifacts/octave-minimal-runtime-win-x64-qt.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -516,7 +508,7 @@ jobs:
       - name: Download freshly built headless runtime
         uses: actions/download-artifact@v8
         with:
-          name: featool-octave-runtime-win-x64-headless
+          name: octave-minimal-runtime-win-x64-headless
           path: ${{ runner.temp }}\runner-release
 
       - name: Resolve local release URL
@@ -538,7 +530,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ('${{ steps.setup.outputs.asset }}' -ne 'featool-octave-runtime-win-x64-headless-runner.tar.zst') {
+          if ('${{ steps.setup.outputs.asset }}' -ne 'octave-minimal-runtime-win-x64-headless-runner.tar.zst') {
             throw "Unexpected runner asset: ${{ steps.setup.outputs.asset }}"
           }
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
@@ -547,138 +539,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "octave-cli shim failed with exit code $LASTEXITCODE" }
           $siteInit = Join-Path $env:RUNNER_TEMP 'hostile-site-init.m'
           $versionInit = Join-Path $env:RUNNER_TEMP 'hostile-version-init.m'
-          "error('FEATOOL_HOSTILE_SITE_INIT_EXECUTED');" | Set-Content -LiteralPath $siteInit -Encoding ascii
-          "error('FEATOOL_HOSTILE_VERSION_INIT_EXECUTED');" | Set-Content -LiteralPath $versionInit -Encoding ascii
+          "error('OCTAVE_RUNTIME_HOSTILE_SITE_INIT_EXECUTED');" | Set-Content -LiteralPath $siteInit -Encoding ascii
+          "error('OCTAVE_RUNTIME_HOSTILE_VERSION_INIT_EXECUTED');" | Set-Content -LiteralPath $versionInit -Encoding ascii
           $env:OCTAVE_SITE_INITFILE = $siteInit
           $env:OCTAVE_VERSION_INITFILE = $versionInit
-          $env:FEATOOL_EXPECT_PACKAGED_MEX = '1'
-          $env:FEATOOL_CONTRACT_TEST_DIR = Join-Path $env:GITHUB_WORKSPACE 'test'
-          $contractCwd = Join-Path $env:RUNNER_TEMP 'featool-contract-cwd'
+          $env:OCTAVE_RUNTIME_EXPECT_PACKAGED_MEX = '1'
+          $env:OCTAVE_RUNTIME_CONTRACT_TEST_DIR = Join-Path $env:GITHUB_WORKSPACE 'test'
+          $contractCwd = Join-Path $env:RUNNER_TEMP 'octave-runtime-contract-cwd'
           New-Item -ItemType Directory -Path $contractCwd -Force | Out-Null
           Push-Location $contractCwd
           try {
-            octave-cli --quiet --eval "addpath(getenv('FEATOOL_CONTRACT_TEST_DIR')); featool_runtime_contract"
-            if ($LASTEXITCODE -ne 0) { throw "FEATool runtime contract failed with exit code $LASTEXITCODE" }
+            octave-cli --quiet --eval "addpath(getenv('OCTAVE_RUNTIME_CONTRACT_TEST_DIR')); octave_runtime_contract"
+            if ($LASTEXITCODE -ne 0) { throw "Octave runtime contract failed with exit code $LASTEXITCODE" }
           } finally {
             Pop-Location
-          }
-
-  qualify:
-    if: github.event_name == 'workflow_dispatch' && inputs.qualify_featool
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 45
-    env:
-      FEATOOL_QUALIFICATION_URL: ${{ vars.FEATOOL_QUALIFICATION_URL }}
-      FEATOOL_QUALIFICATION_SHA256: ${{ vars.FEATOOL_QUALIFICATION_SHA256 }}
-      FEATOOL_QUALIFICATION_TOKEN: ${{ secrets.FEATOOL_QUALIFICATION_TOKEN }}
-
-    steps:
-      - name: Check out runtime builder
-        uses: actions/checkout@v7
-
-      - name: Require pinned FEATool qualification bundle
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:FEATOOL_QUALIFICATION_URL) {
-            throw 'Repository variable FEATOOL_QUALIFICATION_URL is required'
-          }
-          if ($env:FEATOOL_QUALIFICATION_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
-            throw 'Repository variable FEATOOL_QUALIFICATION_SHA256 must be a SHA-256 digest'
-          }
-
-      - name: Download and verify FEATool qualification bundle
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'featool-qualification.zip'
-          $headers = @{ Accept = 'application/octet-stream' }
-          if ($env:FEATOOL_QUALIFICATION_TOKEN) {
-            $headers.Authorization = "Bearer $env:FEATOOL_QUALIFICATION_TOKEN"
-          }
-          Invoke-WebRequest -Uri $env:FEATOOL_QUALIFICATION_URL -Headers $headers -OutFile $archive
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          $expected = $env:FEATOOL_QUALIFICATION_SHA256.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "FEATool qualification bundle SHA-256 mismatch: expected $expected, got $actual"
-          }
-
-          $root = Join-Path $env:RUNNER_TEMP 'featool-qualification'
-          Expand-Archive -LiteralPath $archive -DestinationPath $root
-          foreach ($required in @(
-            'featool\featool.m',
-            'featool\bin\pyrt\win-x64\manifest.json',
-            'featool\bin\pyrt\win-x64\bridge.mex',
-            'test\test_smoke.m',
-            'test_runner.m'
-          )) {
-            if (-not (Test-Path -LiteralPath (Join-Path $root $required) -PathType Leaf)) {
-              throw "FEATool qualification bundle is missing $required"
-            }
-          }
-          "FEATOOL_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Download and verify GNU Octave
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP $env:OCTAVE_ARCHIVE
-          Invoke-WebRequest -Uri $env:OCTAVE_URL -OutFile $archive
-          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $env:OCTAVE_SHA256) {
-            throw "GNU Octave archive SHA-256 mismatch: expected $env:OCTAVE_SHA256, got $actual"
-          }
-
-      - name: Extract and initialize GNU Octave
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP $env:OCTAVE_ARCHIVE
-          $extract = Join-Path $env:RUNNER_TEMP 'octave-source'
-          New-Item -ItemType Directory -Path $extract -Force | Out-Null
-          & 7z x $archive "-o$extract" -y
-          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed with exit code $LASTEXITCODE" }
-          $cli = Get-ChildItem -LiteralPath $extract -Recurse -Filter octave-cli.exe -File |
-            Where-Object { $_.FullName -match '\\mingw64\\bin\\octave-cli\.exe$' } |
-            Select-Object -First 1
-          if (-not $cli) { throw 'Could not locate mingw64\bin\octave-cli.exe' }
-          $mingw = Split-Path -Parent (Split-Path -Parent $cli.FullName)
-          $octaveRoot = Split-Path -Parent $mingw
-          $postInstall = Join-Path $octaveRoot 'post-install.bat'
-          if (-not (Test-Path -LiteralPath $postInstall -PathType Leaf)) {
-            throw "GNU Octave post-install script not found: $postInstall"
-          }
-          $oldPath = $env:PATH
-          $systemRoot = $env:SystemRoot
-          $env:PATH = @(
-            (Join-Path $systemRoot 'System32'),
-            $systemRoot,
-            (Join-Path $systemRoot 'System32\Wbem')
-          ) -join ';'
-          Push-Location $octaveRoot
-          try {
-            & $postInstall
-            if ($LASTEXITCODE -ne 0) { throw "GNU Octave post-install failed with exit code $LASTEXITCODE" }
-          } finally {
-            Pop-Location
-            $env:PATH = $oldPath
-          }
-          "OCTAVE_ROOT=$octaveRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Qualify FEATool and packaged PyRuntime
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $destination = Join-Path $env:RUNNER_TEMP 'featool-octave-qualified'
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\util\build_octave_runtime.ps1 `
-            -OctaveRoot $env:OCTAVE_ROOT `
-            -Destination $destination `
-            -ExpectedVersion $env:OCTAVE_VERSION `
-            -FeatoolRoot $env:FEATOOL_ROOT `
-            -Validate `
-            -ValidatePackagedPyRuntime `
-            -StrictIsolation
-          if ($LASTEXITCODE -ne 0) {
-            throw "Hosted FEATool qualification failed with exit code $LASTEXITCODE"
           }

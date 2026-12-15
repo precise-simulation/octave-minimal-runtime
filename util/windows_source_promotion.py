@@ -16,8 +16,8 @@ from typing import Any
 
 
 SOURCE_VERSION = "11.3.0"
-SOURCE_ARCHIVE = "featool-octave-runtime-win-x64-headless.tar.gz"
-RUNNER_ARCHIVE = "featool-octave-runtime-win-x64-headless-runner.tar.zst"
+SOURCE_ARCHIVE = "octave-minimal-runtime-win-x64-headless.tar.gz"
+RUNNER_ARCHIVE = "octave-minimal-runtime-win-x64-headless-runner.tar.zst"
 MANIFEST_NAME = "runtime-manifest.json"
 SOURCE_EVIDENCE_NAME = "source-build-evidence.json"
 COMPARISON_EVIDENCE_NAME = "source-build-comparison.json"
@@ -196,10 +196,10 @@ def select_stock(args: argparse.Namespace, lock: dict[str, Any]) -> dict[str, An
     expect_fields(
         manifest,
         {
-            "artifact": "featool-octave-runtime-win-x64",
+            "artifact": "octave-minimal-runtime-win-x64",
             "octave_version": args.octave_version,
             "platform": "win-x64",
-            "profile": "headless-cli-featool",
+            "profile": "headless-cli-minimal",
         },
         "stock Windows headless manifest",
     )
@@ -208,7 +208,7 @@ def select_stock(args: argparse.Namespace, lock: dict[str, Any]) -> dict[str, An
         "format_version": 1,
         "mode": "stock",
         "octave_version": args.octave_version,
-        "profile": "headless-cli-featool",
+        "profile": "headless-cli-minimal",
         "archive_gzip_sha256": gzip_sha,
         "archive_zstd_sha256": runner_sha,
         "archive_tar_sha256": tar_sha,
@@ -247,7 +247,7 @@ def select_source(args: argparse.Namespace, lock: dict[str, Any]) -> dict[str, A
         raise PromotionError("Standalone and gzip-embedded runtime manifests differ")
 
     expected_identity = {
-        "artifact": "featool-octave-runtime-win-x64",
+        "artifact": "octave-minimal-runtime-win-x64",
         "octave_version": SOURCE_VERSION,
         "platform": "win-x64",
         "profile": lock["profile"],

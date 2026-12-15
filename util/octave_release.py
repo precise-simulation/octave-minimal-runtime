@@ -590,8 +590,8 @@ def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path
         ("macos-x64", "macos-x64", "macos-x86_64"),
     )
     profiles = (
-        ("headless", "headless-cli-featool"),
-        ("qt", "featool-qt-graphics"),
+        ("headless", "headless-cli-minimal"),
+        ("qt", "qt-graphics"),
     )
     metadata_path = root / "release-metadata.json"
     windows_selection = root / "windows-headless" / "windows-headless-selection.json"
@@ -600,7 +600,7 @@ def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path
     runner_packages = []
     for directory, platform, manifest_platform in platforms:
         for suffix, profile in profiles:
-            base = root / f"{directory}-{suffix}" / f"featool-octave-runtime-{platform}-{suffix}"
+            base = root / f"{directory}-{suffix}" / f"octave-minimal-runtime-{platform}-{suffix}"
             archive = base.with_suffix(".tar.gz")
             checksum = base.with_suffix(".tar.gz.sha256")
             paths.extend((archive, checksum))
@@ -647,19 +647,19 @@ def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path
             f"{WINDOWS_SOURCE_PROMOTION_VERSION}, got {promotion.get('octave_version')!r}"
         )
 
-    windows_headless_archive = root / "windows-headless" / "featool-octave-runtime-win-x64-headless.tar.gz"
-    windows_headless_runner = root / "windows-headless" / "featool-octave-runtime-win-x64-headless-runner.tar.zst"
-    windows_qt_archive = root / "windows-qt" / "featool-octave-runtime-win-x64-qt.tar.gz"
+    windows_headless_archive = root / "windows-headless" / "octave-minimal-runtime-win-x64-headless.tar.gz"
+    windows_headless_runner = root / "windows-headless" / "octave-minimal-runtime-win-x64-headless-runner.tar.zst"
+    windows_qt_archive = root / "windows-qt" / "octave-minimal-runtime-win-x64-qt.tar.gz"
     headless_manifest = archive_runtime_manifest(windows_headless_archive)
     qt_manifest = archive_runtime_manifest(windows_qt_archive)
     windows_headless_tar_sha256 = matching_tar_sha256(windows_headless_archive, windows_headless_runner)
     require_manifest_identity(
         qt_manifest,
         {
-            "artifact": "featool-octave-runtime-win-x64",
+            "artifact": "octave-minimal-runtime-win-x64",
             "octave_version": version,
             "platform": "win-x64",
-            "profile": "featool-qt-graphics",
+            "profile": "qt-graphics",
             "source_distribution": f"octave-{version}-w64",
         },
         "Windows Qt runtime manifest",
@@ -723,7 +723,7 @@ def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path
         require_manifest_identity(
             headless_manifest,
             {
-                "artifact": "featool-octave-runtime-win-x64",
+                "artifact": "octave-minimal-runtime-win-x64",
                 "octave_version": version,
                 "platform": "win-x64",
                 "profile": promotion["profile"],
@@ -742,7 +742,7 @@ def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path
             selection,
             {
                 "mode": "stock",
-                "profile": "headless-cli-featool",
+                "profile": "headless-cli-minimal",
                 "source_promotion_version": promotion["octave_version"],
             },
             "stock Windows headless selection receipt",
@@ -750,10 +750,10 @@ def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path
         require_manifest_identity(
             headless_manifest,
             {
-                "artifact": "featool-octave-runtime-win-x64",
+                "artifact": "octave-minimal-runtime-win-x64",
                 "octave_version": version,
                 "platform": "win-x64",
-                "profile": "headless-cli-featool",
+                "profile": "headless-cli-minimal",
                 "source_distribution": f"octave-{version}-w64",
             },
             "stock Windows headless runtime manifest",
@@ -770,7 +770,7 @@ def parse_asset_files(root: Path, release_metadata: dict[str, Any]) -> list[Path
         except (OSError, json.JSONDecodeError) as exc:
             raise ReleaseError(f"Could not read runtime manifest {manifest_path}: {exc}") from exc
         identity = {
-            "artifact": f"featool-octave-runtime-{platform}",
+            "artifact": f"octave-minimal-runtime-{platform}",
             "octave_version": version,
             "platform": platform,
             "profile": profile,

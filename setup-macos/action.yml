@@ -1,5 +1,5 @@
 name: Setup minimal GNU Octave for macOS
-description: Download and activate the released macOS headless FEATool Octave runtime for Apple Silicon or Intel.
+description: Download and activate the released macOS headless minimal Octave runtime for Apple Silicon or Intel.
 inputs:
   release:
     description: Release tag to install, or latest.
