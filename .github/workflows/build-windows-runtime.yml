@@ -27,6 +27,7 @@ on:
       - setup-windows/**
       - test/**
       - util/build_octave_runtime.ps1
+      - util/runtime_size_report.py
       - util/verify_octave_runtime.ps1
   pull_request:
     paths:
@@ -34,6 +35,7 @@ on:
       - setup-windows/**
       - test/**
       - util/build_octave_runtime.ps1
+      - util/runtime_size_report.py
       - util/verify_octave_runtime.ps1
 
 permissions:
@@ -407,6 +409,7 @@ jobs:
 
           foreach ($item in $archives) {
             $archive = Join-Path $output ($item.Name + '.tar.gz')
+            $runnerArchive = $null
             @'
           import gzip
           import sys
@@ -469,6 +472,22 @@ jobs:
                 throw "Runner archive verification failed for $runnerArchive with exit code $LASTEXITCODE"
               }
             }
+
+            $reportArgs = @(
+              '.\util\runtime_size_report.py',
+              '--runtime-root', $item.Source,
+              '--label', $item.Name,
+              '--archive', $archive,
+              '--output-json', (Join-Path $output ($item.Name + '.size-report.json')),
+              '--output-text', (Join-Path $output ($item.Name + '.size-report.txt'))
+            )
+            if ($null -ne $runnerArchive) {
+              $reportArgs += @('--archive', $runnerArchive)
+            }
+            & python @reportArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "Runtime size report failed for $($item.Name) with exit code $LASTEXITCODE"
+            }
           }
 
       - name: Upload headless runtime
@@ -480,6 +499,8 @@ jobs:
             artifacts/octave-minimal-runtime-win-x64-headless.tar.gz.sha256
             artifacts/octave-minimal-runtime-win-x64-headless-runner.tar.zst
             artifacts/octave-minimal-runtime-win-x64-headless-runner.tar.zst.sha256
+            artifacts/octave-minimal-runtime-win-x64-headless.size-report.json
+            artifacts/octave-minimal-runtime-win-x64-headless.size-report.txt
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -492,6 +513,8 @@ jobs:
           path: |
             artifacts/octave-minimal-runtime-win-x64-qt.tar.gz
             artifacts/octave-minimal-runtime-win-x64-qt.tar.gz.sha256
+            artifacts/octave-minimal-runtime-win-x64-qt.size-report.json
+            artifacts/octave-minimal-runtime-win-x64-qt.size-report.txt
           if-no-files-found: error
           compression-level: 0
           overwrite: true

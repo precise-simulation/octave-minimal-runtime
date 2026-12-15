@@ -41,6 +41,7 @@ on:
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
+      - util/runtime_size_report.py
       - setup-linux/**
       - test/**
   pull_request:
@@ -52,6 +53,7 @@ on:
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
+      - util/runtime_size_report.py
       - setup-linux/**
       - test/**
 
@@ -270,13 +272,14 @@ jobs:
             --octave-version "$OCTAVE_VERSION" \
             --expected-profile "$RUNTIME_PROFILE" \
             --smoke
-          python3 - "$LINUX_RUNTIME/runtime-manifest.json" "$LINUX_CURL_PREFIX" <<'PY'
+          python3 - "$LINUX_RUNTIME/runtime-manifest.json" "$LINUX_CURL_PREFIX" "$RUNTIME_PROFILE" <<'PY'
           import json
           import os
           import sys
 
           manifest = json.load(open(sys.argv[1], encoding="utf-8"))
           prefix = os.path.realpath(sys.argv[2])
+          profile = sys.argv[3]
           provenance = {
               item["soname"]: item
               for item in manifest["runtime_dependency_provenance"]
@@ -289,6 +292,12 @@ jobs:
               if item.get("search_tier") != "dependency-prefix" or not source.startswith(prefix + os.sep):
                   raise SystemExit(f"{soname} did not come from the private curl prefix: {item}")
           print("LINUX_PRIVATE_CURL_PROVENANCE=pass")
+          if profile == "headless-cli-minimal":
+              sonames = set(manifest["runtime_dependency_sonames"])
+              forbidden = {"libreadline.so.8", "libtinfo.so.6"} & sonames
+              if forbidden:
+                  raise SystemExit(f"headless runtime retained readline/terminal closure: {sorted(forbidden)}")
+              print("LINUX_HEADLESS_READLINE=disabled")
           PY
           curl_library="$(find "$LINUX_RUNTIME/lib/runtime-deps" -maxdepth 1 -type f -name 'libcurl.so*' -print -quit)"
           test -n "$curl_library"
@@ -357,6 +366,18 @@ jobs:
             --archive "$archive" \
             --smoke
 
+          size_report_args=(
+            --runtime-root "$LINUX_RUNTIME"
+            --label "$RUNTIME_ASSET"
+            --archive "$archive"
+            --output-json "$output/$RUNTIME_ASSET.size-report.json"
+            --output-text "$output/$RUNTIME_ASSET.size-report.txt"
+          )
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
+            size_report_args+=(--archive "$output/$RUNTIME_ASSET-runner.tar.zst")
+          fi
+          python3 ./util/runtime_size_report.py "${size_report_args[@]}"
+
           du -sh "$LINUX_RUNTIME" "$archive"
           if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             du -sh "$output/$RUNTIME_ASSET-runner.tar.zst"
@@ -374,6 +395,8 @@ jobs:
             artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst
             artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst.sha256
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
+            artifacts/${{ env.RUNTIME_ASSET }}.size-report.json
+            artifacts/${{ env.RUNTIME_ASSET }}.size-report.txt
             artifacts/octave-${{ env.OCTAVE_VERSION }}-linux-configure.txt
             artifacts/linux-build-packages.txt
             artifacts/linux-curl-evidence/

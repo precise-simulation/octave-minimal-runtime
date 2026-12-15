@@ -52,6 +52,7 @@ on:
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
+      - util/runtime_size_report.py
       - test/**
   pull_request:
     paths:
@@ -63,6 +64,7 @@ on:
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
+      - util/runtime_size_report.py
       - test/**
 
 permissions:
@@ -228,6 +230,7 @@ jobs:
             --prefix "$prefix" \
             --work-dir "$work_dir" \
             --provenance-file "$provenance" \
+            --architecture x86_64 \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET"
           printf 'OPENBLAS_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
           printf 'OPENBLAS_VERSION=%s\n' "$openblas_version" >> "$GITHUB_ENV"
@@ -423,6 +426,18 @@ jobs:
             --archive "$archive" \
             --smoke
 
+          size_report_args=(
+            --runtime-root "$MACOS_RUNTIME"
+            --label "$RUNTIME_ASSET"
+            --archive "$archive"
+            --output-json "$output/$RUNTIME_ASSET.size-report.json"
+            --output-text "$output/$RUNTIME_ASSET.size-report.txt"
+          )
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
+            size_report_args+=(--archive "$output/$RUNTIME_ASSET-runner.tar.zst")
+          fi
+          python3 ./util/runtime_size_report.py "${size_report_args[@]}"
+
           du -sh "$MACOS_RUNTIME" "$archive"
           if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             du -sh "$output/$RUNTIME_ASSET-runner.tar.zst"
@@ -568,6 +583,8 @@ jobs:
             artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst
             artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst.sha256
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
+            artifacts/${{ env.RUNTIME_ASSET }}.size-report.json
+            artifacts/${{ env.RUNTIME_ASSET }}.size-report.txt
             artifacts/octave-${{ env.OCTAVE_VERSION }}-macos-x86_64-configure.txt
             artifacts/macos-build-baseline.txt
             artifacts/macos-build-packages.txt

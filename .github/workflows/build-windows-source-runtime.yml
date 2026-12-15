@@ -25,6 +25,7 @@ on:
       - util/build_curl_windows_schannel.sh
       - util/build_octave_runtime_windows_source.ps1
       - util/build_octave_runtime_windows_source.sh
+      - util/runtime_size_report.py
       - util/verify_octave_runtime.ps1
       - util/windows_runtime_tool.py
       - util/manylinux-deps.lock
@@ -36,6 +37,7 @@ on:
       - util/build_curl_windows_schannel.sh
       - util/build_octave_runtime_windows_source.ps1
       - util/build_octave_runtime_windows_source.sh
+      - util/runtime_size_report.py
       - util/verify_octave_runtime.ps1
       - util/windows_runtime_tool.py
       - util/manylinux-deps.lock
@@ -377,6 +379,15 @@ jobs:
             -ExpectedSourceDistribution $sourceDistribution `
             -ArchivePath $runnerArchive
           if ($LASTEXITCODE -ne 0) { throw "zstd archive verification failed with exit code $LASTEXITCODE" }
+
+          & python .\util\runtime_size_report.py `
+            --runtime-root $env:SOURCE_RUNTIME `
+            --label "octave-minimal-runtime-win-x64-headless-${{ matrix.variant }}" `
+            --archive $archive `
+            --archive $runnerArchive `
+            --output-json (Join-Path $output 'octave-minimal-runtime-win-x64-headless.size-report.json') `
+            --output-text (Join-Path $output 'octave-minimal-runtime-win-x64-headless.size-report.txt')
+          if ($LASTEXITCODE -ne 0) { throw "runtime size report failed with exit code $LASTEXITCODE" }
 
           Copy-Item -LiteralPath (Join-Path $env:SOURCE_RUNTIME 'runtime-manifest.json') -Destination (Join-Path $output 'runtime-manifest.json')
           Copy-Item -LiteralPath $env:SOURCE_BUILD_METRICS -Destination (Join-Path $output 'source-build-evidence.json')

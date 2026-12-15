@@ -202,7 +202,7 @@ configure_args=(
 if [[ "$graphics_support" -eq 1 ]]; then
   configure_args+=("--with-qt=5")
 else
-  configure_args+=("--without-qt" "--without-opengl")
+  configure_args+=("--without-qt" "--without-opengl" "--disable-readline")
 fi
 printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
 
@@ -316,6 +316,11 @@ fi
 if [[ "$graphics_support" -eq 1 ]] &&
    ! grep -Eq '^[[:space:]]*Build Octave Qt GUI:[[:space:]]+yes' "$build_dir/configure.out"; then
   printf 'error: Octave configure did not enable Qt\n' >&2
+  exit 1
+fi
+if [[ "$graphics_support" -eq 0 ]] &&
+   ! grep -Eq '^[[:space:]]*Include support for GNU readline:[[:space:]]+no' "$build_dir/configure.out"; then
+  printf 'error: headless Octave configure did not disable readline\n' >&2
   exit 1
 fi
 make -j"$jobs" \

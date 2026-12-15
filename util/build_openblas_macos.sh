@@ -2,16 +2,16 @@
 set -euo pipefail
 
 EXPECTED_OPENBLAS_VERSION="0.3.34"
-OPENBLAS_DYNAMIC_LIST="HASWELL SKYLAKEX"
 OPENBLAS_MAX_THREADS="64"
 
 usage() {
   cat <<'EOF'
 Usage: build_openblas_macos.sh \
   --source-archive FILE --lock-file FILE --prefix DIR --work-dir DIR \
-  --provenance-file FILE --deployment-target VERSION [--jobs N]
+  --provenance-file FILE --deployment-target VERSION \
+  [--architecture x86_64|arm64] [--jobs N]
 
-Build the pinned compact x86_64 OpenBLAS dependency for the macOS Octave runtime.
+Build the pinned compact OpenBLAS dependency for the macOS Octave runtime.
 The source archive must already exist and match the openblas entry in the lock.
 EOF
 }
@@ -22,6 +22,7 @@ prefix=""
 work_dir=""
 provenance_file=""
 deployment_target=""
+architecture="$(uname -m)"
 jobs="$(sysctl -n hw.ncpu 2>/dev/null || printf '3')"
 
 while [[ $# -gt 0 ]]; do
@@ -32,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --work-dir) work_dir="$2"; shift 2 ;;
     --provenance-file) provenance_file="$2"; shift 2 ;;
     --deployment-target) deployment_target="$2"; shift 2 ;;
+    --architecture) architecture="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'error: unknown argument: %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -53,9 +55,26 @@ if [[ ! "$deployment_target" =~ ^[0-9]+\.[0-9]+$ ]]; then
   printf 'error: invalid --deployment-target: %s\n' "$deployment_target" >&2
   exit 2
 fi
-if [[ "$(uname -s)" != Darwin || "$(uname -m)" != x86_64 ]]; then
-  printf 'error: compact OpenBLAS build requires x86_64 macOS\n' >&2
+if [[ "$architecture" != x86_64 && "$architecture" != arm64 ]]; then
+  printf 'error: unsupported --architecture: %s\n' "$architecture" >&2
+  exit 2
+fi
+if [[ "$(uname -s)" != Darwin || "$(uname -m)" != "$architecture" ]]; then
+  printf 'error: compact OpenBLAS build requires native %s macOS\n' "$architecture" >&2
   exit 1
+fi
+
+if [[ "$architecture" == x86_64 ]]; then
+  openblas_target="PRESCOTT"
+  openblas_dynamic_list="HASWELL SKYLAKEX"
+  expected_dynamic_cores=(PRESCOTT HASWELL SKYLAKEX)
+else
+  # Apple Silicon has a much narrower useful dispatch surface than general
+  # ARM64. VORTEX covers M1-M3 and is the conservative common-code target;
+  # VORTEXM4 adds the dedicated M4-and-newer kernels.
+  openblas_target="VORTEX"
+  openblas_dynamic_list="VORTEXM4"
+  expected_dynamic_cores=(VORTEX VORTEXM4)
 fi
 
 for command_name in awk brew clang file find grep make nm otool sed shasum sort tar; do
@@ -136,9 +155,9 @@ options=(
   FC="$gfortran"
   HOSTCC=clang
   BINARY=64
-  TARGET=PRESCOTT
+  TARGET="$openblas_target"
   DYNAMIC_ARCH=1
-  "DYNAMIC_LIST=$OPENBLAS_DYNAMIC_LIST"
+  "DYNAMIC_LIST=$openblas_dynamic_list"
   NUM_THREADS="$OPENBLAS_MAX_THREADS"
   USE_THREAD=1
   USE_OPENMP=0
@@ -168,14 +187,18 @@ if [[ -z "$openblas_dylib" || ! -f "$openblas_dylib" ]]; then
   printf 'error: OpenBLAS versioned dylib is missing under: %s\n' "$prefix/lib" >&2
   exit 1
 fi
-if ! file "$openblas_dylib" | grep -F 'x86_64' >/dev/null; then
-  printf 'error: OpenBLAS dylib is not x86_64: %s\n' "$(file "$openblas_dylib")" >&2
+if ! file "$openblas_dylib" | grep -F "$architecture" >/dev/null; then
+  printf 'error: OpenBLAS dylib is not %s: %s\n' "$architecture" "$(file "$openblas_dylib")" >&2
   exit 1
 fi
 
 defined_symbols="$(nm -jU "$openblas_dylib")"
-for dynamic_core in PRESCOTT HASWELL SKYLAKEX; do
-  for required_symbol in "_gotoblas_$dynamic_core" "_dgemm_kernel_$dynamic_core"; do
+for dynamic_core in "${expected_dynamic_cores[@]}"; do
+  required_symbols=("_gotoblas_$dynamic_core")
+  if [[ "$architecture" == x86_64 ]]; then
+    required_symbols+=("_dgemm_kernel_$dynamic_core")
+  fi
+  for required_symbol in "${required_symbols[@]}"; do
     if ! grep -Fx "$required_symbol" <<<"$defined_symbols" >/dev/null; then
       printf 'error: OpenBLAS dylib is missing dynamic core symbol: %s\n' "$required_symbol" >&2
       exit 1
@@ -205,6 +228,15 @@ printf '%s\n' "$probe_output"
 grep -F 'DYNAMIC_ARCH' <<<"$probe_output" >/dev/null
 grep -F "MAX_THREADS=$OPENBLAS_MAX_THREADS" <<<"$probe_output" >/dev/null
 grep -F 'parallel=1' <<<"$probe_output" >/dev/null
+probe_core="$(sed -n 's/^core=//p' <<<"$probe_output")"
+case " ${expected_dynamic_cores[*]} " in
+  *" $probe_core "*) ;;
+  *)
+    printf 'error: OpenBLAS selected unexpected core %s; expected one of: %s\n' \
+      "$probe_core" "${expected_dynamic_cores[*]}" >&2
+    exit 1
+    ;;
+esac
 if grep -F 'USE64BITINT' <<<"$probe_output" >/dev/null; then
   printf 'error: OpenBLAS unexpectedly uses the ILP64 interface:\n%s\n' "$probe_output" >&2
   exit 1
@@ -220,11 +252,12 @@ gfortran_version="$("$gfortran" --version | sed -n '1p')"
   printf 'source_archive=%s\n' "$dependency_archive"
   printf 'source_sha256=%s\n' "$dependency_sha256"
   printf 'source_url=%s\n' "$dependency_url"
+  printf 'architecture=%s\n' "$architecture"
   printf 'deployment_target=%s\n' "$deployment_target"
-  printf 'target=PRESCOTT\n'
+  printf 'target=%s\n' "$openblas_target"
   printf 'dynamic_arch=1\n'
-  printf 'dynamic_list=%s\n' "${OPENBLAS_DYNAMIC_LIST// /,}"
-  printf 'effective_dynamic_cores=PRESCOTT,%s\n' "${OPENBLAS_DYNAMIC_LIST// /,}"
+  printf 'dynamic_list=%s\n' "${openblas_dynamic_list// /,}"
+  printf 'effective_dynamic_cores=%s\n' "$(IFS=,; printf '%s' "${expected_dynamic_cores[*]}")"
   printf 'num_threads=%s\n' "$OPENBLAS_MAX_THREADS"
   printf 'use_thread=1\n'
   printf 'use_openmp=0\n'
