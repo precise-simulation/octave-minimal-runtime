@@ -153,6 +153,7 @@ jobs:
             ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com
             ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com.sha256
             ${{ runner.temp }}/cosmopolitan-poc-aarch64/evidence/**
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/cosmocc/bin/ape-m1.c
           if-no-files-found: error
           retention-days: 7
 
@@ -176,11 +177,15 @@ jobs:
           root="$RUNNER_TEMP/cosmopolitan-poc-aarch64"
           ape="$root/out/hello-aarch64.com"
           checksum_file="$ape.sha256"
+          loader_source="$root/cosmocc/bin/ape-m1.c"
+          loader="$root/ape"
           expected="$(awk '{print $1}' "$checksum_file")"
           actual="$(shasum -a 256 "$ape" | awk '{print $1}')"
           test "$actual" = "$expected"
+          test -f "$loader_source"
+          cc -O2 -o "$loader" "$loader_source"
           chmod +x "$ape"
-          output="$($ape)"
+          output="$("$loader" "$ape")"
           printf '%s\n' "$output"
           test "$output" = 'COSMOPOLITAN_HELLO=pass'
           printf 'MACOS_AARCH64_COSMOPOLITAN_HELLO=pass sha256=%s\n' "$actual"

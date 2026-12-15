@@ -56,7 +56,7 @@ export SOURCE_DATE_EPOCH=0
 "$objcopy" -S -O binary "$linked_executable" "$ape_executable"
 chmod +x "$ape_executable"
 
-linux_output="$($ape_executable)"
+linux_output="$(cosmo_run_ape "$toolchain_dir" "$ape_executable")"
 printf '%s\n' "$linux_output"
 if [[ "$linux_output" != "COSMOPOLITAN_HELLO=pass" ]]; then
   echo "unexpected Cosmopolitan hello output: $linux_output" >&2
@@ -81,6 +81,9 @@ sha256sum "$ape_executable" > "$ape_executable.sha256"
 } > "$evidence_dir/hello-build.txt"
 
 file "$ape_executable" > "$evidence_dir/hello-file.txt"
+if [[ "$COSMO_ARCH" == aarch64 && -e "$toolchain_dir/bin/ape.elf" ]]; then
+  file "$toolchain_dir/bin/ape.elf" >> "$evidence_dir/hello-file.txt"
+fi
 printf '%s\n' "$linux_output" > "$evidence_dir/linux-run.txt"
 
 cat "$evidence_dir/hello-build.txt"

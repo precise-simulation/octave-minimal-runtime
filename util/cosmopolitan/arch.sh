@@ -27,3 +27,21 @@ case "$COSMO_ARCH" in
     ;;
 esac
 readonly -a COSMO_FFTW_CONFIGURE_ARGS
+
+cosmo_run_ape ()
+{
+  local toolchain_dir="$1"
+  local ape="$2"
+  shift 2
+
+  if [[ "$COSMO_ARCH" == aarch64 && "$(uname -s)" == Linux ]]; then
+    local loader="${COSMO_APE_LOADER:-$toolchain_dir/bin/ape.elf}"
+    if [[ ! -x "$loader" ]]; then
+      echo "expected Cosmopolitan APE loader is missing: $loader" >&2
+      return 1
+    fi
+    "$loader" "$ape" "$@"
+  else
+    "$ape" "$@"
+  fi
+}
