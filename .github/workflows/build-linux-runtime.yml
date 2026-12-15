@@ -374,6 +374,11 @@ jobs:
               if forbidden:
                   raise SystemExit(f"headless runtime retained readline/terminal closure: {sorted(forbidden)}")
               print("LINUX_HEADLESS_READLINE=disabled")
+              for name in ("doc-cache", "built-in-docstrings"):
+                  help_db = os.path.join(os.path.dirname(sys.argv[1]), "share", "octave", manifest["octave_version"], "etc", name)
+                  if os.path.lexists(help_db):
+                      raise SystemExit(f"headless runtime retained help database: {help_db}")
+              print("LINUX_HEADLESS_HELP_DATABASES=removed")
               if experiment == "linear-algebra":
                   for family in ("libopenblas.so.", "libarpack.so."):
                       matches = [

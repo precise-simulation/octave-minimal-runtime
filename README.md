@@ -303,6 +303,8 @@ HTTPS, zlib, and `file://` support while disabling PSL, SSH, HTTP/2, IDN,
 Brotli, zstd, LDAP, mail protocols, and other unused protocol backends. The
 headless profile also disables Qt, OpenGL, and GNU readline; runner execution is
 non-interactive, so the readline/tinfo terminal-editing closure is not packaged.
+The headless payload also omits the generated `doc-cache` and
+`built-in-docstrings` help databases; the Qt profile is unchanged.
 The builder installs into
 the configured private prefix inside the disposable build container, copies out
 the runtime tree, removes development-only payload, and creates a
@@ -408,7 +410,8 @@ also removes `/opt/homebrew` from the filesystem while rerunning the numerical
 and packaged-MEX probes. The Qt profile also opens a plot and a waitbar with
 Homebrew unavailable.
 The headless build also derives a runtime-only zstd runner archive from the fully
-qualified standard tree. Its own manifest records the removed SDK/build surfaces;
+qualified standard tree. Its own manifest records the removed SDK/build surfaces
+and help databases (the full standard archive retains both);
 `setup-macos` then qualifies the reduced tree on a fresh `macos-15` job, including
 the packaged-MEX runtime contract.
 Manual or reusable workflow calls can set `compare_run_id` to a prior successful

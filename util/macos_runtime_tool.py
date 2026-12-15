@@ -944,6 +944,8 @@ def verify_manifest_identity(manifest: dict[str, object], expected_profile: str)
 def verify_runner_layout(root: Path, manifest: dict[str, object]) -> None:
     forbidden = (
         root / "include",
+        root / f"share/octave/{OCTAVE_VERSION}/etc/doc-cache",
+        root / f"share/octave/{OCTAVE_VERSION}/etc/built-in-docstrings",
         root / "bin/mkoctfile",
         root / f"bin/mkoctfile-{OCTAVE_VERSION}",
         root / "bin/octave-config",
@@ -1340,6 +1342,8 @@ def prepare_runner(args: argparse.Namespace) -> int:
     shutil.copytree(source, runner, symlinks=True)
     prune_paths = (
         Path("include"),
+        Path(f"share/octave/{OCTAVE_VERSION}/etc/doc-cache"),
+        Path(f"share/octave/{OCTAVE_VERSION}/etc/built-in-docstrings"),
         Path("bin/mkoctfile"),
         Path(f"bin/mkoctfile-{OCTAVE_VERSION}"),
         Path("bin/octave-config"),

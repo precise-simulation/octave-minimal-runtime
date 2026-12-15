@@ -54,6 +54,20 @@ class MacosRunnerProfileTests(unittest.TestCase):
             ):
                 macos_runtime_tool.verify_runner_layout(root, manifest)
 
+    def test_runner_layout_rejects_help_databases(self) -> None:
+        for name in ("doc-cache", "built-in-docstrings"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                manifest = self.make_runner_tree(root)
+                help_db = root / "share" / "octave" / macos_runtime_tool.OCTAVE_VERSION / "etc" / name
+                help_db.parent.mkdir(parents=True)
+                help_db.write_bytes(b"help")
+                with self.assertRaisesRegex(
+                    macos_runtime_tool.RuntimeErrorWithContext,
+                    "retained SDK/build surfaces",
+                ):
+                    macos_runtime_tool.verify_runner_layout(root, manifest)
+
     def test_runner_layout_requires_packaged_mex(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -101,6 +115,10 @@ class MacosRunnerProfileTests(unittest.TestCase):
             (qualification / "octave_runtime_mex_probe.c").write_bytes(b"source")
             (qualification / "octave_runtime_oct_probe.cc").write_bytes(b"source")
             (qualification / "octave_runtime_mex_probe.mex").write_bytes(b"mex")
+            help_dir = source / "share" / "octave" / macos_runtime_tool.OCTAVE_VERSION / "etc"
+            help_dir.mkdir(parents=True)
+            for name in ("doc-cache", "built-in-docstrings"):
+                (help_dir / name).write_bytes(b"help database")
 
             source_entries = macos_runtime_tool.manifest_entries(source)
             source_manifest: dict[str, object] = {
@@ -149,6 +167,9 @@ class MacosRunnerProfileTests(unittest.TestCase):
             self.assertEqual(manifest["runner_parent_profile"], macos_runtime_tool.PROFILE)
             self.assertGreater(manifest["runner_pruning"]["removed_bytes"], 0)
             self.assertFalse((runner / "include").exists())
+            for name in ("doc-cache", "built-in-docstrings"):
+                self.assertTrue((help_dir / name).is_file())
+                self.assertFalse((runner / "share" / "octave" / macos_runtime_tool.OCTAVE_VERSION / "etc" / name).exists())
             self.assertFalse((runner / "libexec" / "octave-minimal-runtime").exists())
             self.assertTrue(
                 (runner / "share" / "octave-minimal-runtime" / "qualification" / "octave_runtime_mex_probe.mex").is_file()

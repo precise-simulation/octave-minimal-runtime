@@ -488,7 +488,10 @@ rm -rf \
   "$destination/share/octave/$OCTAVE_VERSION/etc/tests" \
   "$destination/share/octave/$OCTAVE_VERSION/locale"
 if [[ "$graphics_support" -eq 0 ]]; then
-  rm -rf "$destination/share/octave/$OCTAVE_VERSION/fonts"
+  rm -rf \
+    "$destination/share/octave/$OCTAVE_VERSION/fonts" \
+    "$destination/share/octave/$OCTAVE_VERSION/etc/doc-cache" \
+    "$destination/share/octave/$OCTAVE_VERSION/etc/built-in-docstrings"
 fi
 rm -f \
   "$destination/share/octave/$OCTAVE_VERSION/etc/CITATION" \
