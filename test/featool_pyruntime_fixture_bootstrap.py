@@ -80,6 +80,7 @@ def _backend_fixture() -> None:
 
     uidlg_module = importlib.import_module("pyruntime.gui.uidlg")
     progress_module = importlib.import_module("pyruntime.gui.progress")
+    progress_active = False
 
     def setup(self: Any, icon: str = "", scaling: float = 0) -> None:
         # The hosted gate qualifies protocol/ownership/callback semantics, not
@@ -133,6 +134,14 @@ def _backend_fixture() -> None:
             raise AssertionError("failed callback unexpectedly returned")
         if name == "ms9_backend_fail":
             raise RuntimeError("intentional reusable backend failure")
+        if name == "ms9_reuse":
+            return {"reuse": True}
+        if name == "ms9_modal_wait":
+            # A modal operation may wait indefinitely before the next frame
+            # begins.  Stay silent beyond the 30-second partial-frame deadline
+            # so the host gate catches any accidental overall idle timeout.
+            time.sleep(35.0)
+            return {"modal": "done"}
         raise ValueError(f"unexpected fixture dialog {name!r}")
 
     def uidlg_fes(
@@ -147,10 +156,61 @@ def _backend_fixture() -> None:
         del kwargs, validate, replay_options, _featool_origin
         if name != "ms9_fes" or type(actions) is not list:
             raise RuntimeError("unexpected uidlg_fes fixture input")
-        return {"result": actions, "consumed_rows": len(actions)}
+        import hostbridge
+
+        hostbridge.call(
+            "pyruntime_host_callback",
+            {
+                "state": {"payload": {"value": 84}},
+                "callback": "ms9_fes_notify",
+                "record": False,
+            },
+            nout=0,
+        )
+        _, eval_error = hostbridge.call(
+            "pyruntime_host_callback",
+            {
+                "state": {
+                    "fes_replay_eval": {
+                        "expression": "1+1",
+                    }
+                },
+                "callback": "fes_replay_eval",
+            },
+            nout=2,
+        )
+        if eval_error != "Invalid FES replay host-evaluation request.":
+            raise RuntimeError(f"unexpected FES eval dispatcher reply: {eval_error!r}")
+        _, action_error = hostbridge.call(
+            "pyruntime_host_callback",
+            {
+                "state": {"fes_replay_action": {}},
+                "callback": "fes_replay_action",
+            },
+            nout=2,
+        )
+        if action_error != "Invalid FES replay host-action request.":
+            raise RuntimeError(f"unexpected FES action dispatcher reply: {action_error!r}")
+        return {
+            "result": actions,
+            "consumed_rows": len(actions),
+            "fes_eval_error": eval_error,
+            "fes_action_error": action_error,
+        }
 
     def progress(action: str, payload: dict[str, Any]) -> Any:
-        return {"action": action, "payload": payload}
+        nonlocal progress_active
+        del payload
+        if action == "begin":
+            progress_active = True
+        elif action in {"update", "poll"}:
+            if not progress_active:
+                raise RuntimeError(f"progress {action} requires an active service")
+        elif action == "end":
+            progress_active = False
+        else:
+            raise RuntimeError(f"unexpected progress action {action!r}")
+        return {"active": progress_active, "cancelled": False}
 
     uidlg_module.uidlg = uidlg
     uidlg_module.uidlg_fes = uidlg_fes
@@ -306,6 +366,27 @@ def _single_raw_failure(mode: str) -> None:
             )
         )
         return
+    if mode == "missing-field":
+        _raw_write(_frame_bytes({"v": 1, "kind": "res", "id": request_id, "ok": True}))
+        return
+    if mode == "wrong-type":
+        _raw_write(
+            _frame_bytes({"v": 1, "kind": "res", "id": request_id, "ok": 1, "value": True})
+        )
+        return
+    if mode == "invalid-callback-arity":
+        _raw_write(
+            _frame_bytes(
+                {
+                    "v": 1,
+                    "kind": "cb",
+                    "id": request_id,
+                    "nout": 1,
+                    "event": {"state": {"payload": {"value": 1}}, "callback": "ms9_notify"},
+                }
+            )
+        )
+        return
     if mode == "zero-length":
         _raw_write(struct.pack(">I", 0))
         return
@@ -318,8 +399,15 @@ def _single_raw_failure(mode: str) -> None:
     if mode == "invalid-json":
         _raw_write(struct.pack(">I", 1) + b"{")
         return
+    if mode == "partial-header":
+        _raw_write(struct.pack(">I", 10)[:2])
+        time.sleep(35.0)
+        return
     if mode == "partial-frame":
         _raw_write(struct.pack(">I", 10) + b"{}")
+        # Keep the peer alive and silent so this exercises the host's
+        # 30-second partial-frame completion deadline rather than EOF.
+        time.sleep(35.0)
         return
     if mode == "order-violation":
         _raw_write(
@@ -355,10 +443,14 @@ def main() -> int:
         "wrong-version",
         "wrong-id",
         "extra-field",
+        "missing-field",
+        "wrong-type",
+        "invalid-callback-arity",
         "zero-length",
         "oversized",
         "invalid-utf8",
         "invalid-json",
+        "partial-header",
         "partial-frame",
         "order-violation",
     }:

@@ -812,6 +812,24 @@ rerun passed without a code change. This closes the Cosmopolitan-side support
 gate for Milestone 9; the remaining path is the private cp314 companion package
 and exact-APE FEATool adapter integration on the required native hosts.
 
+The exact-APE host-gate harness is now prepared for that next qualification
+step. It binds each declared target to the native x86-64 host and to both
+composed-runtime provenance files, stages the current FEATool app/Python source
+with that runtime under the same `_assets/bin/pyrt/<target>` layout used by
+`pyengine`, preserves runtime symlink topology, and launches the APE with
+`--no-init-path`. The deterministic gates cover STOP/CLEAR same-child reuse,
+changed-option rejection, ordinary backend-error reuse, zero/two-output
+callbacks, the dedicated two-output FES replay dispatcher branches, a modal
+idle period longer than the 30-second partial-frame deadline, progress operation
+sequencing, representative value-codec roundtrips, strict response/callback
+schema failures, live partial-header and partial-payload deadlines,
+write/child/init failure, and the Windows transient empty-read case. The final
+sentinel is deliberately `FEATOOL_PYRUNTIME_HOST_GATES`: these fixture-backed
+checks qualify framed host/adapter semantics but do not substitute for the
+separate real-Tk modal/progress/FES acceptance run. Neither gate can execute on
+all three hosts until the current private PyRuntime and FEATool source is made
+available to native CI.
+
 ## Milestone 10: AArch64 and one-file packaging
 
 Only after x86-64 Linux+Windows functionality is stable, run the same x86-64

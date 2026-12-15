@@ -50,13 +50,14 @@ def main() -> int:
     if (
         build.get("format_version") != 2
         or build.get("packaging") != "nuitka-package"
+        or build.get("platform") != manifest.get("platform")
         or build.get("mock") is not False
         or build.get("backend") != {"module": "pyruntime.backend", "entry": "run"}
         or build.get("qualification", {}).get("exact_bridge_runtime_probe") != "pass"
     ):
         raise SystemExit("production PyRuntime build is not the qualified real-package contract")
 
-    shutil.copytree(source, output, copy_function=shutil.copy2)
+    shutil.copytree(source, output, copy_function=shutil.copy2, symlinks=True)
     bootstrap = output / "featool_pyruntime_companion.py"
     shutil.copy2(bootstrap_source, bootstrap)
     manifest["bootstrap"]["sha256"] = sha256_file(bootstrap)
