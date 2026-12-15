@@ -425,6 +425,103 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  octave-core-aarch64-probe:
+    needs:
+      - openblas-aarch64-probe
+      - f2c-aarch64-probe
+      - arpack-aarch64-probe
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download AArch64 OpenBLAS and SuiteSparse products
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/openblas
+
+      - name: Download AArch64 f2c products
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/f2c
+
+      - name: Download AArch64 ARPACK product
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/arpack
+
+      - name: Configure, build, and qualify AArch64 Octave core
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_ARPACK_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/arpack/out/integration/lib/libarpack.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/f2c/out/integration"
+          export COSMO_SUITESPARSE_ROOT="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/openblas/out/integration/suitesparse"
+          bash util/cosmopolitan/build_octave_core_probe.sh "$RUNNER_TEMP/cosmopolitan-octave-core-aarch64"
+
+      - name: Upload AArch64 Octave core and evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: |
+            ${{ runner.temp }}/cosmopolitan-octave-core-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-octave-core-aarch64/evidence/**
+            ${{ runner.temp }}/cosmopolitan-octave-core-aarch64/cosmocc/bin/ape*
+          if-no-files-found: warn
+          retention-days: 7
+
+  run-octave-core-aarch64-macos:
+    needs: octave-core-aarch64-probe
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Download Linux-built AArch64 Octave core
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core-aarch64
+
+      - name: Verify and run AArch64 Octave contracts on Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          root="$RUNNER_TEMP/cosmopolitan-octave-core-aarch64"
+          out="$root/out"
+          ape="$out/octave-cli.com"
+          contract="$out/octave_runtime_contract.m"
+          numerical="$out/cosmopolitan_numerical_runtime.m"
+          loader_source="$(find "$root/cosmocc/bin" -maxdepth 1 -type f -name 'ape*.c' -print -quit)"
+          loader="$root/ape"
+
+          test -n "$loader_source"
+          test "$(awk '{print $1; exit}' "$ape.sha256")" = "$(shasum -a 256 "$ape" | awk '{print $1}')"
+          test "$(awk '{print $1; exit}' "$contract.sha256")" = "$(shasum -a 256 "$contract" | awk '{print $1}')"
+          test "$(awk '{print $1; exit}' "$numerical.sha256")" = "$(shasum -a 256 "$numerical" | awk '{print $1}')"
+          cc -O2 -o "$loader" "$loader_source"
+
+          export OCTAVE_HOME=
+          export OCTAVE_EXEC_HOME=
+          export OCTAVE_PATH=
+          contract_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1)"
+          printf '%s\n' "$contract_output"
+          printf '%s\n' "$contract_output" | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
+
+          numerical_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); cosmopolitan_numerical_runtime()' 2>&1)"
+          printf '%s\n' "$numerical_output"
+          printf '%s\n' "$numerical_output" | grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass'
+          printf 'MACOS_AARCH64_OCTAVE_CORE=pass\n'
+
   arpack-probe:
     needs:
       - openblas-probe
