@@ -21,7 +21,7 @@ function cosmopolitan_native_tk_integration ()
       error ("cosmopolitan_native_tk_integration:ready", ...
              "native companion reported an unexpected child identity: %s", ready);
     endif
-    if (isempty (strfind (ready, " ")))
+    if (sum (ready == ' ') < 3)
       error ("cosmopolitan_native_tk_integration:ready", ...
              "native companion did not report Tcl/Tk versions");
     endif
