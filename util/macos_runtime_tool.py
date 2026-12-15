@@ -20,6 +20,7 @@ from pathlib import Path
 
 OCTAVE_VERSION = "11.3.0"
 PROFILE = "headless-cli-minimal"
+RUNNER_PROFILE = "headless-cli-runner"
 QT_PROFILE = "qt-graphics"
 ARCHITECTURE = os.environ.get("MACOS_RUNTIME_ARCHITECTURE", platform.machine()).lower()
 if ARCHITECTURE == "amd64":
@@ -940,22 +941,54 @@ def verify_manifest_identity(manifest: dict[str, object], expected_profile: str)
         raise RuntimeErrorWithContext("invalid runtime manifest identity: " + "; ".join(failures))
 
 
-def run_smoke(root: Path) -> None:
+def verify_runner_layout(root: Path, manifest: dict[str, object]) -> None:
+    forbidden = (
+        root / "include",
+        root / "bin/mkoctfile",
+        root / f"bin/mkoctfile-{OCTAVE_VERSION}",
+        root / "bin/octave-config",
+        root / f"bin/octave-config-{OCTAVE_VERSION}",
+        root / "libexec/octave-minimal-runtime",
+        root / "share/octave-minimal-runtime/qualification/octave_runtime_mex_probe.c",
+        root / "share/octave-minimal-runtime/qualification/octave_runtime_oct_probe.cc",
+    )
+    present = [path.relative_to(root).as_posix() for path in forbidden if path.exists() or path.is_symlink()]
+    if present:
+        raise RuntimeErrorWithContext("runner payload retained SDK/build surfaces: " + ", ".join(present))
+    packaged_mex = root / "share/octave-minimal-runtime/qualification/octave_runtime_mex_probe.mex"
+    if not packaged_mex.is_file():
+        raise RuntimeErrorWithContext(f"runner packaged MEX probe is missing: {packaged_mex}")
+    if manifest.get("runner_parent_profile") != PROFILE:
+        raise RuntimeErrorWithContext(
+            f"runner parent profile mismatch: {manifest.get('runner_parent_profile')!r}"
+        )
+    runtime_layout = manifest.get("runtime_layout")
+    if not isinstance(runtime_layout, dict):
+        raise RuntimeErrorWithContext("runner runtime_layout is missing")
+    if "mkoctfile" in runtime_layout or "octave_config" in runtime_layout:
+        raise RuntimeErrorWithContext("runner runtime_layout still advertises SDK tools")
+
+
+def run_smoke(root: Path, expected_profile: str) -> None:
     launcher = root / "bin/octave-runtime"
     if not launcher.is_file():
         raise RuntimeErrorWithContext(f"runtime launcher is missing: {launcher}")
+    qualification = root / "share/octave-minimal-runtime/qualification"
+    packaged_mex = qualification / "octave_runtime_mex_probe.mex"
+    if not packaged_mex.is_file():
+        raise RuntimeErrorWithContext(f"packaged MEX probe is missing: {packaged_mex}")
+    runner_mode = expected_profile == RUNNER_PROFILE
     mkoctfile = root / "bin/mkoctfile"
-    if not mkoctfile.is_file():
+    if not runner_mode and not mkoctfile.is_file():
         raise RuntimeErrorWithContext(f"packaged mkoctfile is missing: {mkoctfile}")
     octave_config = root / "bin/octave-config"
-    if not octave_config.is_file():
+    if not runner_mode and not octave_config.is_file():
         raise RuntimeErrorWithContext(f"packaged octave-config is missing: {octave_config}")
-    qualification = root / "share/octave-minimal-runtime/qualification"
     mex_source = qualification / "octave_runtime_mex_probe.c"
-    if not mex_source.is_file():
+    if not runner_mode and not mex_source.is_file():
         raise RuntimeErrorWithContext(f"packaged MEX probe source is missing: {mex_source}")
     oct_source = qualification / "octave_runtime_oct_probe.cc"
-    if not oct_source.is_file():
+    if not runner_mode and not oct_source.is_file():
         raise RuntimeErrorWithContext(f"packaged .oct probe source is missing: {oct_source}")
     with tempfile.TemporaryDirectory(prefix="octave-runtime-macos-smoke-") as temp:
         temp_root = Path(temp)
@@ -982,6 +1015,24 @@ def run_smoke(root: Path) -> None:
         combined = result.stdout + result.stderr
         if result.returncode != 0 or "MACOS_RUNTIME_RELOCATION_SMOKE=pass" not in combined:
             raise RuntimeErrorWithContext(f"relocation smoke failed ({result.returncode})\n{combined}")
+
+        if runner_mode:
+            mex_expression = (
+                f"addpath('{qualification.as_posix()}');"
+                "y=octave_runtime_mex_probe(41);assert(y==42);"
+                "disp('MACOS_RUNNER_PACKAGED_MEX=pass')"
+            )
+            result = run(
+                [str(launcher), "--quiet", "--eval", mex_expression],
+                env=environment,
+                check=False,
+            )
+            combined = result.stdout + result.stderr
+            if result.returncode != 0 or "MACOS_RUNNER_PACKAGED_MEX=pass" not in combined:
+                raise RuntimeErrorWithContext(
+                    f"runner packaged MEX smoke failed ({result.returncode})\n{combined}"
+                )
+            return
 
         built_mex = temp_root / "octave_runtime_mex_probe.mex"
         compile_environment = dict(environment)
@@ -1210,6 +1261,8 @@ def verify_tree(root: Path, expected_profile: str, smoke: bool) -> dict[str, obj
         raise RuntimeErrorWithContext(f"runtime manifest is missing: {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     verify_manifest_identity(manifest, expected_profile)
+    if expected_profile == RUNNER_PROFILE:
+        verify_runner_layout(root, manifest)
     expected_entries = manifest.get("files")
     actual_entries = manifest_entries(root)
     if expected_entries != actual_entries:
@@ -1242,7 +1295,7 @@ def verify_tree(root: Path, expected_profile: str, smoke: bool) -> dict[str, obj
         raise RuntimeErrorWithContext("Mach-O deployment-target evidence differs from manifest")
     verify_codesign(root)
     if smoke:
-        run_smoke(root)
+        run_smoke(root, expected_profile)
     return manifest
 
 
@@ -1257,6 +1310,107 @@ def verify_archive(archive: Path, expected_profile: str, smoke: bool) -> None:
         root = Path(temp)
         run([tar_command, "-xf", str(archive), "-C", str(root)])
         verify_tree(root, expected_profile, smoke)
+
+
+def remove_required_runner_path(root: Path, relative: Path) -> None:
+    path = root / relative
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+        return
+    if path.is_dir():
+        shutil.rmtree(path)
+        return
+    raise RuntimeErrorWithContext(f"expected runner-pruned path is missing: {relative.as_posix()}")
+
+
+def prepare_runner(args: argparse.Namespace) -> int:
+    source = args.runtime_root.resolve()
+    runner = args.runner_root.resolve()
+    if source == runner:
+        raise RuntimeErrorWithContext("runner root must differ from the full runtime root")
+    if runner.exists():
+        raise RuntimeErrorWithContext(f"runner root already exists: {runner}")
+
+    source_manifest = verify_tree(source, PROFILE, False)
+    source_manifest_path = source / MANIFEST_NAME
+    source_entries = source_manifest.get("files")
+    if not isinstance(source_entries, list):
+        raise RuntimeErrorWithContext("full runtime manifest files list is missing")
+
+    shutil.copytree(source, runner, symlinks=True)
+    prune_paths = (
+        Path("include"),
+        Path("bin/mkoctfile"),
+        Path(f"bin/mkoctfile-{OCTAVE_VERSION}"),
+        Path("bin/octave-config"),
+        Path(f"bin/octave-config-{OCTAVE_VERSION}"),
+        Path(f"libexec/octave-minimal-runtime/mkoctfile-{OCTAVE_VERSION}.real"),
+        Path(f"libexec/octave-minimal-runtime/octave-config-{OCTAVE_VERSION}.real"),
+        Path("share/octave-minimal-runtime/qualification/octave_runtime_mex_probe.c"),
+        Path("share/octave-minimal-runtime/qualification/octave_runtime_oct_probe.cc"),
+    )
+    for relative in prune_paths:
+        remove_required_runner_path(runner, relative)
+
+    sdk_real_dir = runner / "libexec/octave-minimal-runtime"
+    if sdk_real_dir.exists():
+        remaining = sorted(path.name for path in sdk_real_dir.iterdir())
+        if remaining:
+            raise RuntimeErrorWithContext(
+                "runner SDK libexec directory contains unexpected entries: " + ", ".join(remaining)
+            )
+        sdk_real_dir.rmdir()
+    libexec_dir = runner / "libexec"
+    if libexec_dir.exists() and not any(libexec_dir.iterdir()):
+        libexec_dir.rmdir()
+
+    entries = manifest_entries(runner)
+    runner_paths = {str(entry["path"]) for entry in entries}
+    removed_entries = [
+        entry
+        for entry in source_entries
+        if isinstance(entry, dict) and str(entry.get("path", "")) not in runner_paths
+    ]
+    removed_files = [entry for entry in removed_entries if entry.get("type") == "file"]
+    removed_symlinks = [entry for entry in removed_entries if entry.get("type") == "symlink"]
+    removed_directories = [entry for entry in removed_entries if entry.get("type") == "directory"]
+
+    runner_manifest = dict(source_manifest)
+    runner_manifest["profile"] = RUNNER_PROFILE
+    runner_manifest["runner_parent_profile"] = PROFILE
+    runner_manifest["source_runtime_manifest_sha256"] = sha256_file(source_manifest_path)
+    layout = dict(source_manifest.get("runtime_layout", {}))
+    layout.pop("mkoctfile", None)
+    layout.pop("octave_config", None)
+    runner_manifest["runtime_layout"] = layout
+    runner_manifest["runner_pruning"] = {
+        "removed_files": len(removed_files),
+        "removed_symlinks": len(removed_symlinks),
+        "removed_directories": len(removed_directories),
+        "removed_bytes": sum(int(entry.get("bytes", 0)) for entry in removed_files),
+        "rules": [relative.as_posix() for relative in prune_paths],
+    }
+    runner_manifest["files"] = entries
+    runner_manifest.update(payload_totals(entries))
+    macho_minos = source_manifest.get("macho_minos")
+    if isinstance(macho_minos, dict):
+        filtered_minos = {path: value for path, value in macho_minos.items() if path in runner_paths}
+        runner_manifest["macho_minos"] = filtered_minos
+        runner_manifest["observed_max_macos_minos"] = (
+            max(filtered_minos.values(), key=version_tuple) if filtered_minos else None
+        )
+    (runner / MANIFEST_NAME).write_text(
+        json.dumps(runner_manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+    verified = verify_tree(runner, RUNNER_PROFILE, False)
+    pruning = verified["runner_pruning"]
+    print("runner_prepare=pass")
+    print(f"runner_files={verified['payload_files']}")
+    print(f"runner_bytes={verified['payload_bytes']}")
+    print(f"runner_removed_files={pruning['removed_files']}")
+    print(f"runner_removed_bytes={pruning['removed_bytes']}")
+    return 0
 
 
 def prepare(args: argparse.Namespace) -> int:
@@ -1359,6 +1513,15 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--forbidden-prefix", action="append", default=[])
     prepare_parser.add_argument("--octave-source-prefix")
     prepare_parser.set_defaults(func=prepare)
+    runner_parser = subparsers.add_parser(
+        "prepare-runner", help="derive a headless runner tree without packaged SDK/build surfaces"
+    )
+    runner_parser.add_argument("--runtime-root", type=Path, required=True)
+    runner_parser.add_argument("--runner-root", type=Path, required=True)
+    runner_parser.add_argument(
+        "--octave-version", default=OCTAVE_VERSION, type=octave_version_arg
+    )
+    runner_parser.set_defaults(func=prepare_runner)
     verify_parser = subparsers.add_parser("verify", help="verify runtime tree and optional archive")
     verify_parser.add_argument("--runtime-root", type=Path, required=True)
     verify_parser.add_argument(

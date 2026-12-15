@@ -193,8 +193,12 @@ Archive names use `octave-minimal-runtime-<platform>-<arch>-<profile>.tar.gz`.
 Every archive has a matching SHA-256 file.
 
 The release workflow also publishes runner-oriented zstd archives for every
-headless profile. Each contains the same runtime tree as its `.tar.gz`, compressed
-with zstd level 19 to favor repeated downloads while retaining fast decompression.
+headless profile, compressed with zstd level 19 to favor repeated downloads while
+retaining fast decompression. Windows and Linux runner archives contain the same
+runtime tree as their `.tar.gz`. macOS runner archives use a separately manifested
+`headless-cli-runner` tree that removes the packaged headers, `mkoctfile`,
+`octave-config`, and qualification source files while retaining the interpreter,
+runtime dependencies, and the prebuilt qualification MEX exercised by runner CI.
 
 On Windows, use `setup-windows` to download, verify, extract, and expose the
 runtime as `octave`/`octave-cli` while preserving the job's existing `PATH` and
@@ -390,8 +394,10 @@ extracted to a different absolute path and verified again. Hosted qualification
 also removes `/opt/homebrew` from the filesystem while rerunning the numerical
 and packaged-MEX probes. The Qt profile also opens a plot and a waitbar with
 Homebrew unavailable.
-The headless build also emits the equivalent zstd runner archive and qualifies it
-through `setup-macos` on a fresh `macos-15` job.
+The headless build also derives a runtime-only zstd runner archive from the fully
+qualified standard tree. Its own manifest records the removed SDK/build surfaces;
+`setup-macos` then qualifies the reduced tree on a fresh `macos-15` job, including
+the packaged-MEX runtime contract.
 Manual or reusable workflow calls can set `compare_run_id` to a prior successful
 run of the same commit; a separate determinism job then requires the archive and
 manifest bytes to match exactly.
@@ -454,8 +460,8 @@ OpenBLAS hosted run `48754952986` passed the headless lane with 1,947 files,
 20,076,100-byte runner `.tar.zst`. Run `48764006571` passed the Qt lane with
 1,994 files, 174,252,983 payload bytes (about 166.2 MiB), and a 62,264,445-byte
 `.tar.gz`. The artifacts support Intel Macs on macOS 15 and later.
-The headless workflow publishes a zstd runner archive and qualifies it through
-`setup-macos` on `macos-15-intel`.
+The headless workflow publishes the same runtime-only runner profile used by the
+Apple Silicon lane and qualifies it through `setup-macos` on `macos-15-intel`.
 Manual runs can also set `performance_compare_run_id` to a prior successful
 Intel runtime run. A same-host compatibility job then requires the compact and
 comparison OpenBLAS dylibs to expose the same defined global symbol table and

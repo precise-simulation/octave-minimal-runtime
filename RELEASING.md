@@ -89,6 +89,9 @@ Archives use
 `octave-minimal-runtime-<platform>-<arch>-<profile>.tar.gz`, with a matching
 `.sha256` file for every archive. Every headless profile additionally publishes a
 `-runner.tar.zst` archive and matching checksum for GitHub-hosted runner use.
+The macOS runner archives are runtime-only derivatives with their own embedded
+manifest; the standard macOS `.tar.gz` packages remain SDK-capable and retain
+headers plus `mkoctfile`/`octave-config` for downstream MEX and `.oct` builds.
 Linux and macOS packages also publish their runtime manifests separately.
 Windows publishes `windows-headless-selection.json`; for the promoted 11.3.0
 source runtime it records the exact manifest/archive/evidence hashes, Octave

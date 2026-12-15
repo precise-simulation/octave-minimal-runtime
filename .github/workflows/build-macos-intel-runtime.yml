@@ -396,18 +396,36 @@ jobs:
             shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256"
           )
           if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
+            runner_root="$RUNNER_TEMP/$RUNTIME_ASSET-runner-root"
+            runner_tar="$RUNNER_TEMP/$RUNTIME_ASSET-runner.tar"
             runner_archive="$output/$RUNTIME_ASSET-runner.tar.zst"
-            zstd -q -T0 -19 -f "$tar_file" -o "$runner_archive"
+            rm -rf "$runner_root" "$runner_tar"
+            python3 ./util/macos_runtime_tool.py prepare-runner \
+              --runtime-root "$MACOS_RUNTIME" \
+              --runner-root "$runner_root" \
+              --octave-version "$OCTAVE_VERSION"
+            "$gtar" \
+              --sort=name \
+              --mtime="@$SOURCE_DATE_EPOCH" \
+              --owner=0 \
+              --group=0 \
+              --numeric-owner \
+              -C "$runner_root" \
+              -cf "$runner_tar" .
+            zstd -q -T0 -19 -f "$runner_tar" -o "$runner_archive"
             (
               cd "$output"
               shasum -a 256 "$(basename "$runner_archive")" > "$(basename "$runner_archive").sha256"
             )
             python3 ./util/macos_runtime_tool.py verify \
-              --runtime-root "$MACOS_RUNTIME" \
+              --runtime-root "$runner_root" \
               --octave-version "$OCTAVE_VERSION" \
-              --expected-profile "$RUNTIME_PROFILE" \
+              --expected-profile headless-cli-runner \
               --archive "$runner_archive" \
               --smoke
+            cp "$runner_root/runtime-manifest.json" \
+              "$output/$RUNTIME_ASSET-runner.manifest.json"
+            rm "$runner_tar"
           fi
           rm "$tar_file"
           cp "$MACOS_RUNTIME/runtime-manifest.json" \
@@ -433,14 +451,19 @@ jobs:
             --output-json "$output/$RUNTIME_ASSET.size-report.json"
             --output-text "$output/$RUNTIME_ASSET.size-report.txt"
           )
-          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
-            size_report_args+=(--archive "$output/$RUNTIME_ASSET-runner.tar.zst")
-          fi
           python3 ./util/runtime_size_report.py "${size_report_args[@]}"
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
+            python3 ./util/runtime_size_report.py \
+              --runtime-root "$runner_root" \
+              --label "$RUNTIME_ASSET-runner" \
+              --archive "$runner_archive" \
+              --output-json "$output/$RUNTIME_ASSET-runner.size-report.json" \
+              --output-text "$output/$RUNTIME_ASSET-runner.size-report.txt"
+          fi
 
           du -sh "$MACOS_RUNTIME" "$archive"
           if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
-            du -sh "$output/$RUNTIME_ASSET-runner.tar.zst"
+            du -sh "$runner_root" "$runner_archive"
           fi
 
       - name: Qualify extracted runtime with Homebrew unavailable
@@ -582,6 +605,9 @@ jobs:
             artifacts/${{ env.RUNTIME_ASSET }}.tar.gz.sha256
             artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst
             artifacts/${{ env.RUNTIME_ASSET }}-runner.tar.zst.sha256
+            artifacts/${{ env.RUNTIME_ASSET }}-runner.manifest.json
+            artifacts/${{ env.RUNTIME_ASSET }}-runner.size-report.json
+            artifacts/${{ env.RUNTIME_ASSET }}-runner.size-report.txt
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
             artifacts/${{ env.RUNTIME_ASSET }}.size-report.json
             artifacts/${{ env.RUNTIME_ASSET }}.size-report.txt
@@ -636,6 +662,30 @@ jobs:
           set -euo pipefail
           test "${{ steps.setup.outputs.asset }}" = \
             octave-minimal-runtime-macos-x64-headless-runner.tar.zst
+          runtime="${{ steps.setup.outputs.runtime-root }}"
+          test ! -e "$runtime/include"
+          test ! -e "$runtime/bin/mkoctfile"
+          test ! -e "$runtime/bin/octave-config"
+          test ! -e "$runtime/libexec/octave-minimal-runtime"
+          test -f "$runtime/share/octave-minimal-runtime/qualification/octave_runtime_mex_probe.mex"
+          cmp "$runtime/runtime-manifest.json" \
+            "$RUNNER_TEMP/runner-release/octave-minimal-runtime-macos-x64-headless-runner.manifest.json"
+          python3 - \
+            "$runtime/runtime-manifest.json" \
+            "$RUNNER_TEMP/runner-release/octave-minimal-runtime-macos-x64-headless.manifest.json" <<'PY'
+          import hashlib
+          import json
+          import sys
+
+          manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert manifest["profile"] == "headless-cli-runner"
+          assert manifest["runner_parent_profile"] == "headless-cli-minimal"
+          assert manifest["runner_pruning"]["removed_bytes"] > 0
+          with open(sys.argv[2], "rb") as stream:
+              source_manifest_sha256 = hashlib.sha256(stream.read()).hexdigest()
+          assert manifest["source_runtime_manifest_sha256"] == source_manifest_sha256
+          print("RUNNER_REDUCED_PROFILE=pass")
+          PY
           octave --quiet --eval "assert(~isempty(OCTAVE_VERSION)); disp('RUNNER_ZSTD_SETUP=pass')"
           octave-cli --quiet --eval \
             "assert(strcmp(getenv('OCTAVE_PATH'),getenv('RUNNER_TEMP'))); disp('RUNNER_CLI_SETUP=pass')"
