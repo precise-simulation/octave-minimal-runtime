@@ -830,6 +830,17 @@ separate real-Tk modal/progress/FES acceptance run. Neither gate can execute on
 all three hosts until the current private PyRuntime and FEATool source is made
 available to native CI.
 
+The separate production-Tk gate is now implemented as
+`test/run_featool_pyruntime_real_tk_integration.py` plus
+`test/featool_pyruntime_real_tk_integration.m`. It starts the real GUI-enabled
+companion, exercises the actual Tk progress service, then runs a deterministic
+`DlgExpr` FES replay through the real modal `wait_window` path while requiring
+the FEATool lifecycle callback and same-child ownership. A local Windows run
+against the qualified Milestone 9 APE/support artifact and the qualified real
+cp314/Nuitka package emitted both `FEATOOL_PYRUNTIME_REAL_TK=pass` and
+`FEATOOL_PYRUNTIME_REAL_TK_GATES=win-x64:pass`. Linux and Intel-macOS native
+evidence remain required before Milestone 9 is closed.
+
 ## Milestone 10: AArch64 and one-file packaging
 
 Only after x86-64 Linux+Windows functionality is stable, run the same x86-64
