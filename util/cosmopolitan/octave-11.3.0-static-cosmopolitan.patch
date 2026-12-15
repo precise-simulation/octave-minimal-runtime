@@ -1,0 +1,795 @@
+--- a/configure.ac
++++ b/configure.ac
+@@ -636,6 +636,0 @@
+-  # Note: Octave doesn't build currently without shared libraries.  And it
+-  #       might not work or make sense at all to build static Octave libraries.
+-  #       All existing logic for this use-case is still in place in case
+-  #       someone would like to base on that to build static versions of the
+-  #       libraries.
+-  AC_MSG_ERROR([Building shared libraries is required!])
+@@ -880,2 +874,7 @@
+ dlopen_api=no
+ loadlibrary_api=no
++if test $SHARED_LIBS = no; then
++  lt_cv_dlopen=no
++  lt_cv_dlopen_libs=
++fi
++
+@@ -898 +897,5 @@
+-    AC_MSG_ERROR([Octave requires some way to perform dynamic linking.])
++    if test $SHARED_LIBS = yes; then
++      AC_MSG_ERROR([Octave requires some way to perform dynamic linking.])
++    else
++      DL_API_MSG="disabled (static build)"
++    fi
+@@ -2213,3 +2213,6 @@
+ LIBS="$save_LIBS"
+-
++## Keep SuiteSparse probes in the C++ language even when qrupdate is disabled.
++## The qrupdate Fortran probe normally restores this runtime language state.
++AC_LANG(C++)
++
+ if test $ENABLE_64 = yes; then
+@@ -3185,0 +3192,3 @@
++if test $SHARED_LIBS = no; then
++  LIBOCTINTERP_LINK_DEPS="$QHULL_LIBS $LIBOCTINTERP_LINK_DEPS"
++fi
+--- a/m4/acinclude.m4
++++ b/m4/acinclude.m4
+@@ -1065 +1065 @@
+-#define F77_CHAR_ARG_LEN_DECL , long
++#define F77_CHAR_ARG_LEN_DECL , int
+--- a/configure
++++ b/configure
+@@ -36784,6 +36784,0 @@
+-  # Note: Octave doesn't build currently without shared libraries.  And it
+-  #       might not work or make sense at all to build static Octave libraries.
+-  #       All existing logic for this use-case is still in place in case
+-  #       someone would like to base on that to build static versions of the
+-  #       libraries.
+-  as_fn_error $? "Building shared libraries is required!" "$LINENO" 5
+@@ -42452,2 +42446,7 @@
+ dlopen_api=no
+ loadlibrary_api=no
++if test $SHARED_LIBS = no; then
++  lt_cv_dlopen=no
++  lt_cv_dlopen_libs=
++fi
++
+@@ -42494 +42493,5 @@
+-    as_fn_error $? "Octave requires some way to perform dynamic linking." "$LINENO" 5
++    if test $SHARED_LIBS = yes; then
++      as_fn_error $? "Octave requires some way to perform dynamic linking." "$LINENO" 5
++    else
++      DL_API_MSG="disabled (static build)"
++    fi
+@@ -104835,3 +104835,8 @@
+ LIBS="$save_LIBS"
+-
++ac_ext=cpp
++ac_cpp='$CXXCPP $CPPFLAGS'
++ac_compile='$CXX -c $CXXFLAGS $CPPFLAGS conftest.$ac_ext >&5'
++ac_link='$CXX -o conftest$ac_exeext $CXXFLAGS $CPPFLAGS $LDFLAGS conftest.$ac_ext $LIBS >&5'
++ac_compiler_gnu=$ac_cv_cxx_compiler_gnu
++
+ if test $ENABLE_64 = yes; then
+@@ -108462 +108462 @@
+-#define F77_CHAR_ARG_LEN_DECL , long
++#define F77_CHAR_ARG_LEN_DECL , int
+@@ -110448,0 +110457,3 @@
++if test $SHARED_LIBS = no; then
++  LIBOCTINTERP_LINK_DEPS="$QHULL_LIBS $LIBOCTINTERP_LINK_DEPS"
++fi
+--- a/liboctave/util/f77-fcn.h
++++ b/liboctave/util/f77-fcn.h
+@@ -276 +276 @@
+-#define F77_CHAR_ARG_LEN_TYPE long
++#define F77_CHAR_ARG_LEN_TYPE int
+--- a/libgnu/getlocalename_l-unsafe.c
++++ b/libgnu/getlocalename_l-unsafe.c
+@@ -37 +37 @@
+-#if (__GLIBC__ >= 2 && !defined __UCLIBC__) || (defined __linux__ && HAVE_LANGINFO_H) || defined __CYGWIN__
++#if (__GLIBC__ >= 2 && !defined __UCLIBC__) || (defined __linux__ && HAVE_LANGINFO_H) || defined __CYGWIN__ || (defined __COSMOPOLITAN__ && HAVE_LANGINFO_H)
+@@ -474,2 +474,2 @@
+-#elif defined __linux__ && HAVE_LANGINFO_H && defined NL_LOCALE_NAME
+-      /* musl libc */
++#elif (defined __linux__ || defined __COSMOPOLITAN__) && HAVE_LANGINFO_H && defined NL_LOCALE_NAME
++      /* musl libc or Cosmopolitan Libc */
+--- a/liboctave/numeric/oct-convn.h
++++ b/liboctave/numeric/oct-convn.h
+@@ -141 +141 @@
+-convn_type convert_enum (::convn_type ct)
++inline convn_type convert_enum (::convn_type ct)
+--- a/liboctave/numeric/oct-specfun.h
++++ b/liboctave/numeric/oct-specfun.h
+@@ -307 +307 @@
+-inline float erfc (float x) { return std::erfcf (x); }
++inline float erfc (float x) { return static_cast<float> (std::erfc (static_cast<double> (x))); }
+--- a/liboctave/wrappers/cxx-signal-helpers.cc
++++ b/liboctave/wrappers/cxx-signal-helpers.cc
+@@ -30 +30,2 @@
+ #include <sys/types.h>
++#include <errno.h>
+@@ -33 +34,2 @@
+ #include <string.h>
++#include <unistd.h>
+@@ -179,5 +181,15 @@ signal_watcher (void *arg)
+-      if (sigwait (&async_signals, &sig_caught))
++      int status = sigwait (&async_signals, &sig_caught);
++
++      if (status)
+         {
++#if defined (__COSMOPOLITAN__)
++          if (status == ENOSYS || (status == -1 && errno == ENOSYS))
++            {
++              while (1)
++                pause ();
++            }
++#endif
++
+           // FIXME: what else should we do?
+           abort ();
+         }
+--- a/libinterp/corefcn/interpreter.cc
++++ b/libinterp/corefcn/interpreter.cc
+@@ -94,2 +94,7 @@
+ std::atomic<bool> octave_initialized{false};
++
++#if ! defined (HAVE_DLOPEN_API) && ! defined (HAVE_LOADLIBRARY_API)
++extern "C" void octave_set_xerbla_handler (void (*) (void));
++#endif
++
+ OCTAVE_BEGIN_NAMESPACE(octave)
+@@ -375,2 +379,3 @@ initialize_xerbla_error_handler ()
+   if (numeric_limits<double>::NaN () == -1)
+     F77_FUNC (xerbla, XERBLA) ("octave", 13 F77_CHAR_ARG_LEN (6));
++#if defined (HAVE_DLOPEN_API) || defined (HAVE_LOADLIBRARY_API)
+@@ -390,4 +395,7 @@ initialize_xerbla_error_handler ()
+       if (octave_set_xerbla_handler)
+         octave_set_xerbla_handler (xerbla_abort);
+     }
++#else
++  octave_set_xerbla_handler (xerbla_abort);
++#endif
+ }
+--- a/libinterp/corefcn/oct-procbuf.cc
++++ b/libinterp/corefcn/oct-procbuf.cc
+@@ -31,0 +32 @@
++#include <cstring>
+@@ -33,0 +35,7 @@
++#include <string>
++#include <vector>
++
++#if defined (__COSMOPOLITAN__)
++#  include <spawn.h>
++#  include <sys/utsname.h>
++#endif
+@@ -78,0 +87,76 @@ static procbuf *procbuf_list = nullptr;
++#if defined (__COSMOPOLITAN__)
++
++static bool
++cosmopolitan_running_on_windows ()
++{
++  struct utsname info;
++
++  return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
++}
++
++static bool
++cosmopolitan_command_path_boundary (char ch)
++{
++  return ch == '"' || ch == 39 || ch == ' ' || ch == '	'
++         || ch == '=' || ch == '(' || ch == '[' || ch == '{'
++         || ch == ';' || ch == ',' || ch == '&' || ch == '|'
++         || ch == '<' || ch == '>';
++}
++
++static std::string
++cosmopolitan_windows_command (const std::string& command)
++{
++  std::string result;
++  result.reserve (command.size () + 4);
++
++  for (std::size_t i = 0; i < command.size (); )
++    {
++      bool at_boundary
++        = (i == 0 || cosmopolitan_command_path_boundary (command[i-1]));
++
++      if (at_boundary && i + 2 < command.size ()
++          && command[i] == '/'
++          && command[i+1] >= 'A' && command[i+1] <= 'Z'
++          && command[i+2] == '/')
++        {
++          result.push_back (command[i+1]);
++          result.push_back (':');
++          result.push_back ('/');
++          i += 3;
++        }
++      else
++        result.push_back (command[i++]);
++    }
++
++  return result;
++}
++
++static std::vector<char *>
++cosmopolitan_command_environment (const char *command,
++                                  std::vector<std::string>& storage)
++{
++  static const std::string command_prefix = "OCTAVE_COSMO_COMMAND=";
++
++  for (char **entry = environ; entry && *entry; entry++)
++    {
++      std::string value (*entry);
++
++      if (value.compare (0, command_prefix.size (), command_prefix) != 0)
++        storage.push_back (value);
++    }
++
++  storage.push_back (command_prefix
++                     + cosmopolitan_windows_command (std::string (command)));
++
++  std::vector<char *> environment;
++  environment.reserve (storage.size () + 1);
++
++  for (std::string& value : storage)
++    environment.push_back (const_cast<char *> (value.c_str ()));
++
++  environment.push_back (nullptr);
++  return environment;
++}
++
++#endif
++
+@@ -127,0 +212,126 @@ procbuf::open (const char *command, int mode)
++#if defined (__COSMOPOLITAN__)
++  if (cosmopolitan_running_on_windows ())
++    {
++      posix_spawn_file_actions_t actions;
++      posix_spawnattr_t attr;
++      bool actions_initialized = false;
++      bool attr_initialized = false;
++
++      int spawn_error = ::posix_spawn_file_actions_init (&actions);
++
++      if (spawn_error == 0)
++        actions_initialized = true;
++
++      if (spawn_error == 0)
++        {
++          spawn_error = ::posix_spawnattr_init (&attr);
++          if (spawn_error == 0)
++            attr_initialized = true;
++        }
++
++      if (spawn_error == 0)
++        spawn_error = ::posix_spawnattr_setflags (&attr, POSIX_SPAWN_USEVFORK);
++
++      if (spawn_error == 0)
++        spawn_error = ::posix_spawn_file_actions_addclose (&actions, parent_end);
++
++      if (spawn_error == 0 && child_end != child_std_end)
++        {
++          spawn_error
++            = ::posix_spawn_file_actions_adddup2 (&actions, child_end,
++                                                  child_std_end);
++
++          if (spawn_error == 0)
++            spawn_error = ::posix_spawn_file_actions_addclose (&actions,
++                                                               child_end);
++        }
++
++      if (spawn_error == 0)
++        {
++          for (procbuf *buf = procbuf_list; buf; buf = buf->m_next)
++            {
++              FILE *fp = buf->m_f;
++
++              if (fp)
++                {
++                  int fd = ::fileno (fp);
++
++                  if (fd >= 0 && fd != child_std_end
++                      && fd != parent_end && fd != child_end)
++                    {
++                      spawn_error
++                        = ::posix_spawn_file_actions_addclose (&actions, fd);
++
++                      if (spawn_error != 0)
++                        break;
++                    }
++                }
++            }
++        }
++
++      std::vector<std::string> environment_storage;
++      std::vector<char *> environment;
++
++      if (spawn_error == 0)
++        environment = cosmopolitan_command_environment (command,
++                                                        environment_storage);
++
++      char *const spawn_argv[] = {
++        const_cast<char *> ("cmd.exe"),
++        const_cast<char *> ("/d"),
++        const_cast<char *> ("/s"),
++        const_cast<char *> ("/c"),
++        const_cast<char *> ("call"),
++        const_cast<char *> ("%OCTAVE_COSMO_COMMAND%"),
++        nullptr
++      };
++
++      if (spawn_error == 0)
++        spawn_error = ::posix_spawnp (&m_proc_pid, spawn_argv[0], &actions,
++                                      &attr, spawn_argv, environment.data ());
++
++      if (attr_initialized)
++        ::posix_spawnattr_destroy (&attr);
++      if (actions_initialized)
++        ::posix_spawn_file_actions_destroy (&actions);
++
++      octave_close_wrapper (child_end);
++
++      if (spawn_error != 0)
++        {
++          octave_close_wrapper (parent_end);
++          errno = spawn_error;
++          return nullptr;
++        }
++
++      m_f = (::fdopen (parent_end, (mode & std::ios::in) ? "r" : "w"));
++
++      if (! m_f)
++        {
++          int saved_errno = errno;
++          octave_close_wrapper (parent_end);
++
++          int ignored_status;
++          pid_t wait_pid;
++          do
++            {
++              wait_pid = octave::sys::waitpid (m_proc_pid, &ignored_status, 0);
++            }
++          while (wait_pid == -1 && errno == EINTR);
++
++          errno = saved_errno;
++          return nullptr;
++        }
++
++      if (mode & std::ios::out)
++        ::setvbuf (m_f, nullptr, _IOLBF, BUFSIZ);
++
++      m_open_p = true;
++
++      m_next = procbuf_list;
++      procbuf_list = this;
++
++      return this;
++    }
++#endif
++
+--- a/liboctave/wrappers/octave-popen2.c
++++ b/liboctave/wrappers/octave-popen2.c
+@@ -54,0 +55,8 @@
++
++#  if defined (__COSMOPOLITAN__)
++#    include <spawn.h>
++#    include <sys/socket.h>
++#    include <sys/utsname.h>
++
++extern char **environ;
++#  endif
+@@ -182,0 +191,12 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
++#if defined (__COSMOPOLITAN__)
++
++static bool
++cosmopolitan_running_on_windows (void)
++{
++  struct utsname info;
++
++  return (uname (&info) == 0 && strcmp (info.sysname, "Windows") == 0);
++}
++
++#endif
++
+@@ -193,0 +214,16 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
++#if defined (__COSMOPOLITAN__)
++  if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, child_stdin) < 0)
++    {
++      *errmsg = strerror (errno);
++      return -1;
++    }
++
++  if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, child_stdout) < 0)
++    {
++      close (child_stdin[0]);
++      close (child_stdin[1]);
++
++      *errmsg = strerror (errno);
++      return -1;
++    }
++#else
+@@ -207,0 +244 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
++#endif
+@@ -208,0 +246,74 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
++#if defined (__COSMOPOLITAN__)
++  {
++    posix_spawn_file_actions_t actions;
++    posix_spawnattr_t attr;
++    bool actions_initialized = false;
++    bool attr_initialized = false;
++    char *windows_cmd = NULL;
++    const char *spawn_cmd = cmd;
++
++    int spawn_error = posix_spawn_file_actions_init (&actions);
++
++    if (spawn_error == 0)
++      actions_initialized = true;
++
++    if (spawn_error == 0)
++      {
++        spawn_error = posix_spawnattr_init (&attr);
++        if (spawn_error == 0)
++          attr_initialized = true;
++      }
++
++    if (spawn_error == 0)
++      spawn_error = posix_spawnattr_setflags (&attr, POSIX_SPAWN_USEVFORK);
++
++    if (spawn_error == 0 && child_stdin[0] != STDIN_FILENO)
++      spawn_error = posix_spawn_file_actions_adddup2 (&actions,
++                                                      child_stdin[0],
++                                                      STDIN_FILENO);
++
++    if (spawn_error == 0 && child_stdout[1] != STDOUT_FILENO)
++      spawn_error = posix_spawn_file_actions_adddup2 (&actions,
++                                                      child_stdout[1],
++                                                      STDOUT_FILENO);
++
++    if (spawn_error == 0 && cosmopolitan_running_on_windows ()
++        && cmd[0] == '/'
++        && ((cmd[1] >= 'A' && cmd[1] <= 'Z')
++            || (cmd[1] >= 'a' && cmd[1] <= 'z'))
++        && cmd[2] == '/')
++      {
++        windows_cmd = strdup (cmd);
++        if (! windows_cmd)
++          spawn_error = ENOMEM;
++        else
++          {
++            windows_cmd[0] = windows_cmd[1];
++            windows_cmd[1] = ':';
++            spawn_cmd = windows_cmd;
++          }
++      }
++
++    if (spawn_error == 0)
++      spawn_error = posix_spawnp (&pid, spawn_cmd, &actions, &attr,
++                                  args, environ);
++
++    free (windows_cmd);
++
++    if (attr_initialized)
++      posix_spawnattr_destroy (&attr);
++    if (actions_initialized)
++      posix_spawn_file_actions_destroy (&actions);
++
++    if (spawn_error != 0)
++      {
++        close (child_stdin[0]);
++        close (child_stdin[1]);
++        close (child_stdout[0]);
++        close (child_stdout[1]);
++        errno = spawn_error;
++        *errmsg = strerror (errno);
++        return -1;
++      }
++  }
++#else
+@@ -209,0 +321 @@ octave_popen2 (const char *cmd, char *const *args, bool sync_mode,
++#endif
+--- a/liboctave/system/oct-sysdep.cc
++++ b/liboctave/system/oct-sysdep.cc
+@@ -29,0 +30 @@
++#include <cerrno>
+@@ -30,0 +32 @@
++#include <cstring>
+@@ -32,0 +35,9 @@
++#include <string>
++#include <vector>
++
++#if defined (__COSMOPOLITAN__)
++#  include <spawn.h>
++#  include <sys/utsname.h>
++#  include <sys/wait.h>
++#  include <unistd.h>
++#endif
+@@ -61,0 +73,75 @@ OCTAVE_BEGIN_NAMESPACE(sys)
++#if defined (__COSMOPOLITAN__)
++
++static bool
++cosmopolitan_running_on_windows ()
++{
++  struct utsname info;
++
++  return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
++}
++
++static bool
++cosmopolitan_command_path_boundary (char ch)
++{
++  return ch == '"' || ch == 39 || ch == ' ' || ch == '	'
++         || ch == '=' || ch == '(' || ch == '[' || ch == '{'
++         || ch == ';' || ch == ',' || ch == '&' || ch == '|'
++         || ch == '<' || ch == '>';
++}
++
++static std::string
++cosmopolitan_windows_command (const std::string& command)
++{
++  std::string result;
++  result.reserve (command.size () + 4);
++
++  for (std::size_t i = 0; i < command.size (); )
++    {
++      bool at_boundary
++        = (i == 0 || cosmopolitan_command_path_boundary (command[i-1]));
++
++      if (at_boundary && i + 2 < command.size ()
++          && command[i] == '/'
++          && command[i+1] >= 'A' && command[i+1] <= 'Z'
++          && command[i+2] == '/')
++        {
++          result.push_back (command[i+1]);
++          result.push_back (':');
++          result.push_back ('/');
++          i += 3;
++        }
++      else
++        result.push_back (command[i++]);
++    }
++
++  return result;
++}
++
++static std::vector<char *>
++cosmopolitan_command_environment (const std::string& command,
++                                  std::vector<std::string>& storage)
++{
++  static const std::string command_prefix = "OCTAVE_COSMO_COMMAND=";
++
++  for (char **entry = environ; entry && *entry; entry++)
++    {
++      std::string value (*entry);
++
++      if (value.compare (0, command_prefix.size (), command_prefix) != 0)
++        storage.push_back (value);
++    }
++
++  storage.push_back (command_prefix + cosmopolitan_windows_command (command));
++
++  std::vector<char *> environment;
++  environment.reserve (storage.size () + 1);
++
++  for (std::string& value : storage)
++    environment.push_back (const_cast<char *> (value.c_str ()));
++
++  environment.push_back (nullptr);
++  return environment;
++}
++
++#endif
++
+@@ -64,0 +151,61 @@ system (const std::string& cmd_str)
++#if defined (__COSMOPOLITAN__)
++  if (cosmopolitan_running_on_windows ())
++    {
++      posix_spawnattr_t attr;
++      int spawn_error = ::posix_spawnattr_init (&attr);
++
++      if (spawn_error != 0)
++        {
++          errno = spawn_error;
++          return -1;
++        }
++
++      spawn_error = ::posix_spawnattr_setflags (&attr, POSIX_SPAWN_USEVFORK);
++
++      std::vector<std::string> environment_storage;
++      std::vector<char *> environment;
++
++      if (spawn_error == 0)
++        environment = cosmopolitan_command_environment (cmd_str,
++                                                        environment_storage);
++
++      char *const spawn_argv[] = {
++        const_cast<char *> ("cmd.exe"),
++        const_cast<char *> ("/d"),
++        const_cast<char *> ("/s"),
++        const_cast<char *> ("/c"),
++        const_cast<char *> ("call"),
++        const_cast<char *> ("%OCTAVE_COSMO_COMMAND%"),
++        nullptr
++      };
++
++      pid_t pid = -1;
++
++      if (spawn_error == 0)
++        spawn_error = ::posix_spawnp (&pid, spawn_argv[0], nullptr, &attr,
++                                      spawn_argv, environment.data ());
++
++      ::posix_spawnattr_destroy (&attr);
++
++      if (spawn_error != 0)
++        {
++          errno = spawn_error;
++          return -1;
++        }
++
++      int status = -1;
++      pid_t wait_pid;
++
++      do
++        {
++          wait_pid = ::waitpid (pid, &status, 0);
++        }
++      while (wait_pid == -1 && errno == EINTR);
++
++      if (wait_pid == -1)
++        return -1;
++
++      return status;
++    }
++#endif
++
+--- a/libinterp/corefcn/toplev.cc
++++ b/libinterp/corefcn/toplev.cc
+@@ -31,0 +32 @@
++#include <cstring>
+@@ -33,0 +35,4 @@
++
++#if defined (__COSMOPOLITAN__)
++#  include <sys/utsname.h>
++#endif
+@@ -78,0 +84,12 @@ OCTAVE_BEGIN_NAMESPACE(octave)
++#if defined (__COSMOPOLITAN__)
++
++static bool
++cosmopolitan_running_on_windows ()
++{
++  struct utsname info;
++
++  return (::uname (&info) == 0 && std::strcmp (info.sysname, "Windows") == 0);
++}
++
++#endif
++
+@@ -148,4 +165,11 @@ run_command_and_return_output (const std::string& cmd_str)
+-  if (sys::wifexited (cmd_status))
+-    cmd_status = sys::wexitstatus (cmd_status);
+-  else
+-    cmd_status = 127;
++#if defined (__COSMOPOLITAN__)
++  if (! cosmopolitan_running_on_windows ())
++    {
++#endif
++      if (sys::wifexited (cmd_status))
++        cmd_status = sys::wexitstatus (cmd_status);
++      else
++        cmd_status = 127;
++#if defined (__COSMOPOLITAN__)
++    }
++#endif
+@@ -286,4 +310,3 @@ Windows systems.
+-      // The value in status is as returned by waitpid.  If
+-      // the process exited normally, extract the actual exit
+-      // status of the command.  Otherwise, return 127 as a
+-      // failure code.
++      // On POSIX hosts the value in status is encoded as returned by
++      // waitpid.  Cosmopolitan's Windows process path already reports the
++      // native command exit code, so leave it undecoded on that host.
+@@ -291,2 +314,9 @@ Windows systems.
+-      if (sys::wifexited (status))
+-        status = sys::wexitstatus (status);
++#if defined (__COSMOPOLITAN__)
++      if (! cosmopolitan_running_on_windows ())
++        {
++#endif
++          if (sys::wifexited (status))
++            status = sys::wexitstatus (status);
++#if defined (__COSMOPOLITAN__)
++        }
++#endif
+--- a/libinterp/module.mk
++++ b/libinterp/module.mk
+@@ -123,0 +124,3 @@
++STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__
++STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),%reldir%/dldfcn/gzip_la-gzip.lo %reldir%/dldfcn/convhulln_la-convhulln.lo %reldir%/dldfcn/__delaunayn___la-__delaunayn__.lo,)
++
+@@ -125 +128,2 @@
+-LIBINTERP_DLDFCN_LIBADD =
++LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS) $(if $(filter no,$(SHARED_LIBS)),$(QHULL_LIBS),)
++EXTRA_%canon_reldir%_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)
+@@ -216 +220 @@
+-mkbuiltins_dld_opt =
++mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)
+--- a/libinterp/dldfcn/module.mk
++++ b/libinterp/dldfcn/module.mk
+@@ -34 +34 @@
+-%canon_reldir%___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++%canon_reldir%___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -88 +88 @@
+-%canon_reldir%_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++%canon_reldir%_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -100 +100 @@
+-%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)
++%canon_reldir%_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -9180 +9180 @@
+-libinterp_dldfcn___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++libinterp_dldfcn___delaunayn___la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -9225 +9225 @@
+-libinterp_dldfcn_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS)
++libinterp_dldfcn_convhulln_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(QHULL_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -9235 +9235 @@
+-libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS)
++libinterp_dldfcn_gzip_la_CPPFLAGS = $(libinterp_liboctinterp_la_CPPFLAGS) $(Z_CPPFLAGS) $(BZ2_CPPFLAGS) $(if $(filter no,$(SHARED_LIBS)),-DOCTAVE_STATIC_DLD_BUILTINS,)
+@@ -9243,0 +9244,4 @@
++STATIC_DLDFCN_BUILTINS = gzip convhulln __delaunayn__
++STATIC_DLDFCN_OBJECTS = $(if $(filter no,$(SHARED_LIBS)),libinterp/dldfcn/gzip_la-gzip.lo libinterp/dldfcn/convhulln_la-convhulln.lo libinterp/dldfcn/__delaunayn___la-__delaunayn__.lo,)
++LIBINTERP_DLDFCN_LIBADD = $(STATIC_DLDFCN_OBJECTS) $(if $(filter no,$(SHARED_LIBS)),$(QHULL_LIBS),)
++EXTRA_libinterp_liboctinterp_la_DEPENDENCIES = $(STATIC_DLDFCN_OBJECTS)
+@@ -9291,0 +9296 @@
++mkbuiltins_dld_opt = $(if $(filter no,$(SHARED_LIBS)),$(addprefix --dld-function=,$(STATIC_DLDFCN_BUILTINS)),)
+--- a/libinterp/mk-builtins.pl
++++ b/libinterp/mk-builtins.pl
+@@ -29,0 +30 @@
++%dld_functions = ();
+@@ -47,0 +49,4 @@
++    }
++  elsif ($opt =~ /^--dld-function=(.+)$/)
++    {
++      $dld_functions{$1} = 1;
+@@ -58 +63 @@
+-die "usage: mk-builtins.pl --header|--source SRCDIR -- f1 f2 ..." if (! @ARGV);
++die "usage: mk-builtins.pl --header|--source [--dld-function=NAME ...] SRCDIR -- f1 f2 ..." if (! @ARGV);
+@@ -82 +87,11 @@
+-      if (/^[ \t]*DEF(METHOD|UN)[ \t]*\( *([^ ,]*).*$/)
++      if (/^[ \t]*DEF(METHOD|UN)_DLD[ \t]*\( *([^ ,]*).*$/)
++      {
++        $name = "F$2" if (exists ($dld_functions{$2}));
++        $is_method = ($1 eq "METHOD");
++      }
++      elsif (/^[ \t]*DEF(METHOD|UN)X_DLD[ \t]*\( *"([^"]*)" *, *([^ ,]*).*$/)
++      {
++        $name = $3 if (exists ($dld_functions{$2}));
++        $is_method = ($1 eq "METHOD");
++      }
++      elsif (/^[ \t]*DEF(METHOD|UN)[ \t]*\( *([^ ,]*).*$/)
+@@ -210 +225,19 @@
+-      if ($line =~ /^ *DEF(METHOD|UN) *\( *([^ ,]*) *,.*$/)
++      if ($line =~ /^ *DEF(METHOD|UN)_DLD *\( *([^ ,]*) *,.*$/)
++      {
++        if (exists ($dld_functions{$2}))
++          {
++            $type = "fun";
++            $fname = "F$2";
++            $name = "$2";
++          }
++      }
++      elsif ($line =~ /^ *DEF(METHOD|UN)X_DLD *\( *"([^"]*)" *, *([^ ,]*) *,.*$/)
++      {
++        if (exists ($dld_functions{$2}))
++          {
++            $type = "fun";
++            $fname = "$3";
++            $name = "$2";
++          }
++      }
++      elsif ($line =~ /^ *DEF(METHOD|UN) *\( *([^ ,]*) *,.*$/)
+--- a/libinterp/corefcn/defun-dld.h
++++ b/libinterp/corefcn/defun-dld.h
+@@ -139 +139 @@
+-#if defined (OCTAVE_USE_STATIC_DEFUN)
++#if defined (OCTAVE_USE_STATIC_DEFUN) && ! defined (OCTAVE_STATIC_DLD_BUILTINS)

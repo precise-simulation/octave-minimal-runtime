@@ -1,0 +1,1220 @@
+name: Build Cosmopolitan PoC
+
+on:
+  workflow_dispatch:
+    inputs:
+      qualified_artifacts_run_id:
+        description: Optional prior run ID whose OpenBLAS/f2c artifacts already passed qualification
+        required: false
+        default: ''
+        type: string
+      qualified_octave_core_run_id:
+        description: Optional prior run ID whose Octave core artifact already passed Linux qualification
+        required: false
+        default: ''
+        type: string
+  push:
+    paths:
+      - .github/workflows/build-cosmopolitan-poc.yml
+      - test/cosmopolitan_companion_transport.m
+      - test/cosmopolitan_native_tk_companion.tcl
+      - test/cosmopolitan_native_tk_integration.m
+      - test/octave_runtime_contract.m
+      - util/build_octave_runtime_linux.sh
+      - util/manylinux-deps.lock
+      - util/qualify_linux_runtime.sh
+      - util/cosmopolitan/**
+  pull_request:
+    paths:
+      - .github/workflows/build-cosmopolitan-poc.yml
+      - test/cosmopolitan_companion_transport.m
+      - test/cosmopolitan_native_tk_companion.tcl
+      - test/cosmopolitan_native_tk_integration.m
+      - test/octave_runtime_contract.m
+      - util/build_octave_runtime_linux.sh
+      - util/manylinux-deps.lock
+      - util/qualify_linux_runtime.sh
+      - util/cosmopolitan/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-hello:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run x86-64 hello APE
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_hello.sh "$RUNNER_TEMP/cosmopolitan-poc"
+
+      - name: Upload x86-64 hello APE and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-hello
+          path: |
+            ${{ runner.temp }}/cosmopolitan-poc/out/hello-x86_64.com
+            ${{ runner.temp }}/cosmopolitan-poc/out/hello-x86_64.com.sha256
+            ${{ runner.temp }}/cosmopolitan-poc/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-windows:
+    needs: build-hello
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built x86-64 hello APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-hello
+          path: ${{ runner.temp }}/cosmopolitan-poc
+
+      - name: Verify and run the same APE on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-poc'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'hello-x86_64.com'
+          $checksumFile = Join-Path $out 'hello-x86_64.com.sha256'
+          $evidence = Join-Path $root 'windows-evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+
+          if (-not (Test-Path -LiteralPath $ape -PathType Leaf)) {
+            throw "Downloaded APE is missing: $ape"
+          }
+          if (-not (Test-Path -LiteralPath $checksumFile -PathType Leaf)) {
+            throw "Downloaded SHA-256 file is missing: $checksumFile"
+          }
+
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "APE SHA-256 mismatch after artifact transfer: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_HELLO=pass') {
+            throw "Unexpected Cosmopolitan hello output: $($output -join ' | ')"
+          }
+
+          @(
+            "runner_os=$env:RUNNER_OS"
+            "runner_arch=$env:RUNNER_ARCH"
+            "ape_sha256=$actual"
+            "output=$(($output -join ' | ').Trim())"
+            "windows_version=$([System.Environment]::OSVersion.VersionString)"
+          ) | Set-Content -LiteralPath (Join-Path $evidence 'windows-run.txt') -Encoding ascii
+
+          Write-Host "WINDOWS_COSMOPOLITAN_HELLO=pass sha256=$actual"
+
+      - name: Upload Windows run evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-windows-evidence
+          path: ${{ runner.temp }}/cosmopolitan-poc/windows-evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  openblas-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_artifacts_run_id == '' && inputs.qualified_octave_core_run_id == '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run static OpenBLAS probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_openblas_probe.sh "$RUNNER_TEMP/cosmopolitan-openblas"
+
+      - name: Build and run minimum SuiteSparse UMFPACK probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_suitesparse_probe.sh "$RUNNER_TEMP/cosmopolitan-openblas"
+
+      - name: Upload OpenBLAS probe and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: |
+            ${{ runner.temp }}/cosmopolitan-openblas/out/**
+            ${{ runner.temp }}/cosmopolitan-openblas/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-openblas-windows:
+    needs: openblas-probe
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built OpenBLAS probe
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-openblas
+
+      - name: Verify and run numerical probes on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-openblas'
+          $out = Join-Path $root 'out'
+          $probes = @(
+            @{ File = 'openblas-blas-probe.com'; ExpectedOutput = 'COSMOPOLITAN_OPENBLAS_BLAS=pass'; Label = 'OPENBLAS_BLAS' },
+            @{ File = 'openblas-lapack-probe.com'; ExpectedOutput = 'COSMOPOLITAN_OPENBLAS_LAPACK=pass'; Label = 'OPENBLAS_LAPACK' },
+            @{ File = 'umfpack-probe.com'; ExpectedOutput = 'COSMOPOLITAN_UMFPACK=pass'; Label = 'UMFPACK' }
+          )
+
+          foreach ($probe in $probes) {
+            $ape = Join-Path $out $probe.File
+            $checksumFile = $ape + '.sha256'
+            if (-not (Test-Path -LiteralPath $ape -PathType Leaf)) {
+              throw "Numerical probe is missing: $ape"
+            }
+            if (-not (Test-Path -LiteralPath $checksumFile -PathType Leaf)) {
+              throw "Numerical probe checksum is missing: $checksumFile"
+            }
+
+            $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+              throw "$($probe.Label) SHA-256 mismatch: expected $expected, got $actual"
+            }
+
+            $output = @(& $ape 2>&1)
+            $output | ForEach-Object { Write-Host $_ }
+            if (($output -join "`n").Trim() -ne $probe.ExpectedOutput) {
+              throw "Unexpected $($probe.Label) output: $($output -join ' | ')"
+            }
+            Write-Host "WINDOWS_COSMOPOLITAN_$($probe.Label)=pass sha256=$actual"
+          }
+
+  f2c-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_artifacts_run_id == '' && inputs.qualified_octave_core_run_id == '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run f2c Fortran probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_f2c_probe.sh "$RUNNER_TEMP/cosmopolitan-f2c"
+
+      - name: Upload f2c probe and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: |
+            ${{ runner.temp }}/cosmopolitan-f2c/out/**
+            ${{ runner.temp }}/cosmopolitan-f2c/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-f2c-windows:
+    needs: f2c-probe
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built f2c probe
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-f2c
+
+      - name: Verify and run f2c probe on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-f2c'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'f2c-probe.com'
+          $checksumFile = $ape + '.sha256'
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "f2c probe SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_F2C=pass') {
+            throw "Unexpected f2c probe output: $($output -join ' | ')"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
+
+  arpack-probe:
+    needs:
+      - openblas-probe
+      - f2c-probe
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '') && ((github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '') || (needs.openblas-probe.result == 'success' && needs.f2c-probe.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download qualified OpenBLAS build product
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/openblas
+
+      - name: Download qualified OpenBLAS build product from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/openblas
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
+
+      - name: Download qualified f2c build products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/f2c
+
+      - name: Download qualified f2c build products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-arpack-inputs/f2c
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
+
+      - name: Build and run f2c ARPACK probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-arpack-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-arpack-inputs/f2c/out/integration"
+          bash util/cosmopolitan/build_arpack_probe.sh "$RUNNER_TEMP/cosmopolitan-arpack"
+
+      - name: Upload ARPACK probe and build product
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-arpack
+          path: |
+            ${{ runner.temp }}/cosmopolitan-arpack/out/**
+            ${{ runner.temp }}/cosmopolitan-arpack/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-arpack-windows:
+    needs: arpack-probe
+    if: ${{ always() && needs.arpack-probe.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built ARPACK probe
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-arpack
+
+      - name: Verify and run ARPACK probe on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-arpack'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'arpack-probe.com'
+          $checksumFile = $ape + '.sha256'
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "ARPACK probe SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $output = @(& $ape 2>&1)
+          $output | ForEach-Object { Write-Host $_ }
+          if (($output -join "`n").Trim() -ne 'COSMOPOLITAN_ARPACK=pass') {
+            throw "Unexpected ARPACK probe output: $($output -join ' | ')"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_ARPACK=pass sha256=$actual"
+
+  octave-core-probe:
+    needs:
+      - openblas-probe
+      - f2c-probe
+      - arpack-probe
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '') && needs.arpack-probe.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download qualified OpenBLAS build product
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/openblas
+
+      - name: Download qualified OpenBLAS build product from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/openblas
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
+
+      - name: Download qualified f2c build products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/f2c
+
+      - name: Download qualified f2c build products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/f2c
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_artifacts_run_id }}
+
+      - name: Download qualified ARPACK build product
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-octave-inputs/arpack
+
+      - name: Configure and build static Octave core
+        shell: bash
+        run: |
+          set -euo pipefail
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_ARPACK_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-inputs/arpack/out/integration/lib/libarpack.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-octave-inputs/f2c/out/integration"
+          export COSMO_SUITESPARSE_ROOT="$RUNNER_TEMP/cosmopolitan-octave-inputs/openblas/out/integration/suitesparse"
+          bash util/cosmopolitan/build_octave_core_probe.sh "$RUNNER_TEMP/cosmopolitan-octave-core"
+
+      - name: Upload Octave core probe and evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: |
+            ${{ runner.temp }}/cosmopolitan-octave-core/out/**
+            ${{ runner.temp }}/cosmopolitan-octave-core/evidence/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  run-octave-core-unix:
+    needs: octave-core-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '') || needs.octave-core-probe.result == 'success') }}
+    name: run-octave-core-${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+          - target: macos
+            runner: macos-15-intel
+
+    steps:
+      - name: Download Linux-built Octave core APE
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+
+      - name: Download qualified Octave core APE from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
+
+      - name: Verify and run Octave core on ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          root="$RUNNER_TEMP/cosmopolitan-octave-core"
+          out="$root/out"
+          ape="$out/octave-cli.com"
+          checksum_file="$ape.sha256"
+          script="$out/octave-m-script-probe.m"
+          script_checksum_file="$script.sha256"
+          contract="$out/octave_runtime_contract.m"
+          contract_checksum_file="$contract.sha256"
+          bridge_transport="$out/cosmopolitan_companion_transport.m"
+          bridge_transport_checksum_file="$bridge_transport.sha256"
+          eigs_script="$out/eigs.m"
+          eigs_checksum_file="$eigs_script.sha256"
+          convhull_script="$out/convhull.m"
+          convhull_checksum_file="$convhull_script.sha256"
+          delaunay_script="$out/delaunay.m"
+          delaunay_checksum_file="$delaunay_script.sha256"
+          delaunayn_script="$out/delaunayn.m"
+          delaunayn_checksum_file="$delaunayn_script.sha256"
+          numerical_parity_script="$out/cosmopolitan_numerical_runtime.m"
+          numerical_parity_checksum_file="$numerical_parity_script.sha256"
+          static_dld_script="$out/octave-static-dld-probe.m"
+          static_dld_checksum_file="$static_dld_script.sha256"
+
+          expected="$(awk '{ print $1; exit }' "$checksum_file")"
+          expected_script="$(awk '{ print $1; exit }' "$script_checksum_file")"
+          expected_contract="$(awk '{ print $1; exit }' "$contract_checksum_file")"
+          expected_bridge_transport="$(awk '{ print $1; exit }' "$bridge_transport_checksum_file")"
+          expected_eigs="$(awk '{ print $1; exit }' "$eigs_checksum_file")"
+          expected_convhull="$(awk '{ print $1; exit }' "$convhull_checksum_file")"
+          expected_delaunay="$(awk '{ print $1; exit }' "$delaunay_checksum_file")"
+          expected_delaunayn="$(awk '{ print $1; exit }' "$delaunayn_checksum_file")"
+          expected_numerical_parity="$(awk '{ print $1; exit }' "$numerical_parity_checksum_file")"
+          expected_static_dld="$(awk '{ print $1; exit }' "$static_dld_checksum_file")"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$ape" | awk '{ print $1 }')"
+            actual_script="$(sha256sum "$script" | awk '{ print $1 }')"
+            actual_contract="$(sha256sum "$contract" | awk '{ print $1 }')"
+            actual_bridge_transport="$(sha256sum "$bridge_transport" | awk '{ print $1 }')"
+            actual_eigs="$(sha256sum "$eigs_script" | awk '{ print $1 }')"
+            actual_convhull="$(sha256sum "$convhull_script" | awk '{ print $1 }')"
+            actual_delaunay="$(sha256sum "$delaunay_script" | awk '{ print $1 }')"
+            actual_delaunayn="$(sha256sum "$delaunayn_script" | awk '{ print $1 }')"
+            actual_numerical_parity="$(sha256sum "$numerical_parity_script" | awk '{ print $1 }')"
+            actual_static_dld="$(sha256sum "$static_dld_script" | awk '{ print $1 }')"
+          else
+            actual="$(shasum -a 256 "$ape" | awk '{ print $1 }')"
+            actual_script="$(shasum -a 256 "$script" | awk '{ print $1 }')"
+            actual_contract="$(shasum -a 256 "$contract" | awk '{ print $1 }')"
+            actual_bridge_transport="$(shasum -a 256 "$bridge_transport" | awk '{ print $1 }')"
+            actual_eigs="$(shasum -a 256 "$eigs_script" | awk '{ print $1 }')"
+            actual_convhull="$(shasum -a 256 "$convhull_script" | awk '{ print $1 }')"
+            actual_delaunay="$(shasum -a 256 "$delaunay_script" | awk '{ print $1 }')"
+            actual_delaunayn="$(shasum -a 256 "$delaunayn_script" | awk '{ print $1 }')"
+            actual_numerical_parity="$(shasum -a 256 "$numerical_parity_script" | awk '{ print $1 }')"
+            actual_static_dld="$(shasum -a 256 "$static_dld_script" | awk '{ print $1 }')"
+          fi
+
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Octave core SHA-256 mismatch: expected $expected, got $actual" >&2
+            exit 1
+          fi
+          if [[ "$actual_script" != "$expected_script" ]]; then
+            echo "Octave .m probe SHA-256 mismatch: expected $expected_script, got $actual_script" >&2
+            exit 1
+          fi
+          if [[ "$actual_contract" != "$expected_contract" ]]; then
+            echo "Octave runtime contract SHA-256 mismatch: expected $expected_contract, got $actual_contract" >&2
+            exit 1
+          fi
+          if [[ "$actual_bridge_transport" != "$expected_bridge_transport" ]]; then
+            echo "Cosmopolitan companion transport SHA-256 mismatch: expected $expected_bridge_transport, got $actual_bridge_transport" >&2
+            exit 1
+          fi
+          if [[ "$actual_eigs" != "$expected_eigs" ]]; then
+            echo "Octave eigs.m SHA-256 mismatch: expected $expected_eigs, got $actual_eigs" >&2
+            exit 1
+          fi
+          if [[ "$actual_convhull" != "$expected_convhull" ]]; then
+            echo "Octave convhull.m SHA-256 mismatch: expected $expected_convhull, got $actual_convhull" >&2
+            exit 1
+          fi
+          if [[ "$actual_delaunay" != "$expected_delaunay" ]]; then
+            echo "Octave delaunay.m SHA-256 mismatch: expected $expected_delaunay, got $actual_delaunay" >&2
+            exit 1
+          fi
+          if [[ "$actual_delaunayn" != "$expected_delaunayn" ]]; then
+            echo "Octave delaunayn.m SHA-256 mismatch: expected $expected_delaunayn, got $actual_delaunayn" >&2
+            exit 1
+          fi
+          if [[ "$actual_numerical_parity" != "$expected_numerical_parity" ]]; then
+            echo "Cosmopolitan numerical parity probe SHA-256 mismatch: expected $expected_numerical_parity, got $actual_numerical_parity" >&2
+            exit 1
+          fi
+          if [[ "$actual_static_dld" != "$expected_static_dld" ]]; then
+            echo "Octave static DLD probe SHA-256 mismatch: expected $expected_static_dld, got $actual_static_dld" >&2
+            exit 1
+          fi
+
+          chmod +x "$ape"
+          export OCTAVE_HOME=
+          export OCTAVE_EXEC_HOME=
+          export OCTAVE_PATH=
+          printf '%s\n' "runner_os=$RUNNER_OS" "runner_arch=$RUNNER_ARCH" "uname=$(uname -a)"
+          file "$ape" || true
+
+          run_probe() {
+            local label="$1"
+            local expected_line="$2"
+            shift 2
+            local output
+            local status
+            set +e
+            output="$("$ape" "$@" 2>&1)"
+            status=$?
+            set -e
+            printf '%s\n' "$output"
+            if [[ "$status" -ne 0 ]]; then
+              echo "$label exited with status $status" >&2
+              if [[ "$RUNNER_OS" == "macOS" ]]; then
+                echo "macOS diagnostic rerun with Cosmopolitan --strace:" >&2
+                set +e
+                "$ape" --strace "$@" 2>&1 | tail -n 300
+                set -e
+                find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -mmin -5 -print 2>/dev/null | while IFS= read -r report; do
+                  echo "macOS crash report: $report" >&2
+                  sed -n '1,220p' "$report" >&2 || true
+                done
+              fi
+              exit "$status"
+            fi
+            if ! printf '%s\n' "$output" | grep -Fqx "$expected_line"; then
+              echo "Unexpected $label output: $output" >&2
+              exit 1
+            fi
+          }
+
+          run_probe "Octave core" "2" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'disp(1+1)'
+          run_probe "Octave BLAS" "19" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))'
+          run_probe "Octave bundled-Fortran" "1" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)'
+          run_probe "Octave FFTW" "OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); if (norm(f-expected,Inf)>=1e-12); error('FFTW double probe failed'); endif; fs=fft(single([1,2,3,4])); if (norm(double(fs)-expected,Inf)>=1e-5); error('FFTW single probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass')"
+          run_probe "Octave HDF5" "OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "fn=[tempname() '.h5']; q=[8,1,6;3,5,7;4,9,2]; save('-hdf5',fn,'q'); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error('HDF5 roundtrip probe failed'); endif; unlink(fn); disp('OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass')"
+          run_probe "Octave Qhull" "OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p,'Qt Qbb Qc Qz'); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')"
+          run_probe "Octave curl file URL" "OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')"
+
+          tls_dir="$out/tls-probe"
+          (
+            cd "$tls_dir"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum --check --strict SHA256SUMS
+            else
+              shasum -a 256 --check SHA256SUMS
+            fi
+          )
+          tls_port_file="$RUNNER_TEMP/cosmopolitan-octave-tls-${{ matrix.target }}.port"
+          tls_server_log="$RUNNER_TEMP/cosmopolitan-octave-tls-${{ matrix.target }}.log"
+          rm -f "$tls_port_file" "$tls_server_log"
+          python3 "$tls_dir/https_server.py" \
+            "$tls_dir/server.crt" "$tls_dir/server.key" "$tls_port_file" \
+            > "$tls_server_log" 2>&1 &
+          tls_server_pid=$!
+          cleanup_tls_server() {
+            kill "$tls_server_pid" >/dev/null 2>&1 || true
+            wait "$tls_server_pid" >/dev/null 2>&1 || true
+          }
+          trap cleanup_tls_server EXIT
+          for ((attempt = 0; attempt < 600; attempt += 1)); do
+            if [[ -s "$tls_port_file" ]]; then
+              break
+            fi
+            if ! kill -0 "$tls_server_pid" >/dev/null 2>&1; then
+              cat "$tls_server_log" >&2 || true
+              echo "Local HTTPS qualification server exited early" >&2
+              exit 1
+            fi
+            sleep 0.1
+          done
+          if [[ ! -s "$tls_port_file" ]]; then
+            cat "$tls_server_log" >&2 || true
+            echo "Local HTTPS qualification server did not publish a port" >&2
+            exit 1
+          fi
+          tls_port="$(cat "$tls_port_file")"
+          export CURLOPT_CAINFO="$tls_dir/ca.crt"
+          run_probe "Octave curl HTTPS" "OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass" \
+            --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')"
+          forbidden_native_dependency_pattern='(^|[/\\])(lib)?(openblas|blas|cblas|lapack|lapacke|arpack|gfortran|quadmath|f2c|suitesparse(config|_config)?|amd|camd|colamd|ccolamd|umfpack|cholmod|spqr|klu|fftw3f?|hdf5|qhull(_r)?|curl|ssl|crypto|z(lib)?|pcre2-8|readline|ncurses(w)?|tinfo)[^/\\[:space:]]*\.(so(\.[0-9]+)*|dylib|dll)'
+          https_trace="$RUNNER_TEMP/cosmopolitan-octave-https-${{ matrix.target }}.trace"
+          set +e
+          "$ape" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
+            --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
+            > "$https_trace" 2>&1
+          https_trace_status=$?
+          set -e
+          if [[ "$https_trace_status" -ne 0 ]] \
+              || ! grep -Fq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' "$https_trace"; then
+            tail -n 300 "$https_trace" >&2 || true
+            echo "Cosmopolitan HTTPS runtime trace failed on ${{ matrix.target }}" >&2
+            exit 1
+          fi
+          if grep -Eai "$forbidden_native_dependency_pattern" "$https_trace"; then
+            echo "Cosmopolitan HTTPS trace referenced an external bundled native dependency on ${{ matrix.target }}" >&2
+            exit 1
+          fi
+          printf '%s\n' "OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass target=${{ matrix.target }}"
+          unset CURLOPT_CAINFO
+          cleanup_tls_server
+          trap - EXIT
+          (
+            cd "$out"
+            run_probe "Octave .m script" "OCTAVE_M_SCRIPT=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              octave-m-script-probe.m
+            run_probe "Cosmopolitan companion transport" "COSMOPOLITAN_COMPANION_TRANSPORT:popen2=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              --eval "addpath(pwd); cosmopolitan_companion_transport()"
+            run_probe "Octave numerical parity" "COSMOPOLITAN_NUMERICAL_RUNTIME=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              --eval "addpath(pwd); cosmopolitan_numerical_runtime()"
+            runtime_trace="$RUNNER_TEMP/cosmopolitan-octave-runtime-${{ matrix.target }}.trace"
+            set +e
+            "$ape" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              --eval "addpath(pwd); cosmopolitan_numerical_runtime()" \
+              > "$runtime_trace" 2>&1
+            runtime_trace_status=$?
+            set -e
+            if [[ "$runtime_trace_status" -ne 0 ]] \
+                || ! grep -Fq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' "$runtime_trace"; then
+              tail -n 300 "$runtime_trace" >&2 || true
+              echo "Cosmopolitan numerical runtime trace failed on ${{ matrix.target }}" >&2
+              exit 1
+            fi
+            if grep -Eai "$forbidden_native_dependency_pattern" "$runtime_trace"; then
+              echo "Cosmopolitan runtime trace referenced an external bundled native dependency on ${{ matrix.target }}" >&2
+              exit 1
+            fi
+            printf '%s\n' "OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass target=${{ matrix.target }}"
+            run_probe "Octave runtime contract" "OCTAVE_RUNTIME_CONTRACT=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              --eval "addpath(pwd); octave_runtime_contract()"
+            run_probe "Octave static DLD" "OCTAVE_STATIC_DLD:gzip=pass" \
+              --quiet --no-history --no-init-file --no-site-file --no-init-path \
+              octave-static-dld-probe.m
+          )
+
+          target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
+          printf '%s\n' "${target_upper}_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"
+
+  run-native-companion-tk-unix:
+    needs: octave-core-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '') || needs.octave-core-probe.result == 'success') }}
+    name: run-native-companion-tk-${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      HOMEBREW_CORE_REF: a18de1aa60a07cc0b90be90c00ffffa6a7a787bb
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_FROM_API: '1'
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+          - target: macos
+            runner: macos-15-intel
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download Linux-built Octave core APE
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+
+      - name: Download qualified Octave core APE from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
+
+      - name: Install Linux Tcl/Tk display dependencies
+        if: ${{ matrix.target == 'linux' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y tcl tk xauth xvfb
+
+      - name: Qualify host-native Tcl/Tk companion
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          root="$RUNNER_TEMP/cosmopolitan-octave-core"
+          out="$root/out"
+          ape="$out/octave-cli.com"
+          companion="$out/cosmopolitan_native_tk_companion.tcl"
+          integration="$out/cosmopolitan_native_tk_integration.m"
+          repo_companion="$GITHUB_WORKSPACE/test/cosmopolitan_native_tk_companion.tcl"
+          repo_integration="$GITHUB_WORKSPACE/test/cosmopolitan_native_tk_integration.m"
+
+          file_sha256() {
+            local file="$1"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$file" | awk '{ print $1 }'
+            else
+              shasum -a 256 "$file" | awk '{ print $1 }'
+            fi
+          }
+
+          verify_sha256() {
+            local file="$1"
+            local checksum_file="$file.sha256"
+            local expected actual
+            expected="$(awk '{ print $1; exit }' "$checksum_file")"
+            actual="$(file_sha256 "$file")"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "SHA-256 mismatch for $file: expected $expected, got $actual" >&2
+              exit 1
+            fi
+          }
+
+          verify_sha256 "$ape"
+          verify_sha256 "$companion"
+          verify_sha256 "$integration"
+          if [[ "$(file_sha256 "$companion")" != "$(file_sha256 "$repo_companion")" ]]; then
+            echo "artifact Tcl/Tk companion does not match the current branch source" >&2
+            exit 1
+          fi
+          if [[ "$(file_sha256 "$integration")" != "$(file_sha256 "$repo_integration")" ]]; then
+            echo "artifact Tcl/Tk integration probe does not match the current branch source" >&2
+            exit 1
+          fi
+
+          if [[ "${{ matrix.target }}" == "linux" ]]; then
+            tclsh_path="$(command -v tclsh)"
+            tk_version="$(printf 'package require Tk\nputs "TCL=[info patchlevel] TK=[package provide Tk]"\nexit 0\n' | xvfb-run -a "$tclsh_path")"
+          else
+            tclsh_path=/usr/bin/tclsh
+            set +e
+            tk_version="$(printf 'package require Tk\nputs "TCL=[info patchlevel] TK=[package provide Tk]"\nexit 0\n' | "$tclsh_path" 2>&1)"
+            tk_status=$?
+            set -e
+            if [[ "$tk_status" -ne 0 ]]; then
+              brew_repo="$(brew --repository)"
+              core_repo="$brew_repo/Library/Taps/homebrew/homebrew-core"
+              if [[ ! -d "$core_repo/.git" ]]; then
+                rm -rf "$core_repo"
+                mkdir -p "$core_repo"
+                git -C "$core_repo" init
+                git -C "$core_repo" remote add origin https://github.com/Homebrew/homebrew-core.git
+              fi
+              git -C "$core_repo" fetch --force --depth=1 origin "$HOMEBREW_CORE_REF"
+              git -C "$core_repo" checkout --force --detach FETCH_HEAD
+              test "$(git -C "$core_repo" rev-parse HEAD)" = "$HOMEBREW_CORE_REF"
+              brew tap | grep -Fx homebrew/core
+              brew install --force-bottle tcl-tk
+              tcl_prefix="$(brew --prefix tcl-tk)"
+              tclsh_path=''
+              for candidate in "$tcl_prefix"/bin/tclsh*; do
+                if [[ -x "$candidate" ]]; then
+                  tclsh_path="$candidate"
+                  break
+                fi
+              done
+              if [[ -z "$tclsh_path" ]]; then
+                echo "Homebrew tcl-tk did not provide tclsh" >&2
+                exit 1
+              fi
+              tk_version="$(printf 'package require Tk\nputs "TCL=[info patchlevel] TK=[package provide Tk]"\nexit 0\n' | "$tclsh_path")"
+            fi
+          fi
+          printf '%s\n' "$tk_version"
+
+          set +e
+          if [[ "${{ matrix.target }}" == "linux" ]]; then
+            output="$(
+              cd "$out"
+              xvfb-run -a env \
+                COSMOPOLITAN_NATIVE_TK_HOST="$tclsh_path" \
+                COSMOPOLITAN_NATIVE_TK_SCRIPT="$companion" \
+                ./octave-cli.com --quiet --no-history --no-init-file --no-site-file --no-init-path \
+                --eval "addpath(pwd); cosmopolitan_native_tk_integration()" 2>&1
+            )"
+            status=$?
+          else
+            output="$(
+              cd "$out"
+              env \
+                COSMOPOLITAN_NATIVE_TK_HOST="$tclsh_path" \
+                COSMOPOLITAN_NATIVE_TK_SCRIPT="$companion" \
+                ./octave-cli.com --quiet --no-history --no-init-file --no-site-file --no-init-path \
+                --eval "addpath(pwd); cosmopolitan_native_tk_integration()" 2>&1
+            )"
+            status=$?
+          fi
+          set -e
+          printf '%s\n' "$output"
+
+          if [[ "$status" -ne 0 ]] \
+              || ! printf '%s\n' "$output" | tr -d '\r' \
+                | grep -qx 'COSMOPOLITAN_NATIVE_COMPANION_TK=pass'; then
+            echo "native Tcl/Tk companion qualification failed on ${{ matrix.target }}" >&2
+            exit 1
+          fi
+
+          target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
+          printf '%s\n' "${target_upper}_COSMOPOLITAN_NATIVE_COMPANION_TK=pass"
+
+  run-octave-core-windows:
+    needs: octave-core-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '') || needs.octave-core-probe.result == 'success') }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      actions: read
+
+    steps:
+      - name: Download Linux-built Octave core APE
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+
+      - name: Download qualified Octave core APE from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
+
+      - name: Verify and run Octave core on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-core'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'octave-cli.com'
+          $checksumFile = $ape + '.sha256'
+          $script = Join-Path $out 'octave-m-script-probe.m'
+          $scriptChecksumFile = $script + '.sha256'
+          $contract = Join-Path $out 'octave_runtime_contract.m'
+          $contractChecksumFile = $contract + '.sha256'
+          $bridgeTransport = Join-Path $out 'cosmopolitan_companion_transport.m'
+          $bridgeTransportChecksumFile = $bridgeTransport + '.sha256'
+          $eigsScript = Join-Path $out 'eigs.m'
+          $eigsChecksumFile = $eigsScript + '.sha256'
+          $convhullScript = Join-Path $out 'convhull.m'
+          $convhullChecksumFile = $convhullScript + '.sha256'
+          $delaunayScript = Join-Path $out 'delaunay.m'
+          $delaunayChecksumFile = $delaunayScript + '.sha256'
+          $delaunaynScript = Join-Path $out 'delaunayn.m'
+          $delaunaynChecksumFile = $delaunaynScript + '.sha256'
+          $numericalParityScript = Join-Path $out 'cosmopolitan_numerical_runtime.m'
+          $numericalParityChecksumFile = $numericalParityScript + '.sha256'
+          $staticDldScript = Join-Path $out 'octave-static-dld-probe.m'
+          $staticDldChecksumFile = $staticDldScript + '.sha256'
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Octave core SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $expectedScript = ((Get-Content -LiteralPath $scriptChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualScript = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualScript -ne $expectedScript) {
+            throw "Octave .m probe SHA-256 mismatch: expected $expectedScript, got $actualScript"
+          }
+
+          $expectedContract = ((Get-Content -LiteralPath $contractChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualContract = (Get-FileHash -LiteralPath $contract -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualContract -ne $expectedContract) {
+            throw "Octave runtime contract SHA-256 mismatch: expected $expectedContract, got $actualContract"
+          }
+
+          $expectedBridgeTransport = ((Get-Content -LiteralPath $bridgeTransportChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualBridgeTransport = (Get-FileHash -LiteralPath $bridgeTransport -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualBridgeTransport -ne $expectedBridgeTransport) {
+            throw "Cosmopolitan companion transport SHA-256 mismatch: expected $expectedBridgeTransport, got $actualBridgeTransport"
+          }
+
+          $expectedEigs = ((Get-Content -LiteralPath $eigsChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualEigs = (Get-FileHash -LiteralPath $eigsScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualEigs -ne $expectedEigs) {
+            throw "Octave eigs.m SHA-256 mismatch: expected $expectedEigs, got $actualEigs"
+          }
+
+          $expectedConvhull = ((Get-Content -LiteralPath $convhullChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualConvhull = (Get-FileHash -LiteralPath $convhullScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualConvhull -ne $expectedConvhull) {
+            throw "Octave convhull.m SHA-256 mismatch: expected $expectedConvhull, got $actualConvhull"
+          }
+
+          $expectedDelaunay = ((Get-Content -LiteralPath $delaunayChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualDelaunay = (Get-FileHash -LiteralPath $delaunayScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualDelaunay -ne $expectedDelaunay) {
+            throw "Octave delaunay.m SHA-256 mismatch: expected $expectedDelaunay, got $actualDelaunay"
+          }
+
+          $expectedDelaunayn = ((Get-Content -LiteralPath $delaunaynChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualDelaunayn = (Get-FileHash -LiteralPath $delaunaynScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualDelaunayn -ne $expectedDelaunayn) {
+            throw "Octave delaunayn.m SHA-256 mismatch: expected $expectedDelaunayn, got $actualDelaunayn"
+          }
+
+          $expectedNumericalParity = ((Get-Content -LiteralPath $numericalParityChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualNumericalParity = (Get-FileHash -LiteralPath $numericalParityScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualNumericalParity -ne $expectedNumericalParity) {
+            throw "Cosmopolitan numerical parity probe SHA-256 mismatch: expected $expectedNumericalParity, got $actualNumericalParity"
+          }
+
+          $expectedStaticDld = ((Get-Content -LiteralPath $staticDldChecksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualStaticDld = (Get-FileHash -LiteralPath $staticDldScript -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualStaticDld -ne $expectedStaticDld) {
+            throw "Octave static DLD probe SHA-256 mismatch: expected $expectedStaticDld, got $actualStaticDld"
+          }
+
+          $env:OCTAVE_HOME = ''
+          $env:OCTAVE_EXEC_HOME = ''
+          $env:OCTAVE_PATH = ''
+
+          $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(1+1)' 2>&1)
+          $outputStatus = $LASTEXITCODE
+          $output | ForEach-Object { Write-Host $_ }
+          if ($outputStatus -ne 0 -or -not ($output | Where-Object { ([string] $_).Trim() -eq '2' })) {
+            throw "Unexpected Octave core result (status $outputStatus): $($output -join ' | ')"
+          }
+
+          $blasOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)
+          $blasStatus = $LASTEXITCODE
+          $blasOutput | ForEach-Object { Write-Host $_ }
+          if ($blasStatus -ne 0 -or -not ($blasOutput | Where-Object { ([string] $_).Trim() -eq '19' })) {
+            throw "Unexpected Octave BLAS result (status $blasStatus): $($blasOutput -join ' | ')"
+          }
+
+          $f2cOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)
+          $f2cStatus = $LASTEXITCODE
+          $f2cOutput | ForEach-Object { Write-Host $_ }
+          if ($f2cStatus -ne 0 -or -not ($f2cOutput | Where-Object { ([string] $_).Trim() -eq '1' })) {
+            throw "Unexpected Octave bundled-Fortran result (status $f2cStatus): $($f2cOutput -join ' | ')"
+          }
+
+          $fftwOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); if (norm(f-expected,Inf)>=1e-12); error('FFTW double probe failed'); endif; fs=fft(single([1,2,3,4])); if (norm(double(fs)-expected,Inf)>=1e-5); error('FFTW single probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass')" 2>&1)
+          $fftwStatus = $LASTEXITCODE
+          $fftwOutput | ForEach-Object { Write-Host $_ }
+          if ($fftwStatus -ne 0 -or -not ($fftwOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass' })) {
+            throw "Unexpected Octave FFTW result (status $fftwStatus): $($fftwOutput -join ' | ')"
+          }
+
+          $hdf5Output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "fn=[tempname() '.h5']; q=[8,1,6;3,5,7;4,9,2]; save('-hdf5',fn,'q'); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error('HDF5 roundtrip probe failed'); endif; unlink(fn); disp('OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass')" 2>&1)
+          $hdf5Status = $LASTEXITCODE
+          $hdf5Output | ForEach-Object { Write-Host $_ }
+          if ($hdf5Status -ne 0 -or -not ($hdf5Output | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass' })) {
+            throw "Unexpected Octave HDF5 result (status $hdf5Status): $($hdf5Output -join ' | ')"
+          }
+
+          $qhullOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error('Qhull hull probe failed'); endif; t=__delaunayn__(p,'Qt Qbb Qc Qz'); if (rows(t)<2); error('Qhull triangulation probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass')" 2>&1)
+          $qhullStatus = $LASTEXITCODE
+          $qhullOutput | ForEach-Object { Write-Host $_ }
+          if ($qhullStatus -ne 0 -or -not ($qhullOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass' })) {
+            throw "Unexpected Octave Qhull result (status $qhullStatus): $($qhullOutput -join ' | ')"
+          }
+
+          $curlFileOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "fn=tempname(); fid=fopen(fn,'w'); if (fid<0); error('curl file probe input failed'); endif; fputs(fid,'curl-ok'); fclose(fid); txt=urlread(['file://' fn]); unlink(fn); if (! strcmp(txt,'curl-ok')); error('curl file URL probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass')" 2>&1)
+          $curlFileStatus = $LASTEXITCODE
+          $curlFileOutput | ForEach-Object { Write-Host $_ }
+          if ($curlFileStatus -ne 0 -or -not ($curlFileOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass' })) {
+            throw "Unexpected Octave curl file URL result (status $curlFileStatus): $($curlFileOutput -join ' | ')"
+          }
+
+          $tlsDir = Join-Path $out 'tls-probe'
+          $tlsChecksumFile = Join-Path $tlsDir 'SHA256SUMS'
+          $tlsExpectedNames = @('ca.crt', 'server.crt', 'server.key', 'https_server.py')
+          $tlsChecksums = @{}
+          foreach ($line in Get-Content -LiteralPath $tlsChecksumFile) {
+            if ($line -notmatch '^([0-9a-fA-F]{64})  (ca[.]crt|server[.]crt|server[.]key|https_server[.]py)$') {
+              throw "Unexpected TLS fixture checksum entry: $line"
+            }
+            $tlsName = $Matches[2]
+            if ($tlsChecksums.ContainsKey($tlsName)) {
+              throw "Duplicate TLS fixture checksum entry: $tlsName"
+            }
+            $tlsChecksums[$tlsName] = $Matches[1].ToLowerInvariant()
+          }
+          if ($tlsChecksums.Count -ne $tlsExpectedNames.Count) {
+            throw "TLS fixture checksum manifest contained $($tlsChecksums.Count) entries, expected $($tlsExpectedNames.Count)"
+          }
+          foreach ($tlsName in $tlsExpectedNames) {
+            if (-not $tlsChecksums.ContainsKey($tlsName)) {
+              throw "TLS fixture checksum manifest is missing $tlsName"
+            }
+            $tlsActual = (Get-FileHash -LiteralPath (Join-Path $tlsDir $tlsName) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($tlsActual -ne $tlsChecksums[$tlsName]) {
+              throw "TLS fixture SHA-256 mismatch for $($tlsName): expected $($tlsChecksums[$tlsName]), got $tlsActual"
+            }
+          }
+          $forbiddenNativeDependency = '(?i)(^|[/\\])(?:lib)?(?:openblas|blas|cblas|lapack|lapacke|arpack|gfortran|quadmath|f2c|suitesparse(?:config|_config)?|amd|camd|colamd|ccolamd|umfpack|cholmod|spqr|klu|fftw3f?|hdf5|qhull(?:_r)?|curl|ssl|crypto|z(?:lib)?|pcre2-8|readline|ncurses(?:w)?|tinfo)[^/\\\s]*[.](?:so(?:[.][0-9]+)*|dylib|dll)'
+          $tlsPortFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-tls-windows.port'
+          $tlsServerLog = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-tls-windows.log'
+          $tlsServerOut = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-tls-windows.out'
+          Remove-Item -LiteralPath $tlsPortFile, $tlsServerLog, $tlsServerOut -Force -ErrorAction SilentlyContinue
+          $python = (Get-Command python -ErrorAction Stop).Source
+          $httpsServer = Join-Path $tlsDir 'https_server.py'
+          $serverCert = Join-Path $tlsDir 'server.crt'
+          $serverKey = Join-Path $tlsDir 'server.key'
+          $caCert = Join-Path $tlsDir 'ca.crt'
+          $tlsServerArgs = @{
+            FilePath = $python
+            ArgumentList = @($httpsServer, $serverCert, $serverKey, $tlsPortFile)
+            RedirectStandardOutput = $tlsServerOut
+            RedirectStandardError = $tlsServerLog
+            WindowStyle = 'Hidden'
+            PassThru = $true
+          }
+          $tlsServer = Start-Process @tlsServerArgs
+          try {
+            for ($attempt = 0; $attempt -lt 100; $attempt++) {
+              if ((Test-Path -LiteralPath $tlsPortFile) -and ((Get-Item -LiteralPath $tlsPortFile).Length -gt 0)) {
+                break
+              }
+              if ($tlsServer.HasExited) {
+                $serverError = if (Test-Path -LiteralPath $tlsServerLog) { Get-Content -LiteralPath $tlsServerLog -Raw } else { '' }
+                throw "Local HTTPS qualification server exited early: $serverError"
+              }
+              Start-Sleep -Milliseconds 100
+            }
+            if (-not ((Test-Path -LiteralPath $tlsPortFile) -and ((Get-Item -LiteralPath $tlsPortFile).Length -gt 0))) {
+              throw 'Local HTTPS qualification server did not publish a port'
+            }
+            $tlsPort = (Get-Content -LiteralPath $tlsPortFile -Raw).Trim()
+            $env:CURLOPT_CAINFO = $caCert.Replace('\', '/')
+            $httpsOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
+            $httpsStatus = $LASTEXITCODE
+            $httpsOutput | ForEach-Object { Write-Host $_ }
+            if ($httpsStatus -ne 0 -or -not ($httpsOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass' })) {
+              throw "Unexpected Octave curl HTTPS result (status $httpsStatus): $($httpsOutput -join ' | ')"
+            }
+
+            $httpsTraceFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-https-windows.trace'
+            $httpsTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "txt=urlread('https://localhost:$tlsPort/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)
+            $httpsTraceStatus = $LASTEXITCODE
+            $httpsTraceOutput | Set-Content -LiteralPath $httpsTraceFile -Encoding utf8
+            if ($httpsTraceStatus -ne 0 -or -not ($httpsTraceOutput | Where-Object { ([string] $_).Contains('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass') })) {
+              $httpsTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
+              throw "Cosmopolitan HTTPS runtime trace failed on Windows with status $httpsTraceStatus"
+            }
+            $httpsNativeDependencyMatches = @($httpsTraceOutput | Where-Object { ([string] $_) -match $forbiddenNativeDependency })
+            if ($httpsNativeDependencyMatches.Count -gt 0) {
+              $httpsNativeDependencyMatches | ForEach-Object { Write-Host $_ }
+              throw 'Cosmopolitan HTTPS trace referenced an external bundled native dependency on Windows'
+            }
+            Write-Host 'OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass target=windows'
+          }
+          finally {
+            Remove-Item Env:CURLOPT_CAINFO -ErrorAction SilentlyContinue
+            if (-not $tlsServer.HasExited) {
+              Stop-Process -Id $tlsServer.Id -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+          Set-Location -LiteralPath $out
+          $scriptOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path 'octave-m-script-probe.m' 2>&1)
+          $scriptStatus = $LASTEXITCODE
+          $scriptOutput | ForEach-Object { Write-Host $_ }
+          if ($scriptStatus -ne 0 -or -not ($scriptOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_M_SCRIPT=pass' })) {
+            throw "Unexpected Octave .m script result (status $scriptStatus): $($scriptOutput -join ' | ')"
+          }
+
+          $bridgeTransportOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_companion_transport()" 2>&1)
+          $bridgeTransportStatus = $LASTEXITCODE
+          $bridgeTransportOutput | ForEach-Object { Write-Host $_ }
+          if ($bridgeTransportStatus -ne 0 -or -not ($bridgeTransportOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_COMPANION_TRANSPORT:popen2=pass' })) {
+            throw "Unexpected Cosmopolitan companion transport result (status $bridgeTransportStatus): $($bridgeTransportOutput -join ' | ')"
+          }
+
+          $numericalParityOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1)
+          $numericalParityStatus = $LASTEXITCODE
+          $numericalParityOutput | ForEach-Object { Write-Host $_ }
+          if ($numericalParityStatus -ne 0 -or -not ($numericalParityOutput | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass' })) {
+            throw "Unexpected Octave numerical parity result (status $numericalParityStatus): $($numericalParityOutput -join ' | ')"
+          }
+
+          $runtimeTraceFile = Join-Path $env:RUNNER_TEMP 'cosmopolitan-octave-runtime-windows.trace'
+          $runtimeTraceOutput = @(& $ape --strace --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1)
+          $runtimeTraceStatus = $LASTEXITCODE
+          $runtimeTraceOutput | Set-Content -LiteralPath $runtimeTraceFile -Encoding utf8
+          if ($runtimeTraceStatus -ne 0 -or -not ($runtimeTraceOutput | Where-Object { ([string] $_).Contains('COSMOPOLITAN_NUMERICAL_RUNTIME=pass') })) {
+            $runtimeTraceOutput | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
+            throw "Cosmopolitan numerical runtime trace failed on Windows with status $runtimeTraceStatus"
+          }
+          $nativeDependencyMatches = @($runtimeTraceOutput | Where-Object { ([string] $_) -match $forbiddenNativeDependency })
+          if ($nativeDependencyMatches.Count -gt 0) {
+            $nativeDependencyMatches | ForEach-Object { Write-Host $_ }
+            throw 'Cosmopolitan runtime trace referenced an external bundled native dependency on Windows'
+          }
+          Write-Host 'OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass target=windows'
+
+          $contractOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval "addpath(pwd); octave_runtime_contract()" 2>&1)
+          $contractStatus = $LASTEXITCODE
+          $contractOutput | ForEach-Object { Write-Host $_ }
+          if ($contractStatus -ne 0 -or -not ($contractOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_RUNTIME_CONTRACT=pass' })) {
+            throw "Unexpected runtime contract result (status $contractStatus): $($contractOutput -join ' | ')"
+          }
+
+          $staticDldOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path 'octave-static-dld-probe.m' 2>&1)
+          $staticDldStatus = $LASTEXITCODE
+          $staticDldOutput | ForEach-Object { Write-Host $_ }
+          if ($staticDldStatus -ne 0 -or -not ($staticDldOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_STATIC_DLD:gzip=pass' })) {
+            throw "Unexpected static DLD probe result (status $staticDldStatus): $($staticDldOutput -join ' | ')"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"

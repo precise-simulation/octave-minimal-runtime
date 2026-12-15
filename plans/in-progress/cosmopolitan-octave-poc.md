@@ -1,0 +1,235 @@
+# Cosmopolitan headless Octave proof of concept
+
+## Objective
+
+Determine whether GNU Octave 11.3 can be adapted into a useful standalone
+Cosmopolitan executable that runs the repository's source-independent runtime
+contract on multiple operating systems without a host Octave installation.
+
+The proof of concept is successful when one x86-64 Linux-built APE runs on
+Linux, Windows, and Intel macOS; passes the numerical, persistence, process,
+network, and static-module gates; and can communicate with a host-native GUI
+companion without linking host GUI libraries into the APE.
+
+This repository owns only the standalone runtime and its public qualification
+fixtures. Application-specific source, private runtime packages, and external
+product adapters are outside this plan and are not qualification inputs.
+
+A single physical file is not required during the portability phase. The APE may
+use adjacent architecture-neutral `.m` and data files until one-file packaging
+is qualified separately.
+
+## Porting model
+
+Cosmopolitan APE programs are statically linked and do not provide a portable
+DSO mechanism suitable for ordinary Octave `.oct` or MEX loading. The port uses
+an explicit static-Octave mode:
+
+```text
+Cosmopolitan APE executable
+  + Octave interpreter and liboctave linked statically
+  + required numerical and I/O libraries linked statically
+  + selected former DLD functions registered as built-ins
+  + checksummed Octave .m/data files beside the executable
+  + optional host-native companion reached through a child-process channel
+```
+
+The generic runtime contract remains `test/octave_runtime_contract.m`. The
+Cosmopolitan build may adapt implementation details needed to execute that
+contract under `--no-init-path`, but it must not introduce an application-specific
+contract fork.
+
+## Current status
+
+- Milestones 1-8: complete on x86-64.
+- Milestone 9: in progress; persistent companion transport is implemented and a
+  repository-owned Tcl/Tk native-companion gate is being qualified on Linux and
+  Intel macOS.
+- Milestone 10: pending; AArch64 and one-file packaging have not started.
+
+## Milestone 1: toolchain and hello-world APE — complete
+
+Pin the Cosmopolitan toolchain, build an x86-64 hello-world APE, run it on the
+Linux build host, and run the exact same bytes on Windows. Record toolchain,
+source, artifact, and host provenance.
+
+## Milestone 2: static Octave core — complete
+
+Build the Octave interpreter without shared libraries or dynamic module loading.
+The static build must start under `--no-init-file --no-site-file --no-init-path`,
+execute built-ins, and preserve a clear error path for unsupported arbitrary
+`.oct` and MEX loading.
+
+## Milestone 3: runtime OS abstraction — complete
+
+Qualify file/path handling, process creation, quoting, captured and uncaptured
+`system()` calls, exit status, pipes, signal fallback, and temporary-file
+behavior across Cosmopolitan hosts. Windows uses the dedicated spawn path and
+host-path translation only at process boundaries.
+
+## Milestone 4: minimum numerical stack — complete
+
+Provide the static numerical closure needed by the generic runtime contract:
+OpenBLAS C BLAS/LAPACK, f2c-translated Fortran support, SuiteSparse_config, AMD,
+and UMFPACK. Sparse stationary, transient, and nonlinear solves must pass with
+portable ABI checks and no host Fortran runtime dependency.
+
+## Milestone 5: persistence and runner primitives — complete
+
+Qualify MAT-v7 persistence, JSON encode/decode, ordinary file publication,
+runner state restoration, diary behavior, cleanup on error, and external-process
+status propagation under the exact APE.
+
+The reduced-runtime checkpoint was qualified by workflow run `49086152313`.
+The recorded x86-64 APE was 41,132,032 bytes and passed the runtime contract on
+Linux, Windows, and Intel macOS. The separate sparse viability probe remains a
+performance diagnostic rather than a release-performance claim.
+
+## Milestone 6: ARPACK and generalized eigen solves — complete
+
+Build the serial ARPACK closure through the same f2c ABI, stage Octave's `eigs.m`
+wrapper beside the APE, and require the generalized-eigen runtime-contract case
+to pass on all three x86-64 hosts.
+
+Workflow run `49109447117` qualified this milestone. The exact APE passed the
+generalized-eigen case and complete standalone runtime contract on Linux,
+Windows, and Intel macOS.
+
+## Milestone 7: statically registered DLD functions — complete
+
+Register selected former DLD functions directly in the static symbol table only
+when required. The qualification case uses `gzip`, which reuses the already
+linked zlib closure. Arbitrary `.oct` and MEX files must continue to fail with
+the static-build diagnostic.
+
+Workflow run `49118748645` qualified the selective registration mechanism on
+Linux, Windows, and Intel macOS.
+
+## Milestone 8: optional dependency parity — complete
+
+Add only the headless optional dependencies exercised by the generic numerical
+qualification:
+
+- FFTW double and float static libraries;
+- HDF5 C core with external plugin loading disabled;
+- Qhull reentrant static library plus selected geometry DLD registrations;
+- static curl with file/HTTP/HTTPS support;
+- static OpenSSL with modules, DSO loading, engines, and autoloaded configuration
+  disabled.
+
+The integrated numerical gate covers FFT, HDF5 roundtrip, convex hull and
+Delaunay operations, file URL reads, HTTPS through a local test CA/server, the
+standalone runtime contract, and static-DLD behavior. Runtime traces reject host
+copies of the bundled numerical/TLS dependencies.
+
+Workflow run `49188262038` built the qualified candidate and run `49191687879`
+completed the cross-host qualification. The recorded APE was 53,198,848 bytes.
+
+## Milestone 9: generic host-native companion and Tk — in progress
+
+Milestone 9 is source-independent. It qualifies two runtime capabilities:
+
+1. a persistent bidirectional child-process transport driven by the exact APE;
+2. a real host-native Tcl/Tk companion reached through that transport boundary.
+
+### Persistent companion transport
+
+`test/cosmopolitan_companion_transport.m` uses Octave `popen2()` to keep one
+child alive for multiple request/reply exchanges and one child-to-parent callback
+roundtrip. The transport must verify malformed-frame rejection, bounded reads,
+child exit status, and EOF. The success sentinel is:
+
+`COSMOPOLITAN_COMPANION_TRANSPORT:popen2=pass`
+
+The Cosmopolitan process implementation uses `posix_spawnp()` on every host and
+socketpair-backed stdin/stdout channels for persistent full-duplex traffic. On
+Windows, the spawn boundary translates only the executable spelling required by
+the native process API and preserves Octave's public path behavior elsewhere.
+Transient empty reads while the child is alive are handled by bounded retry;
+true EOF is accepted only after the child has been reaped.
+
+### Native Tcl/Tk companion
+
+`test/cosmopolitan_native_tk_companion.tcl` is a repository-owned native host
+fixture. It loads the host Tk implementation, withdraws the root window, creates
+and updates real Tk widgets, performs a bounded modal event cycle, handles one
+synchronous callback exchange, and exits deterministically.
+
+`test/cosmopolitan_native_tk_integration.m` launches that fixture from the exact
+APE with `popen2()`. It requires one stable child identity through ping, widget
+creation/update, callback, modal processing, teardown, `waitpid()`, and EOF. The
+success sentinel is:
+
+`COSMOPOLITAN_NATIVE_COMPANION_TK=pass`
+
+CI qualification is required on:
+
+| Host | Runner | Native GUI input |
+| --- | --- | --- |
+| Linux x86-64 | `ubuntu-24.04` | public `tcl`, `tk`, and `xvfb` packages |
+| Intel macOS | `macos-15-intel` | native Tcl/Tk, with public Homebrew `tcl-tk` fallback |
+
+The companion files are copied into the checksummed Octave-core artifact so the
+host jobs consume the exact scripts produced by the build. No private download,
+secret, external application checkout, or separate runtime package is required.
+
+Milestone 9 closes when both required hosts emit the exact native-companion
+sentinel while the existing runtime-contract, numerical, static-DLD, and native
+dependency-trace gates remain green.
+
+## Milestone 10: AArch64 and one-file packaging — pending
+
+After x86-64 Milestone 9 closes:
+
+1. build every static dependency with Cosmopolitan's AArch64 compiler;
+2. remove x86-only assumptions from FFTW, OpenSSL, OpenBLAS, and local patches;
+3. build an AArch64 Octave image;
+4. qualify it on Linux AArch64 and macOS Apple Silicon;
+5. combine x86-64 and AArch64 images with `apelink`;
+6. embed architecture-independent `.m` and data files in APE `/zip` where
+   practical;
+7. keep an adjacent data tree only if ZIP-backed lookup exposes a concrete Octave
+   compatibility problem.
+
+Acceptance requires one artifact to select the correct machine image and the
+same standalone runtime contract to pass on every claimed OS/architecture pair.
+
+## Qualification matrix
+
+| Gate | Linux x86-64 | Windows x86-64 | macOS x86-64 | Linux AArch64 | macOS AArch64 |
+| --- | --- | --- | --- | --- | --- |
+| Hello-world APE | required | required | observed | later | later |
+| Static Octave core | required | required | required | later | later |
+| Standalone runtime contract | required | required | required | later | later |
+| Numerical/optional dependency parity | required | required | required | later | later |
+| Persistent companion transport | required | required | required | later | later |
+| Native Tcl/Tk companion | required | not required for M9 closure | required | later | later |
+| Fat APE qualification | required | required | optional | required | required |
+
+## Repository boundary and acceptance rules
+
+- The Cosmopolitan work must remain independent of application source.
+- Qualification inputs must be repository files, pinned public source archives,
+  or public/system packages explicitly installed by the workflow.
+- The same checksummed x86-64 APE must be used for cross-host qualification.
+- No ambient Octave installation may satisfy runtime tests.
+- Arbitrary dynamic `.oct`/MEX loading remains unsupported unless a later
+  milestone explicitly qualifies a portable loader design.
+- Host-native companion libraries stay outside the APE and must not appear in
+  the APE's native dependency trace.
+- New optional libraries are added only for a concrete generic runtime behavior
+  covered by an acceptance test.
+
+## Known risks
+
+Sparse performance under Cosmopolitan remains slower than native Octave in the
+recorded Windows viability samples. The current work treats that as an
+optimization risk rather than a functional blocker.
+
+The source adaptation is deliberately narrow and tied to the pinned Octave and
+third-party versions. Every scripted rewrite must assert the exact expected
+source form so upstream drift fails before compilation.
+
+AArch64 may require separate numerical-library configuration and additional
+Cosmopolitan compatibility work. It remains outside the x86-64 Milestone 9
+closure.
