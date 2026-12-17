@@ -27,6 +27,10 @@ the tag selects the GNU Octave inputs. A text suffix makes the GitHub Release a
 prerelease; an integer suffix produces a normal release.
 The manual dispatch does not accept a version override, so use the tag path when
 the release must target a specific version rather than the latest stable release.
+If a tag push does not start an Actions run, use **Run workflow** with the
+existing release tag selected as the ref and **Build only** unchecked. This
+dispatch uses the same tag validation and publishing path. **Build only** is
+available only when dispatching from a branch.
 
 For example, after the intended commit is available on the remote:
 

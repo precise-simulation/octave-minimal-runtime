@@ -76,6 +76,12 @@ jobs:
           )
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             args+=(--mode tag --tag "$GITHUB_REF_NAME")
+          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ "$BUILD_ONLY" == "true" ]]; then
+              echo "::error::Build only is not supported when dispatching from a release tag."
+              exit 1
+            fi
+            args+=(--mode tag --tag "$GITHUB_REF_NAME")
           elif [[ "$BUILD_ONLY" == "true" ]]; then
             args+=(--mode manual)
           else
