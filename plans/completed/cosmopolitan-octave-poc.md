@@ -45,7 +45,13 @@ contract fork.
 - Milestone 9: complete on x86-64; persistent companion transport and the
   repository-owned Tcl/Tk native-companion gate are qualified on Linux and
   Intel macOS.
-- Milestone 10: pending; AArch64 and one-file packaging have not started.
+- Milestone 10: complete. The AArch64 toolchain, hello path, f2c closure,
+  OpenBLAS/LAPACK, SuiteSparse/UMFPACK, and ARPACK are qualified on Linux
+  AArch64. Workflow run `50211621596` qualified the Linux AArch64 Octave core,
+  Apple Silicon replay, and rebuilt x86-64 core after the signal-watcher fix.
+  Workflow run `50241164244` qualified the embedded `/zip` fat APE on Linux,
+  Windows, Intel macOS, and Apple Silicon with adjacent `.m` and `.tcl` files
+  removed.
 
 ## Milestone 1: toolchain and hello-world APE — complete
 
@@ -188,7 +194,7 @@ job loaded Tcl/Tk 9.0.4 and emitted
 `MACOS_COSMOPOLITAN_NATIVE_COMPANION_TK=pass`. A byte scan of the qualified APE
 also found none of the removed application/runtime identifiers.
 
-## Milestone 10: AArch64 and one-file packaging — pending
+## Milestone 10: AArch64 and one-file packaging — complete
 
 After x86-64 Milestone 9 closes:
 
@@ -196,7 +202,7 @@ After x86-64 Milestone 9 closes:
 2. remove x86-only assumptions from FFTW, OpenSSL, OpenBLAS, and local patches;
 3. build an AArch64 Octave image;
 4. qualify it on Linux AArch64 and macOS Apple Silicon;
-5. combine x86-64 and AArch64 images with `apelink`;
+5. combine x86-64 and AArch64 linked ELF images with `apelink`;
 6. embed architecture-independent `.m` and data files in APE `/zip` where
    practical;
 7. keep an adjacent data tree only if ZIP-backed lookup exposes a concrete Octave
@@ -205,11 +211,32 @@ After x86-64 Milestone 9 closes:
 Acceptance requires one artifact to select the correct machine image and the
 same standalone runtime contract to pass on every claimed OS/architecture pair.
 
+The first AArch64 qualification slice is complete. Workflow run `49541157955`
+proved the native Linux AArch64 hello image, f2c/libf2c closure,
+OpenBLAS/C-LAPACK, SuiteSparse_config/AMD/UMFPACK, and ARPACK probes. The ARM
+image path retains a stripped ELF machine image for Cosmopolitan's ARM loader
+and later `apelink`; x86-64 retains the established raw APE image conversion.
+The follow-up run `49542052253` also replayed the exact Linux-built AArch64
+hello image successfully on Apple Silicon. The AArch64 Octave-core and optional
+dependency closure is complete, and Workflow run `50211621596` qualified the
+rebuilt Linux and AArch64 core closures plus the Apple Silicon replay after the
+signal-watcher shutdown fix.
+
+Workflow run `50239709165` reused those qualified core artifacts and completed
+the first `apelink` fat-APE build. The resulting `octave-cli-fat.com` passed the
+standalone runtime contract on Linux. Cross-host fat-APE replay now includes
+Linux, Intel macOS, Apple Silicon, and Windows matrix jobs.
+The combined APE now appends the architecture-neutral `.m` and `.tcl`
+qualification files with `zip -A`; replay jobs remove adjacent copies and load
+the contract through `/zip`, proving one-file script lookup.
+Workflow run `50241164244` qualified this embedded payload across Linux,
+Windows, Intel macOS, and Apple Silicon.
+
 ## Qualification matrix
 
 | Gate | Linux x86-64 | Windows x86-64 | macOS x86-64 | Linux AArch64 | macOS AArch64 |
 | --- | --- | --- | --- | --- | --- |
-| Hello-world APE | required | required | observed | later | later |
+| Hello-world APE | required | required | observed | pass | pass |
 | Static Octave core | required | required | required | later | later |
 | Standalone runtime contract | required | required | required | later | later |
 | Numerical/optional dependency parity | required | required | required | later | later |

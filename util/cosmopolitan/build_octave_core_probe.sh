@@ -20,6 +20,7 @@ readonly FAST_FLOAT_SHA256="cfba46a91942ccf9261a442f3e07b7b3e08f59cf50cbcaeff2c4
 readonly FAST_FLOAT_URL="https://github.com/fastfloat/fast_float/archive/refs/tags/v${FAST_FLOAT_VERSION}.tar.gz"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/arch.sh"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 lock_file="$repo_root/util/manylinux-deps.lock"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
@@ -85,9 +86,9 @@ if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   printf 'OCTAVE_CORE_STAGE=cosmocc-bootstrap pass\n'
 fi
 
-compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
-cxx_compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-c++"
-objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
+compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-cc"
+cxx_compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-c++"
+objcopy="$toolchain_dir/bin/${COSMO_BINUTILS_PREFIX}-objcopy"
 openblas_library="${COSMO_OPENBLAS_LIBRARY:-}"
 arpack_library="${COSMO_ARPACK_LIBRARY:-}"
 f2c_root="${COSMO_F2C_ROOT:-}"
@@ -332,7 +333,7 @@ build_fftw_variant() {
         --disable-openmp \
         --disable-mpi \
         --disable-fortran \
-        --enable-sse2 \
+        "${COSMO_FFTW_CONFIGURE_ARGS[@]}" \
         "$@" \
       > "$evidence_dir/fftw-$variant-configure.txt" 2>&1 \
       || { tail -n 200 "$evidence_dir/fftw-$variant-configure.txt" >&2; exit 1; }
@@ -385,7 +386,9 @@ fi
 # HDF5's native-float initializer uses a stack fenv_t with feholdexcept, which
 # therefore corrupts the stack before Octave reaches main.  Keep HDF5's normal
 # native float/double/long-double detection, but skip only the protective
-# floating-environment save/restore on Cosmopolitan.
+# floating-environment save/restore on x86-64 Cosmopolitan; AArch64 keeps the
+# upstream fenv path so the target is qualified rather than inheriting an
+# x86-specific workaround.
 python3 - "$hdf5_source_dir/src/H5PLpkg.h" "$hdf5_source_dir/src/H5PLint.c" \
     "$hdf5_source_dir/src/H5Tinit_float.c" <<'PY'
 from pathlib import Path
@@ -443,7 +446,7 @@ replacements = (
         """    fenv_t           saved_fenv;
     H5T_fpoint_det_t det;
 """,
-        """#if !defined(__COSMOPOLITAN__)
+        """#if !(defined(__COSMOPOLITAN__) && defined(__x86_64__))
     fenv_t           saved_fenv;
 #endif
     H5T_fpoint_det_t det;
@@ -457,7 +460,7 @@ replacements = (
     if (feholdexcept(&saved_fenv) != 0)
         HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't save floating-point environment");
 """,
-        """#if !defined(__COSMOPOLITAN__)
+        """#if !(defined(__COSMOPOLITAN__) && defined(__x86_64__))
     /* Turn off floating-point exceptions while initializing to avoid
      * tripping over signaling NaNs while looking at "don't care" bits.
      */
@@ -476,7 +479,7 @@ replacements = (
     if (feupdateenv(&saved_fenv) != 0)
         HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't restore floating-point environment");
 """,
-        """#if !defined(__COSMOPOLITAN__)
+        """#if !(defined(__COSMOPOLITAN__) && defined(__x86_64__))
     /* Clear any FE_INVALID exceptions from NaN handling */
     if (feclearexcept(FE_INVALID) != 0)
         HSYS_GOTO_ERROR(H5E_DATATYPE, H5E_CANTSET, FAIL, "can't clear floating-point exceptions");
@@ -569,7 +572,7 @@ main (void)
 }
 EOF
 "$compiler" -O2 -g0 -I"$hdf5_prefix/include" "$hdf5_smoke_source" "$hdf5_library" "$zlib_library" -lm -o "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke-build.txt" 2>&1 || { cat "$evidence_dir/hdf5-runtime-smoke-build.txt" >&2; exit 1; }
-if ! "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke.txt" 2>&1; then
+if ! cosmo_run_ape "$toolchain_dir" "$hdf5_smoke_ape" > "$evidence_dir/hdf5-runtime-smoke.txt" 2>&1; then
   cat "$evidence_dir/hdf5-runtime-smoke.txt" >&2
   exit 1
 fi
@@ -666,7 +669,7 @@ printf 'OCTAVE_CORE_STAGE=openssl-cosmopolitan-random-rewrite pass\n'
   cd "$openssl_source_dir"
   printf 'OCTAVE_CORE_STAGE=openssl-configure begin\n'
   CC="$compiler" CXX="$cxx_compiler" \
-    ./Configure linux-x86_64 \
+    ./Configure "$COSMO_OPENSSL_TARGET" \
       --prefix="$openssl_prefix" \
       --libdir=lib \
       --openssldir="$openssl_prefix/ssl" \
@@ -1470,6 +1473,9 @@ new_wait = '''      int status = sigwait (&async_signals, &sig_caught);
       if (status)
         {
 #if defined (__COSMOPOLITAN__)
+          if (status == EINTR || (status == -1 && errno == EINTR))
+            continue;
+
           if (status == ENOSYS || (status == -1 && errno == ENOSYS))
             {
               while (1)
@@ -2303,7 +2309,7 @@ export lt_cv_prog_compiler_static_works_F77=yes
 export lt_cv_prog_compiler_c_o_F77=yes
 
 configure_args=(
-  --prefix=/opt/octave-cosmopolitan
+  --prefix=/zip
   --disable-shared
   --enable-static
   --enable-link-all-dependencies
@@ -2590,8 +2596,15 @@ if [[ -z "$linked_executable" ]]; then
 fi
 
 ape_executable="$output_dir/octave-cli.com"
-"$objcopy" -S -O binary "$linked_executable" "$ape_executable"
-chmod +x "$ape_executable"
+cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
+linked_elf="$output_dir/octave-cli-linked.elf"
+cp "$linked_executable" "$linked_elf"
+chmod 0644 "$linked_elf"
+
+standard_scripts_dir="$output_dir/share/octave/$OCTAVE_VERSION/m"
+mkdir -p "$standard_scripts_dir"
+cp -R "$octave_source_dir/scripts/." "$standard_scripts_dir/"
+cp "$octave_source_dir/COPYING" "$output_dir/COPYING"
 
 script_probe="$output_dir/octave-m-script-probe.m"
 printf '%s\n' 'disp ("OCTAVE_M_SCRIPT=pass");' > "$script_probe"
@@ -2834,7 +2847,7 @@ PY
 printf 'OCTAVE_CORE_STAGE=tls-probe-assets pass\n'
 
 linux_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'disp(1+1)' 2>&1)"
 printf '%s\n' "$linux_output"
 if ! printf '%s\n' "$linux_output" | tr -d '\r' | grep -qx '2'; then
@@ -2843,7 +2856,7 @@ if ! printf '%s\n' "$linux_output" | tr -d '\r' | grep -qx '2'; then
 fi
 
 blas_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'C=[1,2;3,4]*[5,6;7,8]; disp(C(1,1))' 2>&1)"
 printf '%s\n' "$blas_output"
 if ! printf '%s\n' "$blas_output" | tr -d '\r' | grep -qx '19'; then
@@ -2852,7 +2865,7 @@ if ! printf '%s\n' "$blas_output" | tr -d '\r' | grep -qx '19'; then
 fi
 
 f2c_builtin_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'disp(abs(besselj(1,1)-0.4400505857449335) < 1e-12)' 2>&1)"
 printf '%s\n' "$f2c_builtin_output"
 if ! printf '%s\n' "$f2c_builtin_output" | tr -d '\r' | grep -qx '1'; then
@@ -2861,7 +2874,7 @@ if ! printf '%s\n' "$f2c_builtin_output" | tr -d '\r' | grep -qx '1'; then
 fi
 
 fftw_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'expected=[10,-2+2i,-2,-2-2i]; f=fft([1,2,3,4]); if (norm(f-expected,Inf)>=1e-12); error("FFTW double probe failed"); endif; fs=fft(single([1,2,3,4])); if (norm(double(fs)-expected,Inf)>=1e-5); error("FFTW single probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:fftw=pass")' 2>&1)"
 printf '%s\n' "$fftw_output"
 if ! printf '%s\n' "$fftw_output" | tr -d '\r' \
@@ -2871,7 +2884,7 @@ if ! printf '%s\n' "$fftw_output" | tr -d '\r' \
 fi
 
 hdf5_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'fn=[tempname() ".h5"]; q=[8,1,6;3,5,7;4,9,2]; save("-hdf5",fn,"q"); clear q; load(fn); if (norm(q-[8,1,6;3,5,7;4,9,2],Inf)!=0); error("HDF5 roundtrip probe failed"); endif; unlink(fn); disp("OCTAVE_OPTIONAL_DEPENDENCY:hdf5=pass")' 2>&1)"
 printf '%s\n' "$hdf5_output"
 if ! printf '%s\n' "$hdf5_output" | tr -d '\r' \
@@ -2881,7 +2894,7 @@ if ! printf '%s\n' "$hdf5_output" | tr -d '\r' \
 fi
 
 qhull_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'p=[0,0;1,0;0,1;1,1]; k=convhulln(p); if (rows(k)<4); error("Qhull hull probe failed"); endif; t=__delaunayn__(p,"Qt Qbb Qc Qz"); if (rows(t)<2); error("Qhull triangulation probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:qhull=pass")' 2>&1)"
 printf '%s\n' "$qhull_output"
 if ! printf '%s\n' "$qhull_output" | tr -d '\r' \
@@ -2891,7 +2904,7 @@ if ! printf '%s\n' "$qhull_output" | tr -d '\r' \
 fi
 
 curl_file_output="$(OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval 'fn=tempname(); fid=fopen(fn,"w"); if (fid<0); error("curl file probe input failed"); endif; fputs(fid,"curl-ok"); fclose(fid); txt=urlread(["file://" fn]); unlink(fn); if (! strcmp(txt,"curl-ok")); error("curl file URL probe failed"); endif; disp("OCTAVE_OPTIONAL_DEPENDENCY:curl-file=pass")' 2>&1)"
 printf '%s\n' "$curl_file_output"
 if ! printf '%s\n' "$curl_file_output" | tr -d '\r' \
@@ -2930,7 +2943,7 @@ tls_port="$(cat "$tls_port_file")"
 set +e
 https_output="$(CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" 2>&1)"
 https_status=$?
 set -e
@@ -2948,7 +2961,7 @@ forbidden_native_dependency_pattern='(^|[/\\])(lib)?(openblas|blas|cblas|lapack|
 set +e
 CURLOPT_CAINFO="$tls_probe_dir/ca.crt" \
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-  "$ape_executable" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
+  cosmo_run_ape "$toolchain_dir" "$ape_executable" --strace --quiet --no-history --no-init-file --no-site-file --no-init-path \
   --eval "txt=urlread('https://localhost:$tls_port/'); if (! strcmp(txt,'https-ok')); error('curl HTTPS probe failed'); endif; disp('OCTAVE_OPTIONAL_DEPENDENCY:curl-https=pass')" \
   > "$https_trace_file" 2>&1
 https_trace_status=$?
@@ -2975,7 +2988,7 @@ printf 'OCTAVE_HTTPS_TRACE_NATIVE_DEPS=pass\n' \
 script_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    cosmo_run_ape "$toolchain_dir" ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
     --no-init-path octave-m-script-probe.m 2>&1
 )"
 printf '%s\n' "$script_output"
@@ -2988,7 +3001,7 @@ bridge_transport_status=0
 bridge_transport_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    cosmo_run_ape "$toolchain_dir" ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
     --no-init-path --eval "addpath(pwd); cosmopolitan_companion_transport()" 2>&1
 )" || bridge_transport_status=$?
 printf '%s\n' "$bridge_transport_output"
@@ -3005,7 +3018,7 @@ fi
 numerical_parity_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    cosmo_run_ape "$toolchain_dir" ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
     --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()" 2>&1
 )"
 printf '%s\n' "$numerical_parity_output"
@@ -3020,7 +3033,7 @@ set +e
 (
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-    ./octave-cli.com --strace --quiet --no-history --no-init-file --no-site-file \
+    cosmo_run_ape "$toolchain_dir" ./octave-cli.com --strace --quiet --no-history --no-init-file --no-site-file \
     --no-init-path --eval "addpath(pwd); cosmopolitan_numerical_runtime()"
 ) > "$runtime_trace_file" 2>&1
 runtime_trace_status=$?
@@ -3044,7 +3057,7 @@ printf 'OCTAVE_RUNTIME_TRACE_NATIVE_DEPS=pass\n' \
 contract_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    cosmo_run_ape "$toolchain_dir" ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
     --no-init-path --eval "addpath(pwd); octave_runtime_contract()" 2>&1
 )"
 printf '%s\n' "$contract_output"
@@ -3057,7 +3070,7 @@ fi
 static_dld_output="$(
   cd "$output_dir"
   OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
-    ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+    cosmo_run_ape "$toolchain_dir" ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
     --no-init-path octave-static-dld-probe.m 2>&1
 )"
 printf '%s\n' "$static_dld_output"
@@ -3068,6 +3081,7 @@ if ! printf '%s\n' "$static_dld_output" | tr -d '\r' \
 fi
 
 sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
+sha256sum "$linked_elf" > "$output_dir/octave-cli-linked.elf.sha256"
 sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 sha256sum "$contract_probe" > "$output_dir/octave_runtime_contract.m.sha256"
 sha256sum "$bridge_transport_probe" > "$output_dir/cosmopolitan_companion_transport.m.sha256"
@@ -3085,6 +3099,7 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'octave_source_sha256=%s\n' "$OCTAVE_SHA256"
   printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"
   printf 'cosmocc_sha256=%s\n' "$COSMOCC_SHA256"
+  printf 'architecture=%s\n' "$COSMO_ARCH"
   printf 'pcre2_version=%s\n' "$pcre_version"
   printf 'pcre2_source_sha256=%s\n' "$pcre_sha256"
   printf 'pcre2_library_sha256=%s\n' "$(sha256sum "$pcre_library" | awk '{print $1}')"
@@ -3119,6 +3134,7 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"
   printf 'umfpack_sha256=%s\n' "$(sha256sum "$umfpack_library" | awk '{print $1}')"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
+  printf 'octave_linked_elf_sha256=%s\n' "$(sha256sum "$linked_elf" | awk '{print $1}')"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'contract_probe_sha256=%s\n' "$(sha256sum "$contract_probe" | awk '{print $1}')"
   printf 'eigs_script_sha256=%s\n' "$(sha256sum "$eigs_script" | awk '{print $1}')"

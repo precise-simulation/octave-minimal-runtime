@@ -9,6 +9,7 @@ fi
 readonly EXPECTED_SUITESPARSE_VERSION="7.14.1"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/arch.sh"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 lock_file="$repo_root/util/manylinux-deps.lock"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
@@ -29,9 +30,9 @@ for command_name in awk cmake cp curl file find sha256sum sort tar xargs; do
   }
 done
 
-compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
-cxx_compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-c++"
-objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
+compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-cc"
+cxx_compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-c++"
+objcopy="$toolchain_dir/bin/${COSMO_BINUTILS_PREFIX}-objcopy"
 for required_file in "$compiler" "$cxx_compiler" "$objcopy"; do
   if [[ ! -x "$required_file" ]]; then
     echo "expected Cosmopolitan toolchain executable is missing: $required_file" >&2
@@ -131,10 +132,9 @@ ape_executable="$output_dir/umfpack-probe.com"
   "$umfpack_library" "$amd_library" "$config_library" "$openblas_library" \
   -Wl,--end-group -lm \
   -o "$linked_executable"
-"$objcopy" -S -O binary "$linked_executable" "$ape_executable"
-chmod +x "$ape_executable"
+cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
 
-linux_output="$($ape_executable)"
+linux_output="$(cosmo_run_ape "$toolchain_dir" "$ape_executable")"
 printf '%s\n' "$linux_output"
 if [[ "$linux_output" != "COSMOPOLITAN_UMFPACK=pass" ]]; then
   echo "unexpected UMFPACK probe output: $linux_output" >&2
@@ -146,6 +146,7 @@ sha256sum "$ape_executable" > "$output_dir/umfpack-probe.com.sha256"
 {
   printf 'name=%s\n' "$dependency_name"
   printf 'version=%s\n' "$dependency_version"
+  printf 'architecture=%s\n' "$COSMO_ARCH"
   printf 'source_sha256=%s\n' "$dependency_sha256"
   printf 'source_url=%s\n' "$dependency_url"
   printf 'openblas_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"

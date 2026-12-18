@@ -13,6 +13,7 @@ readonly COSMOCC_URL="https://github.com/jart/cosmopolitan/releases/download/${C
 readonly EXPECTED_OPENBLAS_VERSION="0.3.34"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/arch.sh"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 lock_file="$repo_root/util/manylinux-deps.lock"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
@@ -49,8 +50,8 @@ curl --fail --location --retry 5 --retry-all-errors --output "$archive" "$COSMOC
 printf '%s  %s\n' "$COSMOCC_SHA256" "$archive" | sha256sum --check --strict
 unzip -q "$archive" -d "$toolchain_dir"
 
-compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
-objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
+compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-cc"
+objcopy="$toolchain_dir/bin/${COSMO_BINUTILS_PREFIX}-objcopy"
 for required_file in "$compiler" "$objcopy"; do
   if [[ ! -x "$required_file" ]]; then
     echo "expected Cosmopolitan toolchain executable is missing: $required_file" >&2
@@ -104,7 +105,7 @@ build_options=(
   HOSTCC=cc
   "COMMON_OPT=-O2 -DNO_SYSV_IPC -DNO_NUMA_SYSCALLS"
   BINARY=64
-  TARGET=GENERIC
+  "TARGET=$COSMO_OPENBLAS_TARGET"
   DYNAMIC_ARCH=0
   NOFORTRAN=1
   NO_SHARED=1
@@ -138,10 +139,9 @@ blas_ape="$output_dir/openblas-blas-probe.com"
   -DNO_SYSV_IPC -DNO_NUMA_SYSCALLS -DNO_AFFINITY -DNO_WARMUP \
   "$script_dir/openblas_blas_probe.c" "$openblas_library" -lm \
   -o "$blas_linked"
-"$objcopy" -S -O binary "$blas_linked" "$blas_ape"
-chmod +x "$blas_ape"
+cosmo_emit_image "$objcopy" "$blas_linked" "$blas_ape"
 
-blas_output="$($blas_ape)"
+blas_output="$(cosmo_run_ape "$toolchain_dir" "$blas_ape")"
 printf '%s\n' "$blas_output"
 if [[ "$blas_output" != "COSMOPOLITAN_OPENBLAS_BLAS=pass" ]]; then
   echo "unexpected OpenBLAS BLAS probe output: $blas_output" >&2
@@ -159,9 +159,8 @@ lapack_linked="$work_dir/openblas-lapack-probe.dbg"
 lapack_ape="$output_dir/openblas-lapack-probe.com"
 "$compiler" -Os -mtiny "$script_dir/openblas_lapack_probe.c" \
   "$openblas_library" -lm -o "$lapack_linked"
-"$objcopy" -S -O binary "$lapack_linked" "$lapack_ape"
-chmod +x "$lapack_ape"
-lapack_output="$($lapack_ape)"
+cosmo_emit_image "$objcopy" "$lapack_linked" "$lapack_ape"
+lapack_output="$(cosmo_run_ape "$toolchain_dir" "$lapack_ape")"
 printf '%s\n' "$lapack_output"
 if [[ "$lapack_output" != "COSMOPOLITAN_OPENBLAS_LAPACK=pass" ]]; then
   echo "unexpected OpenBLAS LAPACK probe output: $lapack_output" >&2
@@ -180,6 +179,7 @@ cp "$openblas_library" "$output_dir/integration/libopenblas.a"
 {
   printf 'name=%s\n' "$dependency_name"
   printf 'version=%s\n' "$dependency_version"
+  printf 'architecture=%s\n' "$COSMO_ARCH"
   printf 'source_sha256=%s\n' "$dependency_sha256"
   printf 'source_url=%s\n' "$dependency_url"
   printf 'build_options=%s\n' "${build_options[*]}"

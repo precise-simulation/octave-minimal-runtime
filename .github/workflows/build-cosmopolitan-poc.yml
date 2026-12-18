@@ -13,7 +13,19 @@ on:
         required: false
         default: ''
         type: string
+      qualified_aarch64_artifacts_run_id:
+        description: Optional prior run ID whose AArch64 OpenBLAS/f2c/ARPACK artifacts already passed qualification
+        required: false
+        default: ''
+        type: string
+      qualified_aarch64_octave_core_run_id:
+        description: Optional prior run ID whose AArch64 Octave core artifact already passed Linux qualification
+        required: false
+        default: ''
+        type: string
   push:
+    branches:
+      - main
     paths:
       - .github/workflows/build-cosmopolitan-poc.yml
       - test/cosmopolitan_companion_transport.m
@@ -128,6 +140,68 @@ jobs:
           path: ${{ runner.temp }}/cosmopolitan-poc/windows-evidence/**
           if-no-files-found: error
           retention-days: 7
+
+  build-hello-aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run AArch64 hello APE
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          bash util/cosmopolitan/build_hello.sh "$RUNNER_TEMP/cosmopolitan-poc-aarch64"
+
+      - name: Upload AArch64 hello APE and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-hello
+          path: |
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/out/hello-aarch64.com.sha256
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/evidence/**
+            ${{ runner.temp }}/cosmopolitan-poc-aarch64/cosmocc/bin/ape*
+          if-no-files-found: error
+          retention-days: 7
+
+  run-hello-aarch64-macos:
+    needs: build-hello-aarch64
+    runs-on: macos-15
+    timeout-minutes: 10
+
+    steps:
+      - name: Download Linux-built AArch64 hello APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-hello
+          path: ${{ runner.temp }}/cosmopolitan-poc-aarch64
+
+      - name: Verify and run the same APE on Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          root="$RUNNER_TEMP/cosmopolitan-poc-aarch64"
+          ape="$root/out/hello-aarch64.com"
+          checksum_file="$ape.sha256"
+          loader_source="$(find "$root/cosmocc/bin" -maxdepth 1 -type f -name 'ape*.c' -print -quit)"
+          loader="$root/ape"
+          expected="$(awk '{print $1}' "$checksum_file")"
+          actual="$(shasum -a 256 "$ape" | awk '{print $1}')"
+          test "$actual" = "$expected"
+          test -n "$loader_source"
+          test -f "$loader_source"
+          cc -O2 -o "$loader" "$loader_source"
+          chmod +x "$ape"
+          output="$("$loader" "$ape")"
+          printf '%s\n' "$output"
+          test "$output" = 'COSMOPOLITAN_HELLO=pass'
+          printf 'MACOS_AARCH64_COSMOPOLITAN_HELLO=pass sha256=%s\n' "$actual"
 
   openblas-probe:
     if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_artifacts_run_id == '' && inputs.qualified_octave_core_run_id == '') }}
@@ -265,6 +339,536 @@ jobs:
             throw "Unexpected f2c probe output: $($output -join ' | ')"
           }
           Write-Host "WINDOWS_COSMOPOLITAN_F2C=pass sha256=$actual"
+
+  openblas-aarch64-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_aarch64_artifacts_run_id == '' && inputs.qualified_aarch64_octave_core_run_id == '') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run AArch64 OpenBLAS and SuiteSparse probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          work="$RUNNER_TEMP/cosmopolitan-openblas-aarch64"
+          bash util/cosmopolitan/build_openblas_probe.sh "$work"
+          bash util/cosmopolitan/build_suitesparse_probe.sh "$work"
+
+      - name: Upload AArch64 OpenBLAS and SuiteSparse products
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: |
+            ${{ runner.temp }}/cosmopolitan-openblas-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-openblas-aarch64/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  f2c-aarch64-probe:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.qualified_aarch64_artifacts_run_id == '' && inputs.qualified_aarch64_octave_core_run_id == '') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run AArch64 f2c probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          bash util/cosmopolitan/build_f2c_probe.sh "$RUNNER_TEMP/cosmopolitan-f2c-aarch64"
+
+      - name: Upload AArch64 f2c products
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: |
+            ${{ runner.temp }}/cosmopolitan-f2c-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-f2c-aarch64/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  arpack-aarch64-probe:
+    needs:
+      - openblas-aarch64-probe
+      - f2c-aarch64-probe
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.qualified_aarch64_artifacts_run_id == '' && inputs.qualified_aarch64_octave_core_run_id == '')) && needs.openblas-aarch64-probe.result == 'success' && needs.f2c-aarch64-probe.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download AArch64 OpenBLAS and SuiteSparse products
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-arpack-aarch64-inputs/openblas
+
+      - name: Download AArch64 f2c products
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-arpack-aarch64-inputs/f2c
+
+      - name: Build and run AArch64 ARPACK probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-arpack-aarch64-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-arpack-aarch64-inputs/f2c/out/integration"
+          bash util/cosmopolitan/build_arpack_probe.sh "$RUNNER_TEMP/cosmopolitan-arpack-aarch64"
+
+      - name: Upload AArch64 ARPACK product
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-arpack
+          path: |
+            ${{ runner.temp }}/cosmopolitan-arpack-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-arpack-aarch64/evidence/**
+          if-no-files-found: error
+          retention-days: 7
+
+  octave-core-aarch64-probe:
+    needs:
+      - openblas-aarch64-probe
+      - f2c-aarch64-probe
+      - arpack-aarch64-probe
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_octave_core_run_id == '') && ((github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '') || needs.arpack-aarch64-probe.result == 'success') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download AArch64 OpenBLAS and SuiteSparse products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/openblas
+
+      - name: Download qualified AArch64 OpenBLAS and SuiteSparse products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-openblas
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/openblas
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_artifacts_run_id }}
+
+      - name: Download AArch64 f2c products
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/f2c
+
+      - name: Download qualified AArch64 f2c products from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-f2c
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/f2c
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_artifacts_run_id }}
+
+      - name: Download AArch64 ARPACK product
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_artifacts_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/arpack
+
+      - name: Download qualified AArch64 ARPACK product from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_artifacts_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-arpack
+          path: ${{ runner.temp }}/cosmopolitan-octave-aarch64-inputs/arpack
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_artifacts_run_id }}
+
+      - name: Configure, build, and qualify AArch64 Octave core
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          export COSMO_ARCH=aarch64
+          export COSMO_OPENBLAS_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/openblas/out/integration/libopenblas.a"
+          export COSMO_ARPACK_LIBRARY="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/arpack/out/integration/lib/libarpack.a"
+          export COSMO_F2C_ROOT="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/f2c/out/integration"
+          export COSMO_SUITESPARSE_ROOT="$RUNNER_TEMP/cosmopolitan-octave-aarch64-inputs/openblas/out/integration/suitesparse"
+          bash util/cosmopolitan/build_octave_core_probe.sh "$RUNNER_TEMP/cosmopolitan-octave-core-aarch64"
+
+      - name: Upload AArch64 Octave core and evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: |
+            ${{ runner.temp }}/cosmopolitan-octave-core-aarch64/out/**
+            ${{ runner.temp }}/cosmopolitan-octave-core-aarch64/evidence/**
+            ${{ runner.temp }}/cosmopolitan-octave-core-aarch64/cosmocc/bin/ape*
+          if-no-files-found: warn
+          retention-days: 7
+
+  run-octave-core-aarch64-macos:
+    needs: octave-core-aarch64-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_octave_core_run_id != '') || needs.octave-core-aarch64-probe.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Download Linux-built AArch64 Octave core
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core-aarch64
+
+      - name: Download qualified AArch64 Octave core from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-octave-core-aarch64
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_octave_core_run_id }}
+
+      - name: Verify and run AArch64 Octave contracts on Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          root="$RUNNER_TEMP/cosmopolitan-octave-core-aarch64"
+          out="$root/out"
+          ape="$out/octave-cli.com"
+          contract="$out/octave_runtime_contract.m"
+          numerical="$out/cosmopolitan_numerical_runtime.m"
+          loader_source="$(find "$root/cosmocc/bin" -maxdepth 1 -type f -name 'ape*.c' -print -quit)"
+          loader="$root/ape"
+
+          test -n "$loader_source"
+          test "$(awk '{print $1; exit}' "$ape.sha256")" = "$(shasum -a 256 "$ape" | awk '{print $1}')"
+          test "$(awk '{print $1; exit}' "$contract.sha256")" = "$(shasum -a 256 "$contract" | awk '{print $1}')"
+          test "$(awk '{print $1; exit}' "$numerical.sha256")" = "$(shasum -a 256 "$numerical" | awk '{print $1}')"
+          cc -O2 -o "$loader" "$loader_source"
+          chmod +x "$ape"
+
+          export OCTAVE_HOME=
+          export OCTAVE_EXEC_HOME=
+          export OCTAVE_PATH=
+          set +e
+          smoke_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp("MACOS_AARCH64_OCTAVE_START=pass")' 2>&1)"
+          smoke_status=$?
+          set -e
+          printf '%s\n' "$smoke_output"
+          test "$smoke_status" -eq 0
+          printf '%s\n' "$smoke_output" | grep -Fqx 'MACOS_AARCH64_OCTAVE_START=pass'
+
+          set +e
+          contract_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1)"
+          contract_status=$?
+          set -e
+          printf '%s\n' "$contract_output"
+          test "$contract_status" -eq 0
+          printf '%s\n' "$contract_output" | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
+
+          set +e
+          numerical_output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); cosmopolitan_numerical_runtime()' 2>&1)"
+          numerical_status=$?
+          set -e
+          printf '%s\n' "$numerical_output"
+          test "$numerical_status" -eq 0
+          printf '%s\n' "$numerical_output" | grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass'
+          printf 'MACOS_AARCH64_OCTAVE_CORE=pass\n'
+
+  build-fat-ape:
+    needs:
+      - octave-core-probe
+      - octave-core-aarch64-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' && inputs.qualified_aarch64_octave_core_run_id != '') || (needs.octave-core-probe.result == 'success' && needs.octave-core-aarch64-probe.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download x86-64 Octave core artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-x86
+
+      - name: Download qualified x86-64 Octave core artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-x86
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
+
+      - name: Download AArch64 Octave core artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-aarch64
+
+      - name: Download qualified AArch64 Octave core artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-aarch64
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_octave_core_run_id }}
+
+      - name: Combine Octave architecture images
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v zip >/dev/null 2>&1 || { echo "missing zip archive tool" >&2; exit 1; }
+          x86_root="$RUNNER_TEMP/cosmopolitan-fat-x86"
+          arm_root="$RUNNER_TEMP/cosmopolitan-fat-aarch64"
+          x86_elf="$x86_root/out/octave-cli-linked.elf"
+          arm_elf="$arm_root/out/octave-cli-linked.elf"
+          apelink="$arm_root/cosmocc/bin/apelink"
+
+          test -f "$x86_elf" || { echo "missing x86-64 linked ELF: $x86_elf" >&2; exit 1; }
+          test -f "$arm_elf" || { echo "missing AArch64 linked ELF: $arm_elf" >&2; exit 1; }
+          test -f "$apelink" || { echo "missing apelink: $apelink" >&2; exit 1; }
+          chmod +x "$apelink" \
+            "$arm_root/cosmocc/bin/ape-x86_64.elf" \
+            "$arm_root/cosmocc/bin/ape-aarch64.elf"
+
+          fat_dir="$RUNNER_TEMP/cosmopolitan-fat-ape"
+          mkdir -p "$fat_dir/out"
+          cp -R "$x86_root/out/." "$fat_dir/out/"
+          rm -f "$fat_dir/out/octave-cli.com" "$fat_dir/out/octave-cli-linked.elf"
+
+          "$apelink" \
+            -o "$fat_dir/out/octave-cli-fat.com" \
+            -l "$arm_root/cosmocc/bin/ape-x86_64.elf" \
+            -l "$arm_root/cosmocc/bin/ape-aarch64.elf" \
+            -M "$arm_root/cosmocc/bin/ape-m1.c" \
+            "$x86_elf" "$arm_elf"
+          chmod +x "$fat_dir/out/octave-cli-fat.com"
+
+          payload_zip="$fat_dir/octave-cli-payload.zip"
+          (
+            cd "$x86_root/out"
+            zip -q -r "$payload_zip" share/octave/11.3.0/m
+            zip -q -j "$payload_zip" COPYING *.m *.tcl
+          )
+          cat "$payload_zip" >> "$fat_dir/out/octave-cli-fat.com"
+          zip -q -A "$fat_dir/out/octave-cli-fat.com"
+          chmod +x "$fat_dir/out/octave-cli-fat.com"
+
+          sha256sum "$x86_elf" > "$fat_dir/x86-linked.elf.sha256"
+          sha256sum "$arm_elf" > "$fat_dir/aarch64-linked.elf.sha256"
+          sha256sum "$payload_zip" > "$fat_dir/octave-cli-payload.zip.sha256"
+          sha256sum "$fat_dir/out/octave-cli-fat.com" > "$fat_dir/out/octave-cli-fat.com.sha256"
+          printf 'COSMOPOLITAN_FAT_APE_SHA256=%s\n' "$(awk '{print $1}' "$fat_dir/out/octave-cli-fat.com.sha256")"
+
+      - name: Upload fat Octave APE
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-fat-ape
+          path: |
+            ${{ runner.temp }}/cosmopolitan-fat-ape/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-fat-ape-unix:
+    needs: build-fat-ape
+    if: ${{ always() && needs.build-fat-ape.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+          - target: macos-intel
+            runner: macos-15-intel
+          - target: macos-arm64
+            runner: macos-15
+    name: run-fat-ape-${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Download fat Octave APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-fat-ape
+          path: ${{ runner.temp }}/cosmopolitan-fat-ape
+
+      - name: Verify fat APE startup and runtime contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cosmopolitan-fat-ape"
+          out="$root/out"
+          ape="$out/octave-cli-fat.com"
+          chmod +x "$ape"
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$ape" | awk '{print $1}')"
+          else
+            actual="$(shasum -a 256 "$ape" | awk '{print $1}')"
+          fi
+          test "$(awk '{print $1}' "$ape.sha256")" = "$actual"
+
+          export OCTAVE_HOME=
+          export OCTAVE_EXEC_HOME=
+          export OCTAVE_PATH=
+          rm -f \
+            "$out/octave_runtime_contract.m" \
+            "$out/cosmopolitan_numerical_runtime.m" \
+            "$out/eigs.m" \
+            "$out/convhull.m" \
+            "$out/delaunay.m" \
+            "$out/delaunayn.m" \
+            "$out/octave-m-script-probe.m" \
+            "$out/octave-static-dld-probe.m" \
+            "$out/cosmopolitan_companion_transport.m" \
+            "$out/cosmopolitan_native_tk_companion.tcl" \
+            "$out/cosmopolitan_native_tk_integration.m"
+
+          startup_home="$RUNNER_TEMP/cosmopolitan-user-home"
+          mkdir -p "$startup_home"
+          cat > "$startup_home/.octaverc" <<'OCTAVE'
+          startup_probe = fullfile ("cosmopolitan", "startup");
+          if (isempty (startup_probe))
+            error ("fullfile unavailable during user startup");
+          endif
+          disp ("COSMOPOLITAN_USER_STARTUP_FULLFILE=pass");
+          OCTAVE
+          startup_output="$(cd "$out" && HOME="$startup_home" "$ape" --quiet --no-history --no-site-file --eval 'disp("COSMOPOLITAN_USER_STARTUP_EVAL=pass")' 2>&1)"
+          printf '%s\n' "$startup_output"
+          printf '%s\n' "$startup_output" | tr -d '\r' | grep -Fqx 'COSMOPOLITAN_USER_STARTUP_FULLFILE=pass'
+
+          output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath("/zip"); octave_runtime_contract()' 2>&1)"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
+          target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
+          printf '%s_COSMOPOLITAN_FAT_APE=pass sha256=%s\n' "$target_upper" "$actual"
+
+  run-fat-ape-windows:
+    needs: build-fat-ape
+    if: ${{ always() && needs.build-fat-ape.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Download fat Octave APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-fat-ape
+          path: ${{ runner.temp }}/cosmopolitan-fat-ape
+
+      - name: Verify fat APE startup and runtime contract on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-fat-ape'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'octave-cli-fat.com'
+          $expected = (Get-Content ($ape + '.sha256') -Raw).Trim().Split()[0]
+          $actual = (Get-FileHash $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Fat APE SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $env:OCTAVE_HOME = ''
+          $env:OCTAVE_EXEC_HOME = ''
+          $env:OCTAVE_PATH = ''
+          @(
+            'octave_runtime_contract.m',
+            'cosmopolitan_numerical_runtime.m',
+            'eigs.m',
+            'convhull.m',
+            'delaunay.m',
+            'delaunayn.m',
+            'octave-m-script-probe.m',
+            'octave-static-dld-probe.m',
+            'cosmopolitan_companion_transport.m',
+            'cosmopolitan_native_tk_companion.tcl',
+            'cosmopolitan_native_tk_integration.m'
+          ) | ForEach-Object { Remove-Item -Force -LiteralPath (Join-Path $out $_) -ErrorAction SilentlyContinue }
+
+          $startupHome = Join-Path $env:RUNNER_TEMP 'cosmopolitan-user-home'
+          New-Item -ItemType Directory -Force -Path $startupHome | Out-Null
+          $startupConfig = @'
+          startup_probe = fullfile ("cosmopolitan", "startup");
+          if (isempty (startup_probe))
+            error ("fullfile unavailable during user startup");
+          endif
+          disp ("COSMOPOLITAN_USER_STARTUP_FULLFILE=pass");
+          '@
+          [IO.File]::WriteAllText(
+            (Join-Path $startupHome '.octaverc'),
+            $startupConfig,
+            [Text.UTF8Encoding]::new($false)
+          )
+          $env:HOME = $startupHome
+          $env:USERPROFILE = $startupHome
+          Push-Location $out
+          try {
+            $startupOutput = & $ape --quiet --no-history --no-site-file --eval 'disp("COSMOPOLITAN_USER_STARTUP_EVAL=pass")' 2>&1
+          } finally {
+            Pop-Location
+          }
+          $startupLines = @($startupOutput | ForEach-Object { ([string]$_).Trim() })
+          $startupLines | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0 -or -not ($startupLines -contains 'COSMOPOLITAN_USER_STARTUP_FULLFILE=pass')) {
+            throw "Fat APE user startup failed on Windows"
+          }
+
+          Push-Location $out
+          try {
+            $output = & $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath("/zip"); octave_runtime_contract()' 2>&1
+          } finally {
+            Pop-Location
+          }
+          $lines = @($output | ForEach-Object { ([string]$_).Trim() })
+          $lines | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0 -or -not ($lines -contains 'OCTAVE_RUNTIME_CONTRACT=pass')) {
+            throw "Fat APE runtime contract failed on Windows"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_FAT_APE=pass sha256=$actual"
 
   arpack-probe:
     needs:

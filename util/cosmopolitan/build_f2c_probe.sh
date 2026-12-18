@@ -22,6 +22,7 @@ readonly FORT77_SHA256="bfb3d054b92f97c63bdeb4bd31193824d8ab0469b47aed7d43ec5a66
 readonly FORT77_URL="https://www.ibiblio.org/pub/Linux/devel/lang/fortran/${FORT77_ARCHIVE}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/arch.sh"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
 download_dir="$work_dir/download"
 toolchain_dir="${COSMOCC_TOOLCHAIN_DIR:-$work_dir/cosmocc}"
@@ -67,8 +68,8 @@ if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   unzip -q "$cosmocc_archive" -d "$toolchain_dir"
 fi
 
-compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
-objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
+compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-cc"
+objcopy="$toolchain_dir/bin/${COSMO_BINUTILS_PREFIX}-objcopy"
 for required_file in "$compiler" "$objcopy"; do
   if [[ ! -x "$required_file" ]]; then
     echo "expected Cosmopolitan toolchain executable is missing: $required_file" >&2
@@ -162,10 +163,9 @@ linked_executable="$work_dir/f2c-probe.dbg"
 ape_executable="$output_dir/f2c-probe.com"
 "$compiler" -Os -mtiny "$script_dir/f2c_probe.c" "$fortran_object" \
   "$target_prefix/lib/libf2c.a" -lm -o "$linked_executable"
-"$objcopy" -S -O binary "$linked_executable" "$ape_executable"
-chmod +x "$ape_executable"
+cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
 
-linux_output="$($ape_executable)"
+linux_output="$(cosmo_run_ape "$toolchain_dir" "$ape_executable")"
 printf '%s\n' "$linux_output"
 if [[ "$linux_output" != "COSMOPOLITAN_F2C=pass" ]]; then
   echo "unexpected f2c probe output: $linux_output" >&2
@@ -189,6 +189,7 @@ cp "$target_prefix/lib/libf2c.a" "$integration_dir/target/lib/libf2c.a"
 
 {
   printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"
+  printf 'architecture=%s\n' "$COSMO_ARCH"
   printf 'f2c_source_sha256=%s\n' "$F2C_SOURCE_SHA256"
   printf 'libf2c_source_sha256=%s\n' "$LIBF2C_SHA256"
   printf 'fort77_version=%s\n' "$FORT77_VERSION"

@@ -16,6 +16,7 @@ readonly ARPACK_SHA256="f6641deb07fa69165b7815de9008af3ea47eb39b2bb97521fbf74c97
 readonly ARPACK_URL="https://github.com/opencollab/arpack-ng/archive/refs/tags/${ARPACK_VERSION}.tar.gz"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$script_dir/arch.sh"
 work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
 download_dir="$work_dir/download"
 toolchain_dir="${COSMOCC_TOOLCHAIN_DIR:-$work_dir/cosmocc}"
@@ -64,8 +65,8 @@ if [[ -z "${COSMOCC_TOOLCHAIN_DIR:-}" ]]; then
   unzip -q "$cosmocc_archive" -d "$toolchain_dir"
 fi
 
-compiler="$toolchain_dir/bin/x86_64-unknown-cosmo-cc"
-objcopy="$toolchain_dir/bin/x86_64-linux-cosmo-objcopy"
+compiler="$toolchain_dir/bin/${COSMO_COMPILER_PREFIX}-cc"
+objcopy="$toolchain_dir/bin/${COSMO_BINUTILS_PREFIX}-objcopy"
 for required_file in "$compiler" "$objcopy" "$openblas_library" "$host_f2c" "$f2c_include/f2c.h" "$libf2c"; do
   if [[ ! -e "$required_file" ]]; then
     echo "required Cosmopolitan/ARPACK input is missing: $required_file" >&2
@@ -240,10 +241,9 @@ fi
 linked_executable="$work_dir/arpack-probe.dbg"
 ape_executable="$output_dir/arpack-probe.com"
 "$compiler" -Os -mtiny "$script_dir/arpack_probe.c" "$arpack_library" "$openblas_library" "$libf2c" -lm -o "$linked_executable"
-"$objcopy" -S -O binary "$linked_executable" "$ape_executable"
-chmod +x "$ape_executable"
+cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
 
-linux_output="$("$ape_executable")"
+linux_output="$(cosmo_run_ape "$toolchain_dir" "$ape_executable")"
 printf '%s\n' "$linux_output"
 if [[ "$linux_output" != "COSMOPOLITAN_ARPACK=pass" ]]; then
   echo "unexpected ARPACK probe output: $linux_output" >&2
@@ -267,6 +267,7 @@ cp "$target_prefix/lib/libarpack.a.sha256" "$integration_dir/lib/libarpack.a.sha
 
 {
   printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"
+  printf 'architecture=%s\n' "$COSMO_ARCH"
   printf 'arpack_version=%s\n' "$ARPACK_VERSION"
   printf 'arpack_source_sha256=%s\n' "$ARPACK_SHA256"
   printf 'arpack_library_sha256=%s\n' "$(sha256sum "$arpack_library" | awk '{print $1}')"
