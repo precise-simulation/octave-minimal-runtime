@@ -259,7 +259,7 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      PUBLISH_MODE: ${{ github.event_name == 'push' && 'tag' || 'manual' }}
+      PUBLISH_MODE: ${{ (github.event_name == 'push' || github.ref_type == 'tag') && 'tag' || 'manual' }}
 
     steps:
       - name: Check out release publisher
