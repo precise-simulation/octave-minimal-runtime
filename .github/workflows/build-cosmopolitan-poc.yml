@@ -1042,6 +1042,142 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  sparse-solver-benchmark:
+    needs: octave-core-probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download baseline UMFPACK-only Octave core
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/sparse-benchmark-baseline
+          github-token: ${{ github.token }}
+          run-id: 50253177756
+
+      - name: Download CHOLMOD-enabled Octave core
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/sparse-benchmark-cholmod
+
+      - name: Install native Octave
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v octave >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends octave
+          fi
+          octave --version | sed -n '1,2p'
+
+      - name: Benchmark sparse solve paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/sparse-benchmark-evidence"
+          rm -rf "$evidence"
+          mkdir -p "$evidence"
+
+          run_cosmo() {
+            local label="$1"
+            local root="$2"
+            local ape="$root/out/octave-cli.com"
+            local expected actual stage output
+            test -f "$ape"
+            chmod +x "$ape"
+            expected="$(awk '{print $1}' "$ape.sha256")"
+            actual="$(sha256sum "$ape" | awk '{print $1}')"
+            test "$actual" = "$expected"
+            printf 'label=%s ape_sha256=%s\n' "$label" "$actual" | tee -a "$evidence/results.txt"
+            stage="$RUNNER_TEMP/sparse-benchmark-$label"
+            rm -rf "$stage"
+            mkdir -p "$stage"
+            cp "$ape" "$stage/octave-cli.com"
+            chmod +x "$stage/octave-cli.com"
+            cp test/cosmopolitan_viability_probe.m "$stage/"
+            for sample in 1 2 3; do
+              output="$(cd "$stage" && env OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+                timeout 180 ./octave-cli.com --quiet --no-history --no-init-file \
+                --no-site-file --no-init-path cosmopolitan_viability_probe.m 2>&1)"
+              printf '%s\n' "$output" | tee -a "$evidence/$label-run.txt"
+              printf '%s\n' "$output" \
+                | grep -Eq '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
+              printf '%s\n' "$output" >> "$evidence/$label-samples.txt"
+            done
+            output="$(cd "$stage" && env OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+              timeout 180 ./octave-cli.com --quiet --no-history --no-init-file \
+              --no-site-file --no-init-path --eval \
+              "spparms('spumoni',2); A=sparse([4,-1;-1,4]); x=mldivide(A,[1;2]); spparms('spumoni',0); disp(x)" 2>&1)"
+            printf '%s\n' "$output" > "$evidence/$label-solver-diagnostic.txt"
+            printf '%s solver diagnostic:\n%s\n' "$label" "$output"
+          }
+
+          run_native() {
+            local stage output
+            stage="$RUNNER_TEMP/sparse-benchmark-native"
+            rm -rf "$stage"
+            mkdir -p "$stage"
+            cp test/cosmopolitan_viability_probe.m "$stage/"
+            for sample in 1 2 3; do
+              output="$(cd "$stage" && timeout 180 octave --quiet --no-history \
+                --no-init-file --no-site-file cosmopolitan_viability_probe.m 2>&1)"
+              printf '%s\n' "$output" | tee -a "$evidence/native-run.txt"
+              printf '%s\n' "$output" \
+                | grep -Eq '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
+              printf '%s\n' "$output" >> "$evidence/native-samples.txt"
+            done
+            output="$(cd "$stage" && timeout 180 octave --quiet --no-history \
+              --no-init-file --no-site-file --eval \
+              "spparms('spumoni',2); A=sparse([4,-1;-1,4]); x=mldivide(A,[1;2]); spparms('spumoni',0); disp(x)" 2>&1)"
+            printf '%s\n' "$output" > "$evidence/native-solver-diagnostic.txt"
+            printf 'native solver diagnostic:\n%s\n' "$output"
+          }
+
+          run_cosmo baseline "$RUNNER_TEMP/sparse-benchmark-baseline"
+          run_cosmo cholmod "$RUNNER_TEMP/sparse-benchmark-cholmod"
+          run_native
+
+          python3 - "$evidence" <<'PY' | tee "$evidence/summary.txt"
+          import pathlib
+          import re
+          import statistics
+          import sys
+
+          evidence = pathlib.Path(sys.argv[1])
+          pattern = re.compile(r"SPARSE_SECONDS=([0-9.]+) RESIDUAL=([^ ]+)")
+          for label in ("baseline", "cholmod", "native"):
+              samples = []
+              residuals = []
+              for line in (evidence / f"{label}-samples.txt").read_text().splitlines():
+                  match = pattern.search(line)
+                  if match:
+                      samples.append(float(match.group(1)))
+                      residuals.append(match.group(2))
+              print(
+                  f"{label}: samples={','.join(f'{v:.6f}' for v in samples)} "
+                  f"median={statistics.median(samples):.6f} "
+                  f"min={min(samples):.6f} max={max(samples):.6f} "
+                  f"residuals={','.join(residuals)}"
+              )
+          PY
+
+      - name: Upload sparse solver benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-sparse-solver-benchmark
+          path: ${{ runner.temp }}/sparse-benchmark-evidence/**
+          if-no-files-found: warn
+          retention-days: 7
+
   run-octave-core-unix:
     needs: octave-core-probe
     if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '') || needs.octave-core-probe.result == 'success') }}

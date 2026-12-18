@@ -105,6 +105,10 @@ suitesparse_include="$suitesparse_root/include"
 suitesparse_lib="$suitesparse_root/lib"
 suitesparse_config_library="$suitesparse_lib/libsuitesparseconfig.a"
 amd_library="$suitesparse_lib/libamd.a"
+camd_library="$suitesparse_lib/libcamd.a"
+colamd_library="$suitesparse_lib/libcolamd.a"
+ccolamd_library="$suitesparse_lib/libccolamd.a"
+cholmod_library="$suitesparse_lib/libcholmod.a"
 umfpack_library="$suitesparse_lib/libumfpack.a"
 fort77_wrapper="$work_dir/cosmo-fort77"
 fort77_cc_wrapper="$work_dir/cosmo-f2c-cc"
@@ -123,8 +127,11 @@ for required_file in "$compiler" "$cxx_compiler" "$objcopy" \
     "$openblas_library" "$arpack_library" "$fort77" "$host_f2c" "$libf2c" \
     "$libf2c_include/f2c.h" "$suitesparse_root/SHA256SUMS" \
     "$suitesparse_include/umfpack.h" "$suitesparse_include/amd.h" \
+    "$suitesparse_include/camd.h" "$suitesparse_include/colamd.h" \
+    "$suitesparse_include/ccolamd.h" "$suitesparse_include/cholmod.h" \
     "$suitesparse_include/SuiteSparse_config.h" "$suitesparse_config_library" \
-    "$amd_library" "$umfpack_library"; do
+    "$amd_library" "$camd_library" "$colamd_library" "$ccolamd_library" \
+    "$cholmod_library" "$umfpack_library"; do
   if [[ ! -e "$required_file" ]]; then
     echo "required Cosmopolitan/numerical artifact is missing: $required_file" >&2
     exit 1
@@ -2356,10 +2363,18 @@ configure_args=(
   "--with-amd=$amd_library"
   "--with-amd-includedir=$suitesparse_include"
   "--with-amd-libdir=$suitesparse_lib"
-  --without-camd
-  --without-colamd
-  --without-ccolamd
-  --without-cholmod
+  "--with-camd=$camd_library"
+  "--with-camd-includedir=$suitesparse_include"
+  "--with-camd-libdir=$suitesparse_lib"
+  "--with-colamd=$colamd_library"
+  "--with-colamd-includedir=$suitesparse_include"
+  "--with-colamd-libdir=$suitesparse_lib"
+  "--with-ccolamd=$ccolamd_library"
+  "--with-ccolamd-includedir=$suitesparse_include"
+  "--with-ccolamd-libdir=$suitesparse_lib"
+  "--with-cholmod=$cholmod_library $camd_library $ccolamd_library $colamd_library $amd_library"
+  "--with-cholmod-includedir=$suitesparse_include"
+  "--with-cholmod-libdir=$suitesparse_lib"
   --without-spqr
   --without-cxsparse
   "--with-umfpack=$umfpack_library"
@@ -2395,7 +2410,7 @@ printf '%s\n' "${configure_args[@]}" > "$evidence_dir/octave-configure-args.txt"
     "$octave_build_dir/Makefile" || true
   grep -E '^#define HAVE_(DLOPEN|LOADLIBRARY)_API' \
     "$octave_build_dir/config.h" || true
-  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW|HAVE_HDF5|HAVE_QHULL|HAVE_CURL)' \
+  grep -E '^#define (OCTAVE_HAVE_FAST_FLOAT|HAVE_RAPIDJSON|HAVE_SUITESPARSECONFIG|HAVE_AMD|HAVE_CAMD|HAVE_COLAMD|HAVE_CCOLAMD|HAVE_CHOLMOD|HAVE_UMFPACK|HAVE_ARPACK|HAVE_FFTW3|HAVE_FFTW3F|HAVE_FFTW|HAVE_HDF5|HAVE_QHULL|HAVE_CURL)' \
     "$octave_build_dir/config.h" || true
 } > "$evidence_dir/octave-configure-static-state.txt"
 
@@ -2427,8 +2442,25 @@ grep -Eq '^#define HAVE_SUITESPARSECONFIG[[:space:]]+1$' "$octave_build_dir/conf
   || { echo "Octave configure did not enable SuiteSparse_config" >&2; exit 1; }
 grep -Eq '^#define HAVE_AMD[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable AMD" >&2; exit 1; }
+grep -Eq '^#define HAVE_CAMD[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable CAMD" >&2; exit 1; }
+grep -Eq '^#define HAVE_COLAMD[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable COLAMD" >&2; exit 1; }
+grep -Eq '^#define HAVE_CCOLAMD[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable CCOLAMD" >&2; exit 1; }
+grep -Eq '^#define HAVE_CHOLMOD[[:space:]]+1$' "$octave_build_dir/config.h" \
+  || { echo "Octave configure did not enable CHOLMOD" >&2; exit 1; }
 grep -Eq '^#define HAVE_UMFPACK[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable UMFPACK" >&2; exit 1; }
+grep -Fq "CHOLMOD_LIBS = $cholmod_library $camd_library $ccolamd_library $colamd_library $amd_library" \
+  "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified CHOLMOD archive closure" >&2; exit 1; }
+grep -Fq "CAMD_LIBS = $camd_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified CAMD archive" >&2; exit 1; }
+grep -Fq "COLAMD_LIBS = $colamd_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified COLAMD archive" >&2; exit 1; }
+grep -Fq "CCOLAMD_LIBS = $ccolamd_library" "$octave_build_dir/Makefile" \
+  || { echo "Octave configure did not preserve the qualified CCOLAMD archive" >&2; exit 1; }
 grep -Eq '^#define HAVE_ARPACK[[:space:]]+1$' "$octave_build_dir/config.h" \
   || { echo "Octave configure did not enable ARPACK" >&2; exit 1; }
 grep -Fq "ARPACK_LIBS = $arpack_library" "$octave_build_dir/Makefile" \
@@ -3132,6 +3164,10 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'libf2c_sha256=%s\n' "$(sha256sum "$libf2c" | awk '{print $1}')"
   printf 'suitesparse_config_sha256=%s\n' "$(sha256sum "$suitesparse_config_library" | awk '{print $1}')"
   printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"
+  printf 'camd_sha256=%s\n' "$(sha256sum "$camd_library" | awk '{print $1}')"
+  printf 'colamd_sha256=%s\n' "$(sha256sum "$colamd_library" | awk '{print $1}')"
+  printf 'ccolamd_sha256=%s\n' "$(sha256sum "$ccolamd_library" | awk '{print $1}')"
+  printf 'cholmod_sha256=%s\n' "$(sha256sum "$cholmod_library" | awk '{print $1}')"
   printf 'umfpack_sha256=%s\n' "$(sha256sum "$umfpack_library" | awk '{print $1}')"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
   printf 'octave_linked_elf_sha256=%s\n' "$(sha256sum "$linked_elf" | awk '{print $1}')"
