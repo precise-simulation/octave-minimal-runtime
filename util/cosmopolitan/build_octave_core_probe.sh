@@ -2597,6 +2597,9 @@ fi
 
 ape_executable="$output_dir/octave-cli.com"
 cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
+linked_elf="$output_dir/octave-cli-linked.elf"
+cp "$linked_executable" "$linked_elf"
+chmod 0644 "$linked_elf"
 
 script_probe="$output_dir/octave-m-script-probe.m"
 printf '%s\n' 'disp ("OCTAVE_M_SCRIPT=pass");' > "$script_probe"
@@ -3073,6 +3076,7 @@ if ! printf '%s\n' "$static_dld_output" | tr -d '\r' \
 fi
 
 sha256sum "$ape_executable" > "$output_dir/octave-cli.com.sha256"
+sha256sum "$linked_elf" > "$output_dir/octave-cli-linked.elf.sha256"
 sha256sum "$script_probe" > "$output_dir/octave-m-script-probe.m.sha256"
 sha256sum "$contract_probe" > "$output_dir/octave_runtime_contract.m.sha256"
 sha256sum "$bridge_transport_probe" > "$output_dir/cosmopolitan_companion_transport.m.sha256"
@@ -3125,6 +3129,7 @@ sha256sum "$static_dld_probe" > "$output_dir/octave-static-dld-probe.m.sha256"
   printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"
   printf 'umfpack_sha256=%s\n' "$(sha256sum "$umfpack_library" | awk '{print $1}')"
   printf 'octave_cli_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
+  printf 'octave_linked_elf_sha256=%s\n' "$(sha256sum "$linked_elf" | awk '{print $1}')"
   printf 'script_probe_sha256=%s\n' "$(sha256sum "$script_probe" | awk '{print $1}')"
   printf 'contract_probe_sha256=%s\n' "$(sha256sum "$contract_probe" | awk '{print $1}')"
   printf 'eigs_script_sha256=%s\n' "$(sha256sum "$eigs_script" | awk '{print $1}')"

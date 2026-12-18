@@ -47,9 +47,9 @@ contract fork.
   Intel macOS.
 - Milestone 10: in progress. The AArch64 toolchain, hello path, f2c closure,
   OpenBLAS/LAPACK, SuiteSparse/UMFPACK, and ARPACK are qualified on Linux
-  AArch64; the Linux AArch64 Octave core and Apple Silicon replay are the active
-  gates. One-file packaging remains deferred until both machine images are
-  independently green.
+  AArch64. Workflow run `50211621596` qualified the Linux AArch64 Octave core,
+  Apple Silicon replay, and rebuilt x86-64 core after the signal-watcher fix.
+  Fat-APE packaging and cross-host replay are now active.
 
 ## Milestone 1: toolchain and hello-world APE — complete
 
@@ -200,7 +200,7 @@ After x86-64 Milestone 9 closes:
 2. remove x86-only assumptions from FFTW, OpenSSL, OpenBLAS, and local patches;
 3. build an AArch64 Octave image;
 4. qualify it on Linux AArch64 and macOS Apple Silicon;
-5. combine x86-64 and AArch64 images with `apelink`;
+5. combine x86-64 and AArch64 linked ELF images with `apelink`;
 6. embed architecture-independent `.m` and data files in APE `/zip` where
    practical;
 7. keep an adjacent data tree only if ZIP-backed lookup exposes a concrete Octave
@@ -216,8 +216,9 @@ image path retains a stripped ELF machine image for Cosmopolitan's ARM loader
 and later `apelink`; x86-64 retains the established raw APE image conversion.
 The follow-up run `49542052253` also replayed the exact Linux-built AArch64
 hello image successfully on Apple Silicon. The AArch64 Octave-core and optional
-dependency closure are still being qualified before multi-architecture
-packaging begins.
+dependency closure is complete, and Workflow run `50211621596` qualified the
+rebuilt Linux and AArch64 core closures plus the Apple Silicon replay after the
+signal-watcher shutdown fix.
 
 ## Qualification matrix
 

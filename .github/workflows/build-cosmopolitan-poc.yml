@@ -600,6 +600,129 @@ jobs:
           printf '%s\n' "$numerical_output" | grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass'
           printf 'MACOS_AARCH64_OCTAVE_CORE=pass\n'
 
+  build-fat-ape:
+    needs:
+      - octave-core-probe
+      - octave-core-aarch64-probe
+    if: ${{ always() && needs.octave-core-probe.result == 'success' && needs.octave-core-aarch64-probe.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download x86-64 Octave core artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-x86
+
+      - name: Download qualified x86-64 Octave core artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-x86
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
+
+      - name: Download AArch64 Octave core artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_octave_core_run_id == '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-aarch64
+
+      - name: Download qualified AArch64 Octave core artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_aarch64_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-aarch64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-fat-aarch64
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_aarch64_octave_core_run_id }}
+
+      - name: Combine Octave architecture images
+        shell: bash
+        run: |
+          set -euo pipefail
+          x86_root="$RUNNER_TEMP/cosmopolitan-fat-x86"
+          arm_root="$RUNNER_TEMP/cosmopolitan-fat-aarch64"
+          x86_elf="$x86_root/out/octave-cli-linked.elf"
+          arm_elf="$arm_root/out/octave-cli-linked.elf"
+          apelink="$arm_root/cosmocc/bin/apelink"
+
+          test -f "$x86_elf"
+          test -f "$arm_elf"
+          test -x "$apelink"
+
+          fat_dir="$RUNNER_TEMP/cosmopolitan-fat-ape"
+          mkdir -p "$fat_dir/out"
+          cp "$x86_root"/out/* "$fat_dir/out/"
+          rm -f "$fat_dir/out/octave-cli.com" "$fat_dir/out/octave-cli-linked.elf"
+
+          "$apelink" \
+            -o "$fat_dir/out/octave-cli-fat.com" \
+            -l "$arm_root/cosmocc/bin/ape-x86_64.elf" \
+            -l "$arm_root/cosmocc/bin/ape-aarch64.elf" \
+            -M "$arm_root/cosmocc/bin/ape-m1.c" \
+            "$x86_elf" "$arm_elf"
+          chmod +x "$fat_dir/out/octave-cli-fat.com"
+
+          sha256sum "$x86_elf" > "$fat_dir/x86-linked.elf.sha256"
+          sha256sum "$arm_elf" > "$fat_dir/aarch64-linked.elf.sha256"
+          sha256sum "$fat_dir/out/octave-cli-fat.com" > "$fat_dir/out/octave-cli-fat.com.sha256"
+          printf 'COSMOPOLITAN_FAT_APE_SHA256=%s\n' "$(awk '{print $1}' "$fat_dir/out/octave-cli-fat.com.sha256")"
+
+      - name: Upload fat Octave APE
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-poc-fat-ape
+          path: |
+            ${{ runner.temp }}/cosmopolitan-fat-ape/**
+          if-no-files-found: error
+          retention-days: 7
+
+  run-fat-ape-linux:
+    needs: build-fat-ape
+    if: ${{ needs.build-fat-ape.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Download fat Octave APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-fat-ape
+          path: ${{ runner.temp }}/cosmopolitan-fat-ape
+
+      - name: Verify fat APE startup and runtime contract on Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cosmopolitan-fat-ape"
+          out="$root/out"
+          ape="$out/octave-cli-fat.com"
+          chmod +x "$ape"
+
+          test "$(awk '{print $1}' "$ape.sha256")" = "$(sha256sum "$ape" | awk '{print $1}')"
+
+          export OCTAVE_HOME=
+          export OCTAVE_EXEC_HOME=
+          export OCTAVE_PATH=
+          output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1)"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
+          printf 'LINUX_COSMOPOLITAN_FAT_APE=pass\n'
+
   arpack-probe:
     needs:
       - openblas-probe
