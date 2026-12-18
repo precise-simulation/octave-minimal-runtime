@@ -222,8 +222,8 @@ signal-watcher shutdown fix.
 
 Workflow run `50239709165` reused those qualified core artifacts and completed
 the first `apelink` fat-APE build. The resulting `octave-cli-fat.com` passed the
-standalone runtime contract on Linux. The remaining cross-host fat-APE replay
-gates are Windows and Apple Silicon.
+standalone runtime contract on Linux. Cross-host fat-APE replay now includes
+Linux, Intel macOS, Apple Silicon, and Windows matrix jobs.
 
 ## Qualification matrix
 

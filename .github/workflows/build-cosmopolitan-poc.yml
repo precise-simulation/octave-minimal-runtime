@@ -691,10 +691,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  run-fat-ape-linux:
+  run-fat-ape-unix:
     needs: build-fat-ape
     if: ${{ always() && needs.build-fat-ape.result == 'success' }}
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+          - target: macos-intel
+            runner: macos-15-intel
+          - target: macos-arm64
+            runner: macos-15
+    name: run-fat-ape-${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -707,7 +718,7 @@ jobs:
           name: cosmopolitan-poc-fat-ape
           path: ${{ runner.temp }}/cosmopolitan-fat-ape
 
-      - name: Verify fat APE startup and runtime contract on Linux
+      - name: Verify fat APE startup and runtime contract
         shell: bash
         run: |
           set -euo pipefail
@@ -716,7 +727,12 @@ jobs:
           ape="$out/octave-cli-fat.com"
           chmod +x "$ape"
 
-          test "$(awk '{print $1}' "$ape.sha256")" = "$(sha256sum "$ape" | awk '{print $1}')"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$ape" | awk '{print $1}')"
+          else
+            actual="$(shasum -a 256 "$ape" | awk '{print $1}')"
+          fi
+          test "$(awk '{print $1}' "$ape.sha256")" = "$actual"
 
           export OCTAVE_HOME=
           export OCTAVE_EXEC_HOME=
@@ -724,7 +740,53 @@ jobs:
           output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1)"
           printf '%s\n' "$output"
           printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
-          printf 'LINUX_COSMOPOLITAN_FAT_APE=pass\n'
+          target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
+          printf '%s_COSMOPOLITAN_FAT_APE=pass sha256=%s\n' "$target_upper" "$actual"
+
+  run-fat-ape-windows:
+    needs: build-fat-ape
+    if: ${{ always() && needs.build-fat-ape.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Download fat Octave APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-fat-ape
+          path: ${{ runner.temp }}/cosmopolitan-fat-ape
+
+      - name: Verify fat APE startup and runtime contract on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-fat-ape'
+          $out = Join-Path $root 'out'
+          $ape = Join-Path $out 'octave-cli-fat.com'
+          $expected = (Get-Content ($ape + '.sha256') -Raw).Trim().Split()[0]
+          $actual = (Get-FileHash $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Fat APE SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          $env:OCTAVE_HOME = ''
+          $env:OCTAVE_EXEC_HOME = ''
+          $env:OCTAVE_PATH = ''
+          Push-Location $out
+          try {
+            $output = & $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1
+          } finally {
+            Pop-Location
+          }
+          $lines = @($output | ForEach-Object { ([string]$_).Trim() })
+          $lines | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0 -or -not ($lines -contains 'OCTAVE_RUNTIME_CONTRACT=pass')) {
+            throw "Fat APE runtime contract failed on Windows"
+          }
+          Write-Host "WINDOWS_COSMOPOLITAN_FAT_APE=pass sha256=$actual"
 
   arpack-probe:
     needs:
