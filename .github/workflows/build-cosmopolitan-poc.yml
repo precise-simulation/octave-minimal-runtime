@@ -666,7 +666,7 @@ jobs:
 
           fat_dir="$RUNNER_TEMP/cosmopolitan-fat-ape"
           mkdir -p "$fat_dir/out"
-          cp "$x86_root"/out/* "$fat_dir/out/"
+          cp -R "$x86_root/out/." "$fat_dir/out/"
           rm -f "$fat_dir/out/octave-cli.com" "$fat_dir/out/octave-cli-linked.elf"
 
           "$apelink" \
