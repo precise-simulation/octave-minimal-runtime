@@ -1044,6 +1044,7 @@ jobs:
 
   sparse-solver-benchmark:
     needs: octave-core-probe
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '') || needs.octave-core-probe.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -1063,10 +1064,20 @@ jobs:
           run-id: 50253177756
 
       - name: Download CHOLMOD-enabled Octave core
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-x86_64-octave-core
           path: ${{ runner.temp }}/sparse-benchmark-cholmod
+
+      - name: Download qualified CHOLMOD-enabled Octave core from prior run
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/sparse-benchmark-cholmod
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
 
       - name: Install native Octave
         shell: bash
@@ -1097,7 +1108,7 @@ jobs:
             actual="$(sha256sum "$ape" | awk '{print $1}')"
             test "$actual" = "$expected"
             printf 'label=%s ape_sha256=%s\n' "$label" "$actual" | tee -a "$evidence/results.txt"
-            stage="$RUNNER_TEMP/sparse-benchmark-$label"
+            stage="$RUNNER_TEMP/sparse-benchmark-stage-$label"
             rm -rf "$stage"
             mkdir -p "$stage"
             cp "$ape" "$stage/octave-cli.com"
