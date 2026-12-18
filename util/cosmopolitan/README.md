@@ -467,3 +467,12 @@ macOS core replays. The native companion gate passed with Tcl/Tk 8.6.14 on Linux
 under Xvfb and Tcl/Tk 9.0.4 on Intel macOS. The host-specific sentinels were
 `LINUX_COSMOPOLITAN_NATIVE_COMPANION_TK=pass` and
 `MACOS_COSMOPOLITAN_NATIVE_COMPANION_TK=pass`.
+
+The combined fat APE embeds Octave's standard `scripts/` tree at
+`/zip/share/octave/11.3.0/m` and is configured with `/zip` as its install
+prefix. This makes the normal Octave function path available before user
+startup files run, so a Windows-host `.octaverc` can call `fullfile` without
+manually adding a path. The fat-APE replay creates a real user `.octaverc` and
+checks that it calls `fullfile` successfully on Linux, Windows, Intel macOS, and
+Apple Silicon. The embedded Octave script payload retains the upstream
+`COPYING` and `COPYRIGHT.md` files.

@@ -681,7 +681,8 @@ jobs:
           payload_zip="$fat_dir/octave-cli-payload.zip"
           (
             cd "$x86_root/out"
-            zip -q -j "$payload_zip" *.m *.tcl
+            zip -q -r "$payload_zip" share/octave/11.3.0/m
+            zip -q -j "$payload_zip" COPYING COPYRIGHT.md *.m *.tcl
           )
           cat "$payload_zip" >> "$fat_dir/out/octave-cli-fat.com"
           zip -q -A "$fat_dir/out/octave-cli-fat.com"
@@ -760,6 +761,20 @@ jobs:
             "$out/cosmopolitan_companion_transport.m" \
             "$out/cosmopolitan_native_tk_companion.tcl" \
             "$out/cosmopolitan_native_tk_integration.m"
+
+          startup_home="$RUNNER_TEMP/cosmopolitan-user-home"
+          mkdir -p "$startup_home"
+          cat > "$startup_home/.octaverc" <<'OCTAVE'
+          startup_probe = fullfile ("cosmopolitan", "startup");
+          if (isempty (startup_probe))
+            error ("fullfile unavailable during user startup");
+          endif
+          disp ("COSMOPOLITAN_USER_STARTUP_FULLFILE=pass");
+          OCTAVE
+          startup_output="$(cd "$out" && HOME="$startup_home" "$ape" --quiet --no-history --no-site-file --eval 'disp("COSMOPOLITAN_USER_STARTUP_EVAL=pass")' 2>&1)"
+          printf '%s\n' "$startup_output"
+          printf '%s\n' "$startup_output" | tr -d '\r' | grep -Fqx 'COSMOPOLITAN_USER_STARTUP_FULLFILE=pass'
+
           output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath("/zip"); octave_runtime_contract()' 2>&1)"
           printf '%s\n' "$output"
           printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
@@ -811,6 +826,35 @@ jobs:
             'cosmopolitan_native_tk_companion.tcl',
             'cosmopolitan_native_tk_integration.m'
           ) | ForEach-Object { Remove-Item -Force -LiteralPath (Join-Path $out $_) -ErrorAction SilentlyContinue }
+
+          $startupHome = Join-Path $env:RUNNER_TEMP 'cosmopolitan-user-home'
+          New-Item -ItemType Directory -Force -Path $startupHome | Out-Null
+          $startupConfig = @'
+          startup_probe = fullfile ("cosmopolitan", "startup");
+          if (isempty (startup_probe))
+            error ("fullfile unavailable during user startup");
+          endif
+          disp ("COSMOPOLITAN_USER_STARTUP_FULLFILE=pass");
+          '@
+          [IO.File]::WriteAllText(
+            (Join-Path $startupHome '.octaverc'),
+            $startupConfig,
+            [Text.UTF8Encoding]::new($false)
+          )
+          $env:HOME = $startupHome
+          $env:USERPROFILE = $startupHome
+          Push-Location $out
+          try {
+            $startupOutput = & $ape --quiet --no-history --no-site-file --eval 'disp("COSMOPOLITAN_USER_STARTUP_EVAL=pass")' 2>&1
+          } finally {
+            Pop-Location
+          }
+          $startupLines = @($startupOutput | ForEach-Object { ([string]$_).Trim() })
+          $startupLines | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0 -or -not ($startupLines -contains 'COSMOPOLITAN_USER_STARTUP_FULLFILE=pass')) {
+            throw "Fat APE user startup failed on Windows"
+          }
+
           Push-Location $out
           try {
             $output = & $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath("/zip"); octave_runtime_contract()' 2>&1

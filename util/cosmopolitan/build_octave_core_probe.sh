@@ -2309,7 +2309,7 @@ export lt_cv_prog_compiler_static_works_F77=yes
 export lt_cv_prog_compiler_c_o_F77=yes
 
 configure_args=(
-  --prefix=/opt/octave-cosmopolitan
+  --prefix=/zip
   --disable-shared
   --enable-static
   --enable-link-all-dependencies
@@ -2600,6 +2600,12 @@ cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
 linked_elf="$output_dir/octave-cli-linked.elf"
 cp "$linked_executable" "$linked_elf"
 chmod 0644 "$linked_elf"
+
+standard_scripts_dir="$output_dir/share/octave/$OCTAVE_VERSION/m"
+mkdir -p "$standard_scripts_dir"
+cp -R "$octave_source_dir/scripts/." "$standard_scripts_dir/"
+cp "$octave_source_dir/COPYING" "$output_dir/COPYING"
+cp "$octave_source_dir/COPYRIGHT.md" "$output_dir/COPYRIGHT.md"
 
 script_probe="$output_dir/octave-m-script-probe.m"
 printf '%s\n' 'disp ("OCTAVE_M_SCRIPT=pass");' > "$script_probe"
