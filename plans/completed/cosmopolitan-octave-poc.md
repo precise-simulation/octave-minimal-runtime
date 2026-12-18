@@ -45,11 +45,13 @@ contract fork.
 - Milestone 9: complete on x86-64; persistent companion transport and the
   repository-owned Tcl/Tk native-companion gate are qualified on Linux and
   Intel macOS.
-- Milestone 10: in progress. The AArch64 toolchain, hello path, f2c closure,
+- Milestone 10: complete. The AArch64 toolchain, hello path, f2c closure,
   OpenBLAS/LAPACK, SuiteSparse/UMFPACK, and ARPACK are qualified on Linux
   AArch64. Workflow run `50211621596` qualified the Linux AArch64 Octave core,
   Apple Silicon replay, and rebuilt x86-64 core after the signal-watcher fix.
-  Fat-APE packaging and cross-host replay are now active.
+  Workflow run `50241164244` qualified the embedded `/zip` fat APE on Linux,
+  Windows, Intel macOS, and Apple Silicon with adjacent `.m` and `.tcl` files
+  removed.
 
 ## Milestone 1: toolchain and hello-world APE — complete
 
@@ -192,7 +194,7 @@ job loaded Tcl/Tk 9.0.4 and emitted
 `MACOS_COSMOPOLITAN_NATIVE_COMPANION_TK=pass`. A byte scan of the qualified APE
 also found none of the removed application/runtime identifiers.
 
-## Milestone 10: AArch64 and one-file packaging — in progress
+## Milestone 10: AArch64 and one-file packaging — complete
 
 After x86-64 Milestone 9 closes:
 
@@ -227,6 +229,8 @@ Linux, Intel macOS, Apple Silicon, and Windows matrix jobs.
 The combined APE now appends the architecture-neutral `.m` and `.tcl`
 qualification files with `zip -A`; replay jobs remove adjacent copies and load
 the contract through `/zip`, proving one-file script lookup.
+Workflow run `50241164244` qualified this embedded payload across Linux,
+Windows, Intel macOS, and Apple Silicon.
 
 ## Qualification matrix
 
