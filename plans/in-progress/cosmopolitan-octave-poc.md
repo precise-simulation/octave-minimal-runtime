@@ -220,6 +220,11 @@ dependency closure is complete, and Workflow run `50211621596` qualified the
 rebuilt Linux and AArch64 core closures plus the Apple Silicon replay after the
 signal-watcher shutdown fix.
 
+Workflow run `50239709165` reused those qualified core artifacts and completed
+the first `apelink` fat-APE build. The resulting `octave-cli-fat.com` passed the
+standalone runtime contract on Linux. The remaining cross-host fat-APE replay
+gates are Windows and Apple Silicon.
+
 ## Qualification matrix
 
 | Gate | Linux x86-64 | Windows x86-64 | macOS x86-64 | Linux AArch64 | macOS AArch64 |
