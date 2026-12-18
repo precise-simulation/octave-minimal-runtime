@@ -475,4 +475,4 @@ startup files run, so a Windows-host `.octaverc` can call `fullfile` without
 manually adding a path. The fat-APE replay creates a real user `.octaverc` and
 checks that it calls `fullfile` successfully on Linux, Windows, Intel macOS, and
 Apple Silicon. The embedded Octave script payload retains the upstream
-`COPYING` and `COPYRIGHT.md` files.
+`COPYING` license text; individual script copyright notices remain in place.

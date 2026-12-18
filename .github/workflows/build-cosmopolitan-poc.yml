@@ -682,7 +682,7 @@ jobs:
           (
             cd "$x86_root/out"
             zip -q -r "$payload_zip" share/octave/11.3.0/m
-            zip -q -j "$payload_zip" COPYING COPYRIGHT.md *.m *.tcl
+            zip -q -j "$payload_zip" COPYING *.m *.tcl
           )
           cat "$payload_zip" >> "$fat_dir/out/octave-cli-fat.com"
           zip -q -A "$fat_dir/out/octave-cli-fat.com"
