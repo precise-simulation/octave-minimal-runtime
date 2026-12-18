@@ -224,6 +224,9 @@ Workflow run `50239709165` reused those qualified core artifacts and completed
 the first `apelink` fat-APE build. The resulting `octave-cli-fat.com` passed the
 standalone runtime contract on Linux. Cross-host fat-APE replay now includes
 Linux, Intel macOS, Apple Silicon, and Windows matrix jobs.
+The combined APE now appends the architecture-neutral `.m` and `.tcl`
+qualification files with `zip -A`; replay jobs remove adjacent copies and load
+the contract through `/zip`, proving one-file script lookup.
 
 ## Qualification matrix
 

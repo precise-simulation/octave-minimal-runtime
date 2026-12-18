@@ -651,6 +651,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          command -v zip >/dev/null 2>&1 || { echo "missing zip archive tool" >&2; exit 1; }
           x86_root="$RUNNER_TEMP/cosmopolitan-fat-x86"
           arm_root="$RUNNER_TEMP/cosmopolitan-fat-aarch64"
           x86_elf="$x86_root/out/octave-cli-linked.elf"
@@ -677,8 +678,18 @@ jobs:
             "$x86_elf" "$arm_elf"
           chmod +x "$fat_dir/out/octave-cli-fat.com"
 
+          payload_zip="$fat_dir/octave-cli-payload.zip"
+          (
+            cd "$x86_root/out"
+            zip -q -j "$payload_zip" *.m *.tcl
+          )
+          cat "$payload_zip" >> "$fat_dir/out/octave-cli-fat.com"
+          zip -q -A "$fat_dir/out/octave-cli-fat.com"
+          chmod +x "$fat_dir/out/octave-cli-fat.com"
+
           sha256sum "$x86_elf" > "$fat_dir/x86-linked.elf.sha256"
           sha256sum "$arm_elf" > "$fat_dir/aarch64-linked.elf.sha256"
+          sha256sum "$payload_zip" > "$fat_dir/octave-cli-payload.zip.sha256"
           sha256sum "$fat_dir/out/octave-cli-fat.com" > "$fat_dir/out/octave-cli-fat.com.sha256"
           printf 'COSMOPOLITAN_FAT_APE_SHA256=%s\n' "$(awk '{print $1}' "$fat_dir/out/octave-cli-fat.com.sha256")"
 
@@ -737,7 +748,19 @@ jobs:
           export OCTAVE_HOME=
           export OCTAVE_EXEC_HOME=
           export OCTAVE_PATH=
-          output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1)"
+          rm -f \
+            "$out/octave_runtime_contract.m" \
+            "$out/cosmopolitan_numerical_runtime.m" \
+            "$out/eigs.m" \
+            "$out/convhull.m" \
+            "$out/delaunay.m" \
+            "$out/delaunayn.m" \
+            "$out/octave-m-script-probe.m" \
+            "$out/octave-static-dld-probe.m" \
+            "$out/cosmopolitan_companion_transport.m" \
+            "$out/cosmopolitan_native_tk_companion.tcl" \
+            "$out/cosmopolitan_native_tk_integration.m"
+          output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath("/zip"); octave_runtime_contract()' 2>&1)"
           printf '%s\n' "$output"
           printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
           target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
@@ -775,9 +798,22 @@ jobs:
           $env:OCTAVE_HOME = ''
           $env:OCTAVE_EXEC_HOME = ''
           $env:OCTAVE_PATH = ''
+          @(
+            'octave_runtime_contract.m',
+            'cosmopolitan_numerical_runtime.m',
+            'eigs.m',
+            'convhull.m',
+            'delaunay.m',
+            'delaunayn.m',
+            'octave-m-script-probe.m',
+            'octave-static-dld-probe.m',
+            'cosmopolitan_companion_transport.m',
+            'cosmopolitan_native_tk_companion.tcl',
+            'cosmopolitan_native_tk_integration.m'
+          ) | ForEach-Object { Remove-Item -Force -LiteralPath (Join-Path $out $_) -ErrorAction SilentlyContinue }
           Push-Location $out
           try {
-            $output = & $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); octave_runtime_contract()' 2>&1
+            $output = & $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath("/zip"); octave_runtime_contract()' 2>&1
           } finally {
             Pop-Location
           }
