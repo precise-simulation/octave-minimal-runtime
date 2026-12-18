@@ -113,13 +113,16 @@
 @@ -33 +34,2 @@
  #include <string.h>
 +#include <unistd.h>
-@@ -179,5 +181,15 @@ signal_watcher (void *arg)
+@@ -179,5 +181,18 @@ signal_watcher (void *arg)
 -      if (sigwait (&async_signals, &sig_caught))
 +      int status = sigwait (&async_signals, &sig_caught);
 +
 +      if (status)
          {
 +#if defined (__COSMOPOLITAN__)
++          if (status == EINTR || (status == -1 && errno == EINTR))
++            continue;
++
 +          if (status == ENOSYS || (status == -1 && errno == ENOSYS))
 +            {
 +              while (1)

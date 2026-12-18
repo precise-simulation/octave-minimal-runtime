@@ -1473,6 +1473,9 @@ new_wait = '''      int status = sigwait (&async_signals, &sig_caught);
       if (status)
         {
 #if defined (__COSMOPOLITAN__)
+          if (status == EINTR || (status == -1 && errno == EINTR))
+            continue;
+
           if (status == ENOSYS || (status == -1 && errno == ENOSYS))
             {
               while (1)
