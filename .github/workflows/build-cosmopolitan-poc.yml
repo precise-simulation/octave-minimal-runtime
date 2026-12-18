@@ -693,7 +693,7 @@ jobs:
 
   run-fat-ape-linux:
     needs: build-fat-ape
-    if: ${{ needs.build-fat-ape.result == 'success' }}
+    if: ${{ always() && needs.build-fat-ape.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
