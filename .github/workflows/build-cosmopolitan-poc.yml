@@ -604,7 +604,7 @@ jobs:
     needs:
       - octave-core-probe
       - octave-core-aarch64-probe
-    if: ${{ always() && needs.octave-core-probe.result == 'success' && needs.octave-core-aarch64-probe.result == 'success' }}
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' && inputs.qualified_aarch64_octave_core_run_id != '') || (needs.octave-core-probe.result == 'success' && needs.octave-core-aarch64-probe.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
