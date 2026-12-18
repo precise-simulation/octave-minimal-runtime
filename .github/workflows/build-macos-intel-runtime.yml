@@ -52,7 +52,15 @@ on:
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
-      - test/**
+      - test/octave_runtime_contract.m
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
   pull_request:
     paths:
       - .github/workflows/build-macos-intel-runtime.yml
@@ -63,7 +71,15 @@ on:
       - util/macos_runtime_tool.py
       - util/manylinux-deps.lock
       - util/qualify_qt_graphics.m
-      - test/**
+      - test/octave_runtime_contract.m
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
 
 permissions:
   contents: read

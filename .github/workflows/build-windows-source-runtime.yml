@@ -21,24 +21,42 @@ on:
     paths:
       - .github/workflows/build-windows-source-runtime.yml
       - setup-windows/**
-      - test/**
+      - test/octave_runtime_contract.m
+      - test/fixtures/octave_runtime_mex_probe.c
       - util/build_curl_windows_schannel.sh
       - util/build_octave_runtime_windows_source.ps1
       - util/build_octave_runtime_windows_source.sh
       - util/verify_octave_runtime.ps1
       - util/windows_runtime_tool.py
       - util/manylinux-deps.lock
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
   pull_request:
     paths:
       - .github/workflows/build-windows-source-runtime.yml
       - setup-windows/**
-      - test/**
+      - test/octave_runtime_contract.m
+      - test/fixtures/octave_runtime_mex_probe.c
       - util/build_curl_windows_schannel.sh
       - util/build_octave_runtime_windows_source.ps1
       - util/build_octave_runtime_windows_source.sh
       - util/verify_octave_runtime.ps1
       - util/windows_runtime_tool.py
       - util/manylinux-deps.lock
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
 
 permissions:
   contents: read
