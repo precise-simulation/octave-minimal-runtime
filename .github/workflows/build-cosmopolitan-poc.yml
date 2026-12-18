@@ -1148,7 +1148,7 @@ jobs:
             output="$(cd "$stage" && env OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
               timeout 180 ./octave-cli.com --quiet --no-history --no-init-file \
               --no-site-file --no-init-path --eval \
-              "spparms('spumoni',4); A=sparse([5,-1,-2,0;0,5,-1,0;0,-2,5,-1;-1,0,0,5]); b=ones(4,1); x=mldivide(A,b); spparms('spumoni',0); printf('UNSYMMETRIC_DIAGNOSTIC_RESIDUAL=%.3e\\n',norm(A*x-b,Inf))" 2>&1)"
+              "spparms('spumoni',4); n=30; I=(1:n)'; rows=[I; I(1:n-7); I(12:n)]; cols=[I; I(1:n-7)+7; I(12:n)-11]; vals=[20*ones(n,1); -ones(n-7,1); 0.5*ones(n-11,1)]; A=sparse(rows,cols,vals,n,n); b=ones(n,1); x=mldivide(A,b); spparms('spumoni',0); printf('UNSYMMETRIC_DIAGNOSTIC_RESIDUAL=%.3e\\n',norm(A*x-b,Inf))" 2>&1)"
             printf '%s\n' "$output" > "$evidence/$label-unsymmetric-diagnostic.txt"
             printf '%s unsymmetric diagnostic:\n%s\n' "$label" "$output"
           }
@@ -1181,7 +1181,7 @@ jobs:
             printf 'native solver diagnostic:\n%s\n' "$output"
             output="$(cd "$stage" && timeout 180 octave --quiet --no-history \
               --no-init-file --no-site-file --eval \
-              "spparms('spumoni',4); A=sparse([5,-1,-2,0;0,5,-1,0;0,-2,5,-1;-1,0,0,5]); b=ones(4,1); x=mldivide(A,b); spparms('spumoni',0); printf('UNSYMMETRIC_DIAGNOSTIC_RESIDUAL=%.3e\\n',norm(A*x-b,Inf))" 2>&1)"
+              "spparms('spumoni',4); n=30; I=(1:n)'; rows=[I; I(1:n-7); I(12:n)]; cols=[I; I(1:n-7)+7; I(12:n)-11]; vals=[20*ones(n,1); -ones(n-7,1); 0.5*ones(n-11,1)]; A=sparse(rows,cols,vals,n,n); b=ones(n,1); x=mldivide(A,b); spparms('spumoni',0); printf('UNSYMMETRIC_DIAGNOSTIC_RESIDUAL=%.3e\\n',norm(A*x-b,Inf))" 2>&1)"
             printf '%s\n' "$output" > "$evidence/native-unsymmetric-diagnostic.txt"
             printf 'native unsymmetric diagnostic:\n%s\n' "$output"
           }
