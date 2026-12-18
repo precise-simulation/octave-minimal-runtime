@@ -61,8 +61,8 @@ helpers; all library and probe objects are still compiled with Cosmopolitan.
 builds SuiteSparse 7.14.1 with the static dependency chain needed by Octave's
 sparse solvers: `SuiteSparse_config`, AMD, CAMD, COLAMD, CCOLAMD, UMFPACK, and
 CHOLMOD. Shared libraries, Fortran, OpenMP, CUDA, Python, and SuiteSparse demos
-are disabled; `UMFPACK_USE_CHOLMOD` remains off for the CHOLMOD isolation test.
-Two 2-by-2 sparse solves are linked entirely from those static libraries and
+are disabled; UMFPACK is built with `UMFPACK_USE_CHOLMOD=ON`, matching native
+SuiteSparse packaging. Two 2-by-2 sparse solves are linked entirely from those static libraries and
 OpenBLAS: `umfpack-probe.com` and `cholmod-probe.com`. Each must recover
 `[0.4; 0.6]` from the same matrix used by the LAPACK check.
 
@@ -399,8 +399,21 @@ found that the UMFPACK-only build lacked CHOLMOD, so Octave warned that CHOLMOD
 was unavailable and fell back to UMFPACK for the symmetric positive-definite
 Poisson solve. Enabling CHOLMOD changed the workflow run `50296854793` benchmark
 median from `0.2691 s` (UMFPACK-only) to `0.1067 s`, compared with `0.1612 s`
-native Octave, with residuals below `1e-8`. The `UMFPACK_USE_CHOLMOD=OFF` setting
-remains a secondary ordering-only difference from SuiteSparse defaults.
+native Octave, with residuals below `1e-8`.
+
+Rebuilding with `UMFPACK_USE_CHOLMOD=ON` in workflow run `50301938284` and
+rerunning the sparse benchmark in run `50307672517` showed no material timing
+change versus the CHOLMOD-enabled `UMFPACK_USE_CHOLMOD=OFF` core: the symmetric
+Poisson median was `0.1877 s` for both builds (same-runner baseline `0.4394 s`,
+native `0.2753 s`), while the 90,000-unknown unsymmetric sparse solve was
+`1.0315 s` (`OFF`) and `1.0377 s` (`ON`), versus `1.0403 s` baseline and
+`1.6906 s` native. UMFPACK's symbolic report on a non-banded unsymmetric test
+system confirmed that both builds select `strategy: unsymmetric` and
+`ordering used: colamd on A`, with the default `ordering: 1 AMD/COLAMD`; only
+the compile-time banner changes from `compiled without CHOLMOD's ordering
+options` to `compiled with CHOLMOD ordering options`. Octave does not set a
+non-default UMFPACK ordering, so enabling the CHOLMOD ordering interface has no
+effect on its default unsymmetric ordering path.
 
 The ARPACK/generalized-eigen checkpoint is qualified by workflow run
 `49109447117`. Its 41,578,496-byte (39.652 MiB) APE has SHA-256
