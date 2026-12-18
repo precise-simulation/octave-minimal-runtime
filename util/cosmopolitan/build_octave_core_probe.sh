@@ -1093,6 +1093,20 @@ ac_compiler_gnu=$ac_cv_cxx_compiler_gnu
 if test $ENABLE_64 = yes; then''',
     "generated SuiteSparse configure language restoration",
 )
+
+replace_once(
+    configure_ac,
+    'SPARSE_XLIBS="$CHOLMOD_LIBS $UMFPACK_LIBS $AMD_LIBS $CAMD_LIBS $COLAMD_LIBS $CCOLAMD_LIBS $CXSPARSE_LIBS $SUITESPARSECONFIG_LIBS $SPQR_LIBS"',
+    'SPARSE_XLIBS="$UMFPACK_LIBS $CHOLMOD_LIBS $AMD_LIBS $CAMD_LIBS $COLAMD_LIBS $CCOLAMD_LIBS $CXSPARSE_LIBS $SUITESPARSECONFIG_LIBS $SPQR_LIBS"',
+    "SuiteSparse static link order",
+)
+
+replace_once(
+    configure,
+    'SPARSE_XLIBS="$CHOLMOD_LIBS $UMFPACK_LIBS $AMD_LIBS $CAMD_LIBS $COLAMD_LIBS $CCOLAMD_LIBS $CXSPARSE_LIBS $SUITESPARSECONFIG_LIBS $SPQR_LIBS"',
+    'SPARSE_XLIBS="$UMFPACK_LIBS $CHOLMOD_LIBS $AMD_LIBS $CAMD_LIBS $COLAMD_LIBS $CCOLAMD_LIBS $CXSPARSE_LIBS $SUITESPARSECONFIG_LIBS $SPQR_LIBS"',
+    "generated SuiteSparse static link order",
+)
 PY
 
 if [[ "$octave_source_dir/configure.ac" -nt "$octave_source_dir/aclocal.m4" ]]; then

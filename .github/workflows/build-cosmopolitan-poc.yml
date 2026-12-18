@@ -1063,19 +1063,27 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 50253177756
 
-      - name: Download CHOLMOD-enabled Octave core
+      - name: Download CHOLMOD-enabled UMFPACK_USE_CHOLMOD=OFF Octave core
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/sparse-benchmark-cholmod-off
+          github-token: ${{ github.token }}
+          run-id: 50291483572
+
+      - name: Download CHOLMOD-enabled UMFPACK_USE_CHOLMOD=ON Octave core
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-x86_64-octave-core
-          path: ${{ runner.temp }}/sparse-benchmark-cholmod
+          path: ${{ runner.temp }}/sparse-benchmark-cholmod-on
 
-      - name: Download qualified CHOLMOD-enabled Octave core from prior run
+      - name: Download qualified CHOLMOD-enabled UMFPACK_USE_CHOLMOD=ON Octave core from prior run
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
         uses: actions/download-artifact@v8
         with:
           name: cosmopolitan-poc-x86_64-octave-core
-          path: ${{ runner.temp }}/sparse-benchmark-cholmod
+          path: ${{ runner.temp }}/sparse-benchmark-cholmod-on
           github-token: ${{ github.token }}
           run-id: ${{ inputs.qualified_octave_core_run_id }}
 
@@ -1114,6 +1122,7 @@ jobs:
             cp "$ape" "$stage/octave-cli.com"
             chmod +x "$stage/octave-cli.com"
             cp test/cosmopolitan_viability_probe.m "$stage/"
+            cp test/cosmopolitan_unsymmetric_sparse_probe.m "$stage/"
             for sample in 1 2 3; do
               output="$(cd "$stage" && env OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
                 timeout 180 ./octave-cli.com --quiet --no-history --no-init-file \
@@ -1122,6 +1131,13 @@ jobs:
               printf '%s\n' "$output" \
                 | grep -Eq '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
               printf '%s\n' "$output" >> "$evidence/$label-samples.txt"
+              output="$(cd "$stage" && env OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+                timeout 180 ./octave-cli.com --quiet --no-history --no-init-file \
+                --no-site-file --no-init-path cosmopolitan_unsymmetric_sparse_probe.m 2>&1)"
+              printf '%s\n' "$output" | tee -a "$evidence/$label-unsymmetric-run.txt"
+              printf '%s\n' "$output" \
+                | grep -Eq '^COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=[0-9]+ SIDE=300$'
+              printf '%s\n' "$output" >> "$evidence/$label-unsymmetric-samples.txt"
             done
             output="$(cd "$stage" && env OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
               timeout 180 ./octave-cli.com --quiet --no-history --no-init-file \
@@ -1129,6 +1145,12 @@ jobs:
               "spparms('spumoni',2); A=sparse([4,-1;-1,4]); x=mldivide(A,[1;2]); spparms('spumoni',0); disp(x)" 2>&1)"
             printf '%s\n' "$output" > "$evidence/$label-solver-diagnostic.txt"
             printf '%s solver diagnostic:\n%s\n' "$label" "$output"
+            output="$(cd "$stage" && env OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+              timeout 180 ./octave-cli.com --quiet --no-history --no-init-file \
+              --no-site-file --no-init-path --eval \
+              "spparms('spumoni',4); A=sparse([5,-1,-2,0;0,5,-1,0;0,-2,5,-1;-1,0,0,5]); b=ones(4,1); x=mldivide(A,b); spparms('spumoni',0); printf('UNSYMMETRIC_DIAGNOSTIC_RESIDUAL=%.3e\\n',norm(A*x-b,Inf))" 2>&1)"
+            printf '%s\n' "$output" > "$evidence/$label-unsymmetric-diagnostic.txt"
+            printf '%s unsymmetric diagnostic:\n%s\n' "$label" "$output"
           }
 
           run_native() {
@@ -1137,6 +1159,7 @@ jobs:
             rm -rf "$stage"
             mkdir -p "$stage"
             cp test/cosmopolitan_viability_probe.m "$stage/"
+            cp test/cosmopolitan_unsymmetric_sparse_probe.m "$stage/"
             for sample in 1 2 3; do
               output="$(cd "$stage" && timeout 180 octave --quiet --no-history \
                 --no-init-file --no-site-file cosmopolitan_viability_probe.m 2>&1)"
@@ -1144,16 +1167,28 @@ jobs:
               printf '%s\n' "$output" \
                 | grep -Eq '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
               printf '%s\n' "$output" >> "$evidence/native-samples.txt"
+              output="$(cd "$stage" && timeout 180 octave --quiet --no-history \
+                --no-init-file --no-site-file cosmopolitan_unsymmetric_sparse_probe.m 2>&1)"
+              printf '%s\n' "$output" | tee -a "$evidence/native-unsymmetric-run.txt"
+              printf '%s\n' "$output" \
+                | grep -Eq '^COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=[0-9]+ SIDE=300$'
+              printf '%s\n' "$output" >> "$evidence/native-unsymmetric-samples.txt"
             done
             output="$(cd "$stage" && timeout 180 octave --quiet --no-history \
               --no-init-file --no-site-file --eval \
               "spparms('spumoni',2); A=sparse([4,-1;-1,4]); x=mldivide(A,[1;2]); spparms('spumoni',0); disp(x)" 2>&1)"
             printf '%s\n' "$output" > "$evidence/native-solver-diagnostic.txt"
             printf 'native solver diagnostic:\n%s\n' "$output"
+            output="$(cd "$stage" && timeout 180 octave --quiet --no-history \
+              --no-init-file --no-site-file --eval \
+              "spparms('spumoni',4); A=sparse([5,-1,-2,0;0,5,-1,0;0,-2,5,-1;-1,0,0,5]); b=ones(4,1); x=mldivide(A,b); spparms('spumoni',0); printf('UNSYMMETRIC_DIAGNOSTIC_RESIDUAL=%.3e\\n',norm(A*x-b,Inf))" 2>&1)"
+            printf '%s\n' "$output" > "$evidence/native-unsymmetric-diagnostic.txt"
+            printf 'native unsymmetric diagnostic:\n%s\n' "$output"
           }
 
           run_cosmo baseline "$RUNNER_TEMP/sparse-benchmark-baseline"
-          run_cosmo cholmod "$RUNNER_TEMP/sparse-benchmark-cholmod"
+          run_cosmo cholmod_off "$RUNNER_TEMP/sparse-benchmark-cholmod-off"
+          run_cosmo cholmod_on "$RUNNER_TEMP/sparse-benchmark-cholmod-on"
           run_native
 
           python3 - "$evidence" <<'PY' | tee "$evidence/summary.txt"
@@ -1163,21 +1198,28 @@ jobs:
           import sys
 
           evidence = pathlib.Path(sys.argv[1])
-          pattern = re.compile(r"SPARSE_SECONDS=([0-9.]+) RESIDUAL=([^ ]+)")
-          for label in ("baseline", "cholmod", "native"):
-              samples = []
-              residuals = []
-              for line in (evidence / f"{label}-samples.txt").read_text().splitlines():
-                  match = pattern.search(line)
-                  if match:
-                      samples.append(float(match.group(1)))
-                      residuals.append(match.group(2))
-              print(
-                  f"{label}: samples={','.join(f'{v:.6f}' for v in samples)} "
-                  f"median={statistics.median(samples):.6f} "
-                  f"min={min(samples):.6f} max={max(samples):.6f} "
-                  f"residuals={','.join(residuals)}"
-              )
+          symmetric_pattern = re.compile(r"SPARSE_SECONDS=([0-9.]+) RESIDUAL=([^ ]+)")
+          unsymmetric_pattern = re.compile(
+              r"COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=([0-9.]+) RESIDUAL=([^ ]+)"
+          )
+          for label in ("baseline", "cholmod_off", "cholmod_on", "native"):
+              for kind, prefix, pattern in (
+                  ("symmetric", "", symmetric_pattern),
+                  ("unsymmetric", "-unsymmetric", unsymmetric_pattern),
+              ):
+                  samples = []
+                  residuals = []
+                  for line in (evidence / f"{label}{prefix}-samples.txt").read_text().splitlines():
+                      match = pattern.search(line)
+                      if match:
+                          samples.append(float(match.group(1)))
+                          residuals.append(match.group(2))
+                  print(
+                      f"{kind} {label}: samples={','.join(f'{v:.6f}' for v in samples)} "
+                      f"median={statistics.median(samples):.6f} "
+                      f"min={min(samples):.6f} max={max(samples):.6f} "
+                      f"residuals={','.join(residuals)}"
+                  )
           PY
 
       - name: Upload sparse solver benchmark evidence

@@ -80,7 +80,7 @@ cmake_args=(
   -DBUILD_SHARED_LIBS=OFF
   -DBUILD_STATIC_LIBS=ON
   "-DSUITESPARSE_ENABLE_PROJECTS=umfpack;cholmod"
-  -DUMFPACK_USE_CHOLMOD=OFF
+  -DUMFPACK_USE_CHOLMOD=ON
   -DSUITESPARSE_USE_FORTRAN=OFF
   -DSUITESPARSE_USE_CUDA=OFF
   -DSUITESPARSE_USE_OPENMP=OFF
@@ -145,7 +145,9 @@ ape_executable="$output_dir/umfpack-probe.com"
   -I"$source_dir/SuiteSparse_config" \
   "$script_dir/umfpack_probe.c" \
   -Wl,--start-group \
-  "$umfpack_library" "$amd_library" "$config_library" "$openblas_library" \
+  "$umfpack_library" "$cholmod_library" "$camd_library" \
+  "$ccolamd_library" "$colamd_library" "$amd_library" \
+  "$config_library" "$openblas_library" \
   -Wl,--end-group -lm \
   -o "$linked_executable"
 cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
@@ -192,6 +194,7 @@ sha256sum "$cholmod_ape_executable" > "$output_dir/cholmod-probe.com.sha256"
   printf 'source_sha256=%s\n' "$dependency_sha256"
   printf 'source_url=%s\n' "$dependency_url"
   printf 'openblas_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
+  printf 'umfpack_use_cholmod=ON\n'
   printf 'suitesparse_config_sha256=%s\n' "$(sha256sum "$config_library" | awk '{print $1}')"
   printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"
   printf 'camd_sha256=%s\n' "$(sha256sum "$camd_library" | awk '{print $1}')"
