@@ -657,9 +657,12 @@ jobs:
           arm_elf="$arm_root/out/octave-cli-linked.elf"
           apelink="$arm_root/cosmocc/bin/apelink"
 
-          test -f "$x86_elf"
-          test -f "$arm_elf"
-          test -x "$apelink"
+          test -f "$x86_elf" || { echo "missing x86-64 linked ELF: $x86_elf" >&2; exit 1; }
+          test -f "$arm_elf" || { echo "missing AArch64 linked ELF: $arm_elf" >&2; exit 1; }
+          test -f "$apelink" || { echo "missing apelink: $apelink" >&2; exit 1; }
+          chmod +x "$apelink" \
+            "$arm_root/cosmocc/bin/ape-x86_64.elf" \
+            "$arm_root/cosmocc/bin/ape-aarch64.elf"
 
           fat_dir="$RUNNER_TEMP/cosmopolitan-fat-ape"
           mkdir -p "$fat_dir/out"
