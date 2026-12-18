@@ -25,16 +25,34 @@ on:
     paths:
       - .github/workflows/build-windows-runtime.yml
       - setup-windows/**
-      - test/**
+      - test/octave_runtime_contract.m
+      - test/fixtures/octave_runtime_mex_probe.c
       - util/build_octave_runtime.ps1
       - util/verify_octave_runtime.ps1
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
   pull_request:
     paths:
       - .github/workflows/build-windows-runtime.yml
       - setup-windows/**
-      - test/**
+      - test/octave_runtime_contract.m
+      - test/fixtures/octave_runtime_mex_probe.c
       - util/build_octave_runtime.ps1
       - util/verify_octave_runtime.ps1
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
 
 permissions:
   contents: read

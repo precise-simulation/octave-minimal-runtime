@@ -42,7 +42,15 @@ on:
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
       - setup-linux/**
-      - test/**
+      - test/octave_runtime_contract.m
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
   pull_request:
     paths:
       - .github/workflows/build-linux-runtime.yml
@@ -53,7 +61,15 @@ on:
       - util/qualify_qt_graphics.m
       - util/qualify_linux_runtime.sh
       - setup-linux/**
-      - test/**
+      - test/octave_runtime_contract.m
+      - '!**/*.adoc'
+      - '!**/*.markdown'
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.txt'
+      - '!doc/**'
+      - '!docs/**'
 
 permissions:
   contents: read
