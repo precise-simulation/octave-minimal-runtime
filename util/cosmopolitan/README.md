@@ -58,12 +58,13 @@ and affinity code, and makes the unused Linux NUMA placement helpers no-ops via
 helpers; all library and probe objects are still compiled with Cosmopolitan.
 
 `build_suitesparse_probe.sh` reuses that exact Cosmopolitan OpenBLAS archive and
-builds SuiteSparse 7.14.1 with only the dependency chain needed by UMFPACK:
-`SuiteSparse_config`, AMD, and UMFPACK. Shared libraries, CHOLMOD, Fortran,
-OpenMP, CUDA, Python, and SuiteSparse demos are disabled. A 2-by-2 sparse solve
-is then linked entirely from those static libraries and OpenBLAS into
-`umfpack-probe.com`; the probe must recover `[0.4; 0.6]` from the same matrix
-used by the LAPACK check.
+builds SuiteSparse 7.14.1 with the static dependency chain needed by Octave's
+sparse solvers: `SuiteSparse_config`, AMD, CAMD, COLAMD, CCOLAMD, UMFPACK, and
+CHOLMOD. Shared libraries, Fortran, OpenMP, CUDA, Python, and SuiteSparse demos
+are disabled; `UMFPACK_USE_CHOLMOD` remains off for the CHOLMOD isolation test.
+Two 2-by-2 sparse solves are linked entirely from those static libraries and
+OpenBLAS: `umfpack-probe.com` and `cholmod-probe.com`. Each must recover
+`[0.4; 0.6]` from the same matrix used by the LAPACK check.
 
 `build_f2c_probe.sh` validates the Fortran strategy required by the static
 Octave core. It pins Netlib's host `f2c` translator source and `libf2c` runtime,
@@ -98,7 +99,7 @@ probe links the archive with the already-qualified OpenBLAS/LAPACK and
 
 `build_octave_core_probe.sh` is the first Milestone 2 build. The hosted workflow
 first qualifies OpenBLAS/C-LAPACK, f2c, and ARPACK independently, then publishes
-the exact static libraries, the qualified SuiteSparse_config/AMD/UMFPACK payload,
+the exact static libraries, the qualified SuiteSparse_config/AMD/CAMD/COLAMD/CCOLAMD/UMFPACK/CHOLMOD payload,
 host translator/driver, target `libf2c.a`, and `f2c.h` as artifacts. The Octave
 job consumes those build products instead of rebuilding them, bootstraps only the
 pinned Cosmopolitan compiler, builds repository-pinned PCRE2 10.49 and zlib as
@@ -195,8 +196,8 @@ When qrupdate is disabled, that conditional probe is skipped even though the
 generated SuiteSparse test programs still contain C++ `namespace` syntax; they
 would otherwise be compiled as `conftest.c` with the C driver and reported as
 missing libraries. The PoC restores the C++ configure language unconditionally
-before SuiteSparse and verifies SuiteSparse_config, AMD, and UMFPACK explicitly
-before starting the long core compile.
+before SuiteSparse and verifies SuiteSparse_config, AMD, CAMD, COLAMD, CCOLAMD,
+UMFPACK, and CHOLMOD explicitly before starting the long core compile.
 
 The repository-pinned RapidJSON 1.1.0 headers need one compiler-compatibility
 adjustment for the current Cosmopolitan GCC. `GenericStringRef` has immutable
@@ -392,6 +393,14 @@ five-process Windows samples put the Cosmopolitan sparse solve at roughly
 startup remained faster than native Octave in both samples. This is a go for the
 ARPACK/generalized-eigen feasibility experiment, not a production-performance
 qualification; sparse performance remains a tracked optimization risk.
+
+The sparse-solver investigation in `investigate/cosmopolitan-sparse-solver-tuning`
+found that the UMFPACK-only build lacked CHOLMOD, so Octave warned that CHOLMOD
+was unavailable and fell back to UMFPACK for the symmetric positive-definite
+Poisson solve. Enabling CHOLMOD changed the workflow run `50296854793` benchmark
+median from `0.2691 s` (UMFPACK-only) to `0.1067 s`, compared with `0.1612 s`
+native Octave, with residuals below `1e-8`. The `UMFPACK_USE_CHOLMOD=OFF` setting
+remains a secondary ordering-only difference from SuiteSparse defaults.
 
 The ARPACK/generalized-eigen checkpoint is qualified by workflow run
 `49109447117`. Its 41,578,496-byte (39.652 MiB) APE has SHA-256
