@@ -387,12 +387,13 @@ same 41,132,032-byte (39.227 MiB) APE with SHA-256
 passed `octave_runtime_contract()` on all three hosts,
 including captured and uncaptured Windows process execution and exact propagation
 of helper exit code 7. The reusable `test/cosmopolitan_viability_probe.m` builds
-a 90,000-unknown, 448,800-nonzero five-point sparse Poisson system. Two
-five-process Windows samples put the Cosmopolitan sparse solve at roughly
-2.3-2.8x the native Octave solve time while retaining residuals below `1e-8`;
-startup remained faster than native Octave in both samples. This is a go for the
-ARPACK/generalized-eigen feasibility experiment, not a production-performance
-qualification; sparse performance remains a tracked optimization risk.
+a 90,000-unknown, 448,800-nonzero five-point sparse Poisson system. This
+checkpoint predates CHOLMOD support: two five-process Windows samples put the
+Cosmopolitan sparse solve at roughly 2.3-2.8x the native Octave solve time while
+retaining residuals below `1e-8`, and startup remained faster than native Octave
+in both samples. Later CHOLMOD-enabled results below supersede that performance
+gap. This is a go for the ARPACK/generalized-eigen feasibility experiment, not a
+production-performance qualification.
 
 The sparse-solver investigation found that the UMFPACK-only build lacked
 CHOLMOD, so Octave warned that CHOLMOD was unavailable and fell back to UMFPACK
@@ -415,6 +416,19 @@ the compile-time banner changes from `compiled without CHOLMOD's ordering
 options` to `compiled with CHOLMOD ordering options`. Octave does not set a
 non-default UMFPACK ordering, so enabling the CHOLMOD ordering interface has no
 effect on its default unsymmetric ordering path.
+
+A Windows confirmatory benchmark in workflow run `50729751881` ran the exact
+CHOLMOD-enabled `UMFPACK_USE_CHOLMOD=ON` core APE from workflow run `50301938284`
+(SHA-256 `1c33e655f1859f5ccddb7d81d9a4ffdab3a67f2b2749f04aaeda683f7a605ca3`)
+on a `windows-2025` runner beside the packaged native Windows Octave 11.3.0
+runtime from run `49524550845`. Five interleaved samples per probe gave
+symmetric Poisson medians of `0.140 s` (Cosmopolitan) and `0.138 s` (native),
+and unsymmetric medians of `0.856 s` and `0.781 s`, with residuals within the
+probes' `1e-8` gate. The earlier 2.3-2.8x Windows gap came from the pre-CHOLMOD
+APE falling back to UMFPACK for the symmetric solve; with CHOLMOD linked,
+Windows sparse solves are comparable to native Octave (the unsymmetric solve is
+about 10% slower, consistent with OpenBLAS versus the native package's Intel
+MKL BLAS).
 
 The ARPACK/generalized-eigen checkpoint is qualified by workflow run
 `49109447117`. Its 41,578,496-byte (39.652 MiB) APE has SHA-256

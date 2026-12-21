@@ -31,6 +31,8 @@ on:
       - test/cosmopolitan_companion_transport.m
       - test/cosmopolitan_native_tk_companion.tcl
       - test/cosmopolitan_native_tk_integration.m
+      - test/cosmopolitan_unsymmetric_sparse_probe.m
+      - test/cosmopolitan_viability_probe.m
       - test/octave_runtime_contract.m
       - util/build_octave_runtime_linux.sh
       - util/manylinux-deps.lock
@@ -42,6 +44,8 @@ on:
       - test/cosmopolitan_companion_transport.m
       - test/cosmopolitan_native_tk_companion.tcl
       - test/cosmopolitan_native_tk_integration.m
+      - test/cosmopolitan_unsymmetric_sparse_probe.m
+      - test/cosmopolitan_viability_probe.m
       - test/octave_runtime_contract.m
       - util/build_octave_runtime_linux.sh
       - util/manylinux-deps.lock
@@ -1063,6 +1067,9 @@ jobs:
             runner: macos-15-intel
 
     steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
       - name: Download Linux-built Octave core APE
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
         uses: actions/download-artifact@v8
@@ -1183,6 +1190,8 @@ jobs:
           fi
 
           chmod +x "$ape"
+          cp "$GITHUB_WORKSPACE/test/cosmopolitan_viability_probe.m" "$out/"
+          cp "$GITHUB_WORKSPACE/test/cosmopolitan_unsymmetric_sparse_probe.m" "$out/"
           export OCTAVE_HOME=
           export OCTAVE_EXEC_HOME=
           export OCTAVE_PATH=
@@ -1216,6 +1225,24 @@ jobs:
             fi
             if ! printf '%s\n' "$output" | grep -Fqx "$expected_line"; then
               echo "Unexpected $label output: $output" >&2
+              exit 1
+            fi
+          }
+
+          run_sparse_probe() {
+            local label="$1"
+            local script="$2"
+            local pattern="$3"
+            local output
+            local status
+            set +e
+            output="$("$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path "$script" 2>&1)"
+            status=$?
+            set -e
+            printf '%s\n' "$output"
+            if [[ "$status" -ne 0 ]] \
+                || ! printf '%s\n' "$output" | tr -d '\r' | grep -Eq "$pattern"; then
+              echo "Unexpected $label output (status $status): $output" >&2
               exit 1
             fi
           }
@@ -1341,6 +1368,12 @@ jobs:
             run_probe "Octave static DLD" "OCTAVE_STATIC_DLD:gzip=pass" \
               --quiet --no-history --no-init-file --no-site-file --no-init-path \
               octave-static-dld-probe.m
+            run_sparse_probe "Cosmopolitan symmetric sparse probe" \
+              cosmopolitan_viability_probe.m \
+              '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
+            run_sparse_probe "Cosmopolitan unsymmetric sparse probe" \
+              cosmopolitan_unsymmetric_sparse_probe.m \
+              '^COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=358801 SIDE=300$'
           )
 
           target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
@@ -1525,8 +1558,12 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      contents: read
 
     steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
       - name: Download Linux-built Octave core APE
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_octave_core_run_id == '' }}
         uses: actions/download-artifact@v8
@@ -1632,6 +1669,8 @@ jobs:
           $env:OCTAVE_HOME = ''
           $env:OCTAVE_EXEC_HOME = ''
           $env:OCTAVE_PATH = ''
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_viability_probe.m') -Destination $out
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_unsymmetric_sparse_probe.m') -Destination $out
 
           $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp(1+1)' 2>&1)
           $outputStatus = $LASTEXITCODE
@@ -1821,5 +1860,26 @@ jobs:
           $staticDldOutput | ForEach-Object { Write-Host $_ }
           if ($staticDldStatus -ne 0 -or -not ($staticDldOutput | Where-Object { ([string] $_).Trim() -eq 'OCTAVE_STATIC_DLD:gzip=pass' })) {
             throw "Unexpected static DLD probe result (status $staticDldStatus): $($staticDldOutput -join ' | ')"
+          }
+
+          $sparseProbes = @(
+            @{
+              Name = 'symmetric sparse'
+              Script = 'cosmopolitan_viability_probe.m'
+              Pattern = '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
+            },
+            @{
+              Name = 'unsymmetric sparse'
+              Script = 'cosmopolitan_unsymmetric_sparse_probe.m'
+              Pattern = '^COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=358801 SIDE=300$'
+            }
+          )
+          foreach ($sparseProbe in $sparseProbes) {
+            $sparseOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path $sparseProbe.Script 2>&1)
+            $sparseStatus = $LASTEXITCODE
+            $sparseOutput | ForEach-Object { Write-Host $_ }
+            if ($sparseStatus -ne 0 -or -not ($sparseOutput | Where-Object { ([string] $_).Trim() -match $sparseProbe.Pattern })) {
+              throw "Unexpected $($sparseProbe.Name) probe result (status $sparseStatus): $($sparseOutput -join ' | ')"
+            }
           }
           Write-Host "WINDOWS_COSMOPOLITAN_OCTAVE_CORE=pass sha256=$actual"
