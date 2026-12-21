@@ -516,3 +516,19 @@ This repository builds and publishes standalone GNU Octave runtime artifacts.
 Application source code, application-specific Python runtimes, proprietary
 helpers, and product installers are not inputs to this build and are not
 included in its release artifacts.
+
+## Experimental browser WebAssembly investigation
+
+The `feature/wasm-core` branch contains an experimental WASM feature profile,
+a pinned patched-Flang build script, and CI qualification workflows. It does
+**not** yet build or publish an Octave WASM runtime. The immediate gate is a
+wasm32-compatible Fortran compiler/runtime; upstream Flang WASM reports an
+unresolved INTEGER(8)/I/O ABI issue that is explicitly covered by our smoke
+tests. BLAS/LAPACK and PCRE2 must then be built for wasm32 with a consistent
+32-bit integer ABI. The native Linux build's GFortran and ELF assumptions
+cannot be reused as-is.
+
+See [the WASM investigation plan](plans/in-progress/wasm-runtime.md),
+[the feature profile](profiles/wasm-core.json),
+[the pinned Flang build script](util/build_flang_wasm.sh), and the
+[Flang build workflow](.github/workflows/build-flang-wasm.yml).

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Runtime compatibility gate for features known to exercise wasm32 descriptors
+# and 64-bit Fortran runtime ABI entry points.
+set -euo pipefail
+
+: "${FLANG:?set FLANG to the patched Flang compiler}"
+: "${FLANG_WASM_RUNTIME:?set FLANG_WASM_RUNTIME to libFortranRuntime.a}"
+command -v emcc >/dev/null 2>&1 || { echo "emcc not found" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "node not found" >&2; exit 1; }
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+"$FLANG" --target=wasm32-unknown-emscripten -O2 \
+  -c "$root/test/flang_wasm_runtime_smoke.f90" -o "$tmp/smoke.o"
+emcc "$tmp/smoke.o" "$FLANG_WASM_RUNTIME" \
+  -sEXIT_RUNTIME=1 -sNODERAWFS=1 -O2 -o "$tmp/smoke.js"
+node "$tmp/smoke.js" | tee "$tmp/output.txt"
+
+grep -q 'sum= *15' "$tmp/output.txt"
+grep -q 'pointer= *7, *9' "$tmp/output.txt"
+grep -q 'integer8= *42' "$tmp/output.txt"
+grep -q 'inquire= *F' "$tmp/output.txt"
+echo 'FLANG_WASM_RUNTIME_SMOKE=pass'

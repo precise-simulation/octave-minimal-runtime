@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "name": "wasm-core",
+  "octave_version": "11.3.0",
+  "target": "wasm32-unknown-emscripten",
+  "execution": "browser-worker",
+  "status": "experimental-profile-only",
+  "required_capabilities": [
+    "interpreter",
+    "core-language",
+    "dense-linear-algebra",
+    "sparse-linear-algebra",
+    "fft",
+    "mat-v5-io"
+  ],
+  "deferred_capabilities": [
+    "graphics",
+    "java",
+    "native-mex",
+    "audio",
+    "networking",
+    "package-manager",
+    "hdf5-mat-v7.3-io"
+  ],
+  "startup": {
+    "load_optional_packages": false,
+    "load_graphics": false,
+    "load_java": false,
+    "load_gui": false,
+    "preload_documentation": false
+  },
+  "numerical_backend": {
+    "blas": "unselected",
+    "lapack": "unselected",
+    "fft": "unselected",
+    "selection_gate": "must be validated for wasm32 before full Octave configure",
+    "blas_candidate": "OpenBLAS WASM128_GENERIC (after Fortran ABI and symbol-surface validation)",
+    "blas_fallback": "Netlib reference BLAS",
+    "lapack_candidate": "Netlib LAPACK with qualified Flang or f2c",
+    "simd_policy": "wasm-simd128; relaxed SIMD disabled for baseline browser compatibility"
+  },
+  "required_build_dependencies": [
+    "blas",
+    "lapack",
+    "pcre2",
+    "zlib",
+    "suitesparse",
+    "rapidjson"
+  ],
+  "optional_build_dependencies": [
+    "fftw3",
+    "hdf5"
+  ],
+  "dependency_notes": {
+    "blas_lapack": "Required numerical ABI; use 32-bit BLAS integers for the wasm32 core.",
+    "suitesparse": "Required for sparse matrix factorization and sparse backslash.",
+    "zlib": "Required for compressed MATLAB v5 MAT-file support.",
+    "rapidjson": "Required for jsonencode/jsondecode.",
+    "hdf5": "Deferred to optional MAT v7.3/HDF5 file support.",
+    "fftw3": "Optional but strongly recommended for FFT performance."
+  },
+  "octave_source": {
+    "version": "11.3.0",
+    "archive": "octave-11.3.0.tar.xz",
+    "url": "https://ftpmirror.gnu.org/octave/octave-11.3.0.tar.xz",
+    "sha256": "2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1"
+  }
+}
