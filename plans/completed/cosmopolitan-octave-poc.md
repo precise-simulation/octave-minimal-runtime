@@ -260,9 +260,12 @@ Windows, Intel macOS, and Apple Silicon.
 
 ## Known risks
 
-Sparse performance under Cosmopolitan remains slower than native Octave in the
-recorded Windows viability samples. The current work treats that as an
-optimization risk rather than a functional blocker.
+Sparse performance under Cosmopolitan improved after enabling CHOLMOD: Linux
+benchmarks in workflow runs `50296854793` and `50307672517` measured symmetric
+Poisson solves faster than native Octave. The earlier recorded Windows viability
+samples remained roughly 2.3-2.8x slower than native Octave, so Windows sparse
+performance remains a tracked optimization risk rather than a functional
+blocker.
 
 The source adaptation is deliberately narrow and tied to the pinned Octave and
 third-party versions. Every scripted rewrite must assert the exact expected

@@ -79,8 +79,8 @@ cmake_args=(
   -DCMAKE_POSITION_INDEPENDENT_CODE=OFF
   -DBUILD_SHARED_LIBS=OFF
   -DBUILD_STATIC_LIBS=ON
-  -DSUITESPARSE_ENABLE_PROJECTS=umfpack
-  -DUMFPACK_USE_CHOLMOD=OFF
+  "-DSUITESPARSE_ENABLE_PROJECTS=umfpack;cholmod"
+  -DUMFPACK_USE_CHOLMOD=ON
   -DSUITESPARSE_USE_FORTRAN=OFF
   -DSUITESPARSE_USE_CUDA=OFF
   -DSUITESPARSE_USE_OPENMP=OFF
@@ -92,15 +92,23 @@ cmake_args=(
   -DBLA_VENDOR=OpenBLAS
   "-DBLAS_LIBRARIES=$openblas_library"
   "-DBLAS_INCLUDE_DIRS=$work_dir/openblas-source"
+  "-DLAPACK_LIBRARIES=$openblas_library"
+  "-DLAPACK_INCLUDE_DIRS=$work_dir/openblas-source"
 )
 
 cmake "${cmake_args[@]}" | tee "$evidence_dir/suitesparse-configure.txt"
-cmake --build "$build_dir" --target UMFPACK_static --parallel | tee "$evidence_dir/suitesparse-build.txt"
+cmake --build "$build_dir" --target UMFPACK_static CHOLMOD_static --parallel \
+  | tee "$evidence_dir/suitesparse-build.txt"
 
 umfpack_library="$(find "$build_dir" -type f -name 'libumfpack.a' -print -quit)"
+cholmod_library="$(find "$build_dir" -type f -name 'libcholmod.a' -print -quit)"
 amd_library="$(find "$build_dir" -type f -name 'libamd.a' -print -quit)"
+camd_library="$(find "$build_dir" -type f -name 'libcamd.a' -print -quit)"
+colamd_library="$(find "$build_dir" -type f -name 'libcolamd.a' -print -quit)"
+ccolamd_library="$(find "$build_dir" -type f -name 'libccolamd.a' -print -quit)"
 config_library="$(find "$build_dir" -type f -name 'libsuitesparseconfig.a' -print -quit)"
-for required_library in "$umfpack_library" "$amd_library" "$config_library"; do
+for required_library in "$umfpack_library" "$cholmod_library" "$amd_library" \
+    "$camd_library" "$colamd_library" "$ccolamd_library" "$config_library"; do
   if [[ -z "$required_library" || ! -f "$required_library" ]]; then
     echo "expected SuiteSparse static library is missing: ${required_library:-<unset>}" >&2
     exit 1
@@ -108,10 +116,18 @@ for required_library in "$umfpack_library" "$amd_library" "$config_library"; do
 done
 
 cp "$umfpack_library" "$integration_lib_dir/libumfpack.a"
+cp "$cholmod_library" "$integration_lib_dir/libcholmod.a"
 cp "$amd_library" "$integration_lib_dir/libamd.a"
+cp "$camd_library" "$integration_lib_dir/libcamd.a"
+cp "$colamd_library" "$integration_lib_dir/libcolamd.a"
+cp "$ccolamd_library" "$integration_lib_dir/libccolamd.a"
 cp "$config_library" "$integration_lib_dir/libsuitesparseconfig.a"
 cp "$source_dir/UMFPACK/Include/"*.h "$integration_include_dir/"
+cp "$source_dir/CHOLMOD/Include/"*.h "$integration_include_dir/"
 cp "$source_dir/AMD/Include/"*.h "$integration_include_dir/"
+cp "$source_dir/CAMD/Include/"*.h "$integration_include_dir/"
+cp "$source_dir/COLAMD/Include/"*.h "$integration_include_dir/"
+cp "$source_dir/CCOLAMD/Include/"*.h "$integration_include_dir/"
 cp "$source_dir/SuiteSparse_config/"*.h "$integration_include_dir/"
 (
   cd "$integration_dir"
@@ -129,7 +145,9 @@ ape_executable="$output_dir/umfpack-probe.com"
   -I"$source_dir/SuiteSparse_config" \
   "$script_dir/umfpack_probe.c" \
   -Wl,--start-group \
-  "$umfpack_library" "$amd_library" "$config_library" "$openblas_library" \
+  "$umfpack_library" "$cholmod_library" "$camd_library" \
+  "$ccolamd_library" "$colamd_library" "$amd_library" \
+  "$config_library" "$openblas_library" \
   -Wl,--end-group -lm \
   -o "$linked_executable"
 cosmo_emit_image "$objcopy" "$linked_executable" "$ape_executable"
@@ -143,6 +161,32 @@ fi
 
 sha256sum "$ape_executable" > "$output_dir/umfpack-probe.com.sha256"
 
+cholmod_linked_executable="$work_dir/cholmod-probe.dbg"
+cholmod_ape_executable="$output_dir/cholmod-probe.com"
+"$compiler" -Os -mtiny \
+  -I"$source_dir/CHOLMOD/Include" \
+  -I"$source_dir/AMD/Include" \
+  -I"$source_dir/CAMD/Include" \
+  -I"$source_dir/COLAMD/Include" \
+  -I"$source_dir/CCOLAMD/Include" \
+  -I"$source_dir/SuiteSparse_config" \
+  "$script_dir/cholmod_probe.c" \
+  -Wl,--start-group \
+  "$cholmod_library" "$camd_library" "$ccolamd_library" \
+  "$colamd_library" "$amd_library" "$config_library" "$openblas_library" \
+  -Wl,--end-group -lm \
+  -o "$cholmod_linked_executable"
+cosmo_emit_image "$objcopy" "$cholmod_linked_executable" "$cholmod_ape_executable"
+
+cholmod_output="$(cosmo_run_ape "$toolchain_dir" "$cholmod_ape_executable")"
+printf '%s\n' "$cholmod_output"
+if [[ "$cholmod_output" != "COSMOPOLITAN_CHOLMOD=pass" ]]; then
+  echo "unexpected CHOLMOD probe output: $cholmod_output" >&2
+  exit 1
+fi
+
+sha256sum "$cholmod_ape_executable" > "$output_dir/cholmod-probe.com.sha256"
+
 {
   printf 'name=%s\n' "$dependency_name"
   printf 'version=%s\n' "$dependency_version"
@@ -150,19 +194,28 @@ sha256sum "$ape_executable" > "$output_dir/umfpack-probe.com.sha256"
   printf 'source_sha256=%s\n' "$dependency_sha256"
   printf 'source_url=%s\n' "$dependency_url"
   printf 'openblas_sha256=%s\n' "$(sha256sum "$openblas_library" | awk '{print $1}')"
+  printf 'umfpack_use_cholmod=ON\n'
   printf 'suitesparse_config_sha256=%s\n' "$(sha256sum "$config_library" | awk '{print $1}')"
   printf 'amd_sha256=%s\n' "$(sha256sum "$amd_library" | awk '{print $1}')"
+  printf 'camd_sha256=%s\n' "$(sha256sum "$camd_library" | awk '{print $1}')"
+  printf 'colamd_sha256=%s\n' "$(sha256sum "$colamd_library" | awk '{print $1}')"
+  printf 'ccolamd_sha256=%s\n' "$(sha256sum "$ccolamd_library" | awk '{print $1}')"
+  printf 'cholmod_sha256=%s\n' "$(sha256sum "$cholmod_library" | awk '{print $1}')"
   printf 'umfpack_sha256=%s\n' "$(sha256sum "$umfpack_library" | awk '{print $1}')"
   printf 'integration_sha256s=%s\n' "$(sha256sum "$integration_dir/SHA256SUMS" | awk '{print $1}')"
-  printf 'probe_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
+  printf 'umfpack_probe_sha256=%s\n' "$(sha256sum "$ape_executable" | awk '{print $1}')"
+  printf 'cholmod_probe_sha256=%s\n' "$(sha256sum "$cholmod_ape_executable" | awk '{print $1}')"
   printf 'compiler=%s\n' "$($compiler --version | sed -n '1p')"
   printf 'cmake=%s\n' "$(cmake --version | sed -n '1p')"
 } > "$evidence_dir/suitesparse-probe.txt"
 
 printf '%s\n' "${cmake_args[@]}" > "$evidence_dir/suitesparse-cmake-args.txt"
-file "$config_library" "$amd_library" "$umfpack_library" "$ape_executable" \
+file "$config_library" "$amd_library" "$camd_library" "$colamd_library" \
+  "$ccolamd_library" "$cholmod_library" "$umfpack_library" \
+  "$ape_executable" "$cholmod_ape_executable" \
   > "$evidence_dir/suitesparse-file.txt"
 printf '%s\n' "$linux_output" > "$evidence_dir/suitesparse-linux-run.txt"
+printf '%s\n' "$cholmod_output" > "$evidence_dir/suitesparse-cholmod-linux-run.txt"
 
 cat "$evidence_dir/suitesparse-probe.txt"
 cat "$evidence_dir/suitesparse-file.txt"
