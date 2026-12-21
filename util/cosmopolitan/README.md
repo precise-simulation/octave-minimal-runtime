@@ -394,12 +394,13 @@ startup remained faster than native Octave in both samples. This is a go for the
 ARPACK/generalized-eigen feasibility experiment, not a production-performance
 qualification; sparse performance remains a tracked optimization risk.
 
-The sparse-solver investigation in `investigate/cosmopolitan-sparse-solver-tuning`
-found that the UMFPACK-only build lacked CHOLMOD, so Octave warned that CHOLMOD
-was unavailable and fell back to UMFPACK for the symmetric positive-definite
-Poisson solve. Enabling CHOLMOD changed the workflow run `50296854793` benchmark
-median from `0.2691 s` (UMFPACK-only) to `0.1067 s`, compared with `0.1612 s`
-native Octave, with residuals below `1e-8`.
+The sparse-solver investigation found that the UMFPACK-only build lacked
+CHOLMOD, so Octave warned that CHOLMOD was unavailable and fell back to UMFPACK
+for the symmetric positive-definite Poisson solve. Enabling CHOLMOD changed the
+workflow run `50296854793` benchmark median from `0.2691 s` (UMFPACK-only) to
+`0.1067 s`, compared with `0.1612 s` native Octave, with residuals below `1e-8`.
+The reusable `test/cosmopolitan_unsymmetric_sparse_probe.m` covers the
+unsymmetric 90,000-unknown comparison path.
 
 Rebuilding with `UMFPACK_USE_CHOLMOD=ON` in workflow run `50301938284` and
 rerunning the sparse benchmark in run `50307672517` showed no material timing
