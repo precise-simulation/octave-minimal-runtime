@@ -237,12 +237,15 @@ Windows, Intel macOS, and Apple Silicon.
 | Gate | Linux x86-64 | Windows x86-64 | macOS x86-64 | Linux AArch64 | macOS AArch64 |
 | --- | --- | --- | --- | --- | --- |
 | Hello-world APE | required | required | observed | pass | pass |
-| Static Octave core | required | required | required | later | later |
-| Standalone runtime contract | required | required | required | later | later |
-| Numerical/optional dependency parity | required | required | required | later | later |
-| Persistent companion transport | required | required | required | later | later |
+| Static Octave core | required | required | required | pass | pass |
+| Standalone runtime contract | required | required | required | pass | pass |
+| Numerical/optional dependency parity | required | required | required | pass | pass |
+| Persistent companion transport | required | required | required | pass | later |
 | Native Tcl/Tk companion | required | not required for M9 closure | required | later | later |
-| Fat APE qualification | required | required | optional | required | required |
+| Fat APE qualification | required | required | optional | not separately gated | pass |
+
+The sparse Poisson probes are gated on the Linux, Windows, Intel macOS,
+Apple Silicon, and fat-APE replay jobs.
 
 ## Repository boundary and acceptance rules
 

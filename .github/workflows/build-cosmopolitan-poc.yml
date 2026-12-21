@@ -542,6 +542,9 @@ jobs:
       actions: read
 
     steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
       - name: Download Linux-built AArch64 Octave core
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.qualified_aarch64_octave_core_run_id == '' }}
         uses: actions/download-artifact@v8
@@ -577,6 +580,8 @@ jobs:
           test "$(awk '{print $1; exit}' "$numerical.sha256")" = "$(shasum -a 256 "$numerical" | awk '{print $1}')"
           cc -O2 -o "$loader" "$loader_source"
           chmod +x "$ape"
+          cp "$GITHUB_WORKSPACE/test/cosmopolitan_viability_probe.m" "$out/"
+          cp "$GITHUB_WORKSPACE/test/cosmopolitan_unsymmetric_sparse_probe.m" "$out/"
 
           export OCTAVE_HOME=
           export OCTAVE_EXEC_HOME=
@@ -604,6 +609,22 @@ jobs:
           printf '%s\n' "$numerical_output"
           test "$numerical_status" -eq 0
           printf '%s\n' "$numerical_output" | grep -Fqx 'COSMOPOLITAN_NUMERICAL_RUNTIME=pass'
+
+          run_sparse_probe() {
+            local script="$1"
+            local pattern="$2"
+            local output
+            local status
+            set +e
+            output="$(cd "$out" && "$loader" "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path "$script" 2>&1)"
+            status=$?
+            set -e
+            printf '%s\n' "$output"
+            test "$status" -eq 0
+            printf '%s\n' "$output" | tr -d '\r' | grep -Eq "$pattern"
+          }
+          run_sparse_probe cosmopolitan_viability_probe.m '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
+          run_sparse_probe cosmopolitan_unsymmetric_sparse_probe.m '^COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=358801 SIDE=300$'
           printf 'MACOS_AARCH64_OCTAVE_CORE=pass\n'
 
   build-fat-ape:
@@ -730,6 +751,9 @@ jobs:
       actions: read
 
     steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
       - name: Download fat Octave APE
         uses: actions/download-artifact@v8
         with:
@@ -766,7 +790,11 @@ jobs:
             "$out/octave-static-dld-probe.m" \
             "$out/cosmopolitan_companion_transport.m" \
             "$out/cosmopolitan_native_tk_companion.tcl" \
-            "$out/cosmopolitan_native_tk_integration.m"
+            "$out/cosmopolitan_native_tk_integration.m" \
+            "$out/cosmopolitan_viability_probe.m" \
+            "$out/cosmopolitan_unsymmetric_sparse_probe.m"
+          cp "$GITHUB_WORKSPACE/test/cosmopolitan_viability_probe.m" "$out/"
+          cp "$GITHUB_WORKSPACE/test/cosmopolitan_unsymmetric_sparse_probe.m" "$out/"
 
           startup_home="$RUNNER_TEMP/cosmopolitan-user-home"
           mkdir -p "$startup_home"
@@ -784,6 +812,22 @@ jobs:
           output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath("/zip"); octave_runtime_contract()' 2>&1)"
           printf '%s\n' "$output"
           printf '%s\n' "$output" | tr -d '\r' | grep -Fqx 'OCTAVE_RUNTIME_CONTRACT=pass'
+
+          run_sparse_probe() {
+            local script="$1"
+            local pattern="$2"
+            local output
+            local status
+            set +e
+            output="$(cd "$out" && "$ape" --quiet --no-history --no-init-file --no-site-file --no-init-path "$script" 2>&1)"
+            status=$?
+            set -e
+            printf '%s\n' "$output"
+            test "$status" -eq 0
+            printf '%s\n' "$output" | tr -d '\r' | grep -Eq "$pattern"
+          }
+          run_sparse_probe cosmopolitan_viability_probe.m '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
+          run_sparse_probe cosmopolitan_unsymmetric_sparse_probe.m '^COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=358801 SIDE=300$'
           target_upper="$(printf '%s' "${{ matrix.target }}" | tr '[:lower:]' '[:upper:]')"
           printf '%s_COSMOPOLITAN_FAT_APE=pass sha256=%s\n' "$target_upper" "$actual"
 
@@ -797,6 +841,9 @@ jobs:
       actions: read
 
     steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
       - name: Download fat Octave APE
         uses: actions/download-artifact@v8
         with:
@@ -830,8 +877,12 @@ jobs:
             'octave-static-dld-probe.m',
             'cosmopolitan_companion_transport.m',
             'cosmopolitan_native_tk_companion.tcl',
-            'cosmopolitan_native_tk_integration.m'
+            'cosmopolitan_native_tk_integration.m',
+            'cosmopolitan_viability_probe.m',
+            'cosmopolitan_unsymmetric_sparse_probe.m'
           ) | ForEach-Object { Remove-Item -Force -LiteralPath (Join-Path $out $_) -ErrorAction SilentlyContinue }
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_viability_probe.m') -Destination $out
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_unsymmetric_sparse_probe.m') -Destination $out
 
           $startupHome = Join-Path $env:RUNNER_TEMP 'cosmopolitan-user-home'
           New-Item -ItemType Directory -Force -Path $startupHome | Out-Null
@@ -871,6 +922,30 @@ jobs:
           $lines | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0 -or -not ($lines -contains 'OCTAVE_RUNTIME_CONTRACT=pass')) {
             throw "Fat APE runtime contract failed on Windows"
+          }
+
+          $sparseProbes = @(
+            @{
+              Script = 'cosmopolitan_viability_probe.m'
+              Pattern = '^COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300$'
+            },
+            @{
+              Script = 'cosmopolitan_unsymmetric_sparse_probe.m'
+              Pattern = '^COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=[0-9.]+ RESIDUAL=[^ ]+ N=90000 NNZ=358801 SIDE=300$'
+            }
+          )
+          foreach ($sparseProbe in $sparseProbes) {
+            Push-Location $out
+            try {
+              $sparseOutput = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path $sparseProbe.Script 2>&1)
+            } finally {
+              Pop-Location
+            }
+            $sparseStatus = $LASTEXITCODE
+            $sparseOutput | ForEach-Object { Write-Host $_ }
+            if ($sparseStatus -ne 0 -or -not ($sparseOutput | Where-Object { ([string] $_).Trim() -match $sparseProbe.Pattern })) {
+              throw "Unexpected fat APE sparse probe result for $($sparseProbe.Script) (status $sparseStatus): $($sparseOutput -join ' | ')"
+            }
           }
           Write-Host "WINDOWS_COSMOPOLITAN_FAT_APE=pass sha256=$actual"
 
