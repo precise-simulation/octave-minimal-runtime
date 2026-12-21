@@ -417,18 +417,18 @@ options` to `compiled with CHOLMOD ordering options`. Octave does not set a
 non-default UMFPACK ordering, so enabling the CHOLMOD ordering interface has no
 effect on its default unsymmetric ordering path.
 
-A Windows follow-up ran the exact CHOLMOD-enabled `UMFPACK_USE_CHOLMOD=ON` core
-APE from workflow run `50301938284` (SHA-256
-`1c33e655f1859f5ccddb7d81d9a4ffdab3a67f2b2749f04aaeda683f7a605ca3`) on Windows
-10 x86-64 beside the packaged native Windows Octave 11.3.0 runtime from run
-`49524550845`. Seven interleaved samples per probe gave symmetric Poisson
-medians of `0.137 s` (Cosmopolitan, residual `2.547e-11`) and `0.142 s` (native,
-residual `4.184e-11`), and unsymmetric medians of `0.810 s` (residual
-`4.441e-16`) and `0.761 s` (residual `4.441e-16`). The earlier 2.3-2.8x Windows
-gap came from the pre-CHOLMOD APE falling back to UMFPACK for the symmetric
-solve; with CHOLMOD linked, Windows sparse solves are comparable to native
-Octave (the unsymmetric solve is about 6% slower, consistent with OpenBLAS
-versus the native package's Intel MKL BLAS).
+A Windows confirmatory benchmark in workflow run `50729751881` ran the exact
+CHOLMOD-enabled `UMFPACK_USE_CHOLMOD=ON` core APE from workflow run `50301938284`
+(SHA-256 `1c33e655f1859f5ccddb7d81d9a4ffdab3a67f2b2749f04aaeda683f7a605ca3`)
+on a `windows-2025` runner beside the packaged native Windows Octave 11.3.0
+runtime from run `49524550845`. Five interleaved samples per probe gave
+symmetric Poisson medians of `0.140 s` (Cosmopolitan) and `0.138 s` (native),
+and unsymmetric medians of `0.856 s` and `0.781 s`, with residuals within the
+probes' `1e-8` gate. The earlier 2.3-2.8x Windows gap came from the pre-CHOLMOD
+APE falling back to UMFPACK for the symmetric solve; with CHOLMOD linked,
+Windows sparse solves are comparable to native Octave (the unsymmetric solve is
+about 10% slower, consistent with OpenBLAS versus the native package's Intel
+MKL BLAS).
 
 The ARPACK/generalized-eigen checkpoint is qualified by workflow run
 `49109447117`. Its 41,578,496-byte (39.652 MiB) APE has SHA-256
