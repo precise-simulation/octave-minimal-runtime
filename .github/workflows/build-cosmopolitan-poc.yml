@@ -1044,6 +1044,166 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  sparse-solver-benchmark-windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '' }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download qualified CHOLMOD-enabled Octave core APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-sparse-benchmark/cosmo
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qualified_octave_core_run_id }}
+
+      - name: Download packaged native Windows Octave runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: octave-minimal-runtime-win-x64-headless
+          path: ${{ runner.temp }}/cosmopolitan-sparse-benchmark/native
+          github-token: ${{ github.token }}
+          run-id: 49524550845
+
+      - name: Benchmark sparse solve paths on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-sparse-benchmark'
+          $cosmoOut = Join-Path $root 'cosmo\out'
+          $ape = Join-Path $cosmoOut 'octave-cli.com'
+          $checksumFile = Join-Path $cosmoOut 'octave-cli.com.sha256'
+          $nativeArchive = Join-Path $root 'native\octave-minimal-runtime-win-x64-headless.tar.gz'
+          $nativeRoot = Join-Path $root 'native-root'
+          $nativeStage = Join-Path $root 'native-stage'
+          $evidence = Join-Path $root 'evidence'
+          New-Item -ItemType Directory -Force -Path $nativeRoot, $nativeStage, $evidence | Out-Null
+
+          if (-not (Test-Path -LiteralPath $ape -PathType Leaf)) {
+            throw "Downloaded Cosmopolitan APE is missing: $ape"
+          }
+          if (-not (Test-Path -LiteralPath $nativeArchive -PathType Leaf)) {
+            throw "Downloaded native Windows Octave archive is missing: $nativeArchive"
+          }
+          $expected = ((Get-Content -LiteralPath $checksumFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Cosmopolitan APE SHA-256 mismatch: expected $expected, got $actual"
+          }
+
+          tar -xzf $nativeArchive -C $nativeRoot
+          if ($LASTEXITCODE -ne 0) {
+            throw "Native Windows Octave archive extraction failed with exit code $LASTEXITCODE"
+          }
+          $native = Join-Path $nativeRoot 'mingw64\bin\octave-cli.exe'
+          if (-not (Test-Path -LiteralPath $native -PathType Leaf)) {
+            throw "Extracted native Windows Octave executable is missing: $native"
+          }
+
+          $probes = @(
+            @{
+              Name = 'symmetric'
+              Script = 'cosmopolitan_viability_probe.m'
+              Pattern = 'COSMOPOLITAN_VIABILITY:SPARSE_SECONDS=([0-9.]+) RESIDUAL=[^ ]+ N=90000 NNZ=448800 SIDE=300'
+            },
+            @{
+              Name = 'unsymmetric'
+              Script = 'cosmopolitan_unsymmetric_sparse_probe.m'
+              Pattern = 'COSMOPOLITAN_UNSYMMETRIC:SPARSE_SECONDS=([0-9.]+) RESIDUAL=[^ ]+ N=90000 NNZ=358801 SIDE=300'
+            }
+          )
+          foreach ($probe in $probes) {
+            Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "test\$($probe.Script)") -Destination $cosmoOut
+            Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "test\$($probe.Script)") -Destination $nativeStage
+          }
+
+          @(
+            "runner_os=$env:RUNNER_OS"
+            "runner_arch=$env:RUNNER_ARCH"
+            "ape_sha256=$actual"
+            "native_octave=$native"
+            "os=$((Get-CimInstance Win32_OperatingSystem).Caption) $((Get-CimInstance Win32_OperatingSystem).Version)"
+            "cpu=$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)"
+          ) | Set-Content -LiteralPath (Join-Path $evidence 'host.txt') -Encoding ascii
+
+          $env:OCTAVE_HOME = ''
+          $env:OCTAVE_EXEC_HOME = ''
+          $env:OCTAVE_PATH = ''
+          $env:OPENBLAS_NUM_THREADS = '1'
+
+          function Invoke-Probe {
+            param(
+              [string]$Label,
+              [string]$Executable,
+              [string]$WorkingDirectory,
+              [string]$Script,
+              [string]$Pattern
+            )
+            Push-Location -LiteralPath $WorkingDirectory
+            try {
+              $output = @(& $Executable --quiet --no-history --no-init-file --no-site-file --no-init-path $Script 2>&1)
+              $status = $LASTEXITCODE
+            }
+            finally {
+              Pop-Location
+            }
+            $output | ForEach-Object { Write-Host $_ }
+            $line = $output | Where-Object { ([string] $_).Trim() -match $Pattern } | Select-Object -First 1
+            if ($status -ne 0 -or -not $line) {
+              throw "Probe $Label failed with status $status"
+            }
+            if (([string] $line).Trim() -match $Pattern) {
+              return [double] $Matches[1]
+            }
+            throw "Unexpected probe $Label output: $line"
+          }
+
+          $summary = @()
+          foreach ($probe in $probes) {
+            $cosmoSamples = @()
+            $nativeSamples = @()
+            for ($sample = 1; $sample -le 5; $sample += 1) {
+              $cosmoValue = Invoke-Probe -Label "cosmopolitan-$($probe.Name)-$sample" `
+                -Executable $ape -WorkingDirectory $cosmoOut -Script $probe.Script -Pattern $probe.Pattern
+              $nativeValue = Invoke-Probe -Label "native-$($probe.Name)-$sample" `
+                -Executable $native -WorkingDirectory $nativeStage -Script $probe.Script -Pattern $probe.Pattern
+              $cosmoSamples += $cosmoValue
+              $nativeSamples += $nativeValue
+              "cosmopolitan $($probe.Name) sample=$sample seconds=$cosmoValue" | Add-Content -LiteralPath (Join-Path $evidence "cosmopolitan-$($probe.Name).txt")
+              "native $($probe.Name) sample=$sample seconds=$nativeValue" | Add-Content -LiteralPath (Join-Path $evidence "native-$($probe.Name).txt")
+            }
+            $cosmoSorted = @($cosmoSamples | Sort-Object)
+            $nativeSorted = @($nativeSamples | Sort-Object)
+            $cosmoMedian = $cosmoSorted[[int] [math]::Floor($cosmoSorted.Count / 2)]
+            $nativeMedian = $nativeSorted[[int] [math]::Floor($nativeSorted.Count / 2)]
+            $summary += ("{0}: cosmopolitan_samples={1} cosmopolitan_median={2:F6} native_samples={3} native_median={4:F6} ratio={5:F3}" -f `
+              $probe.Name, `
+              (($cosmoSamples | ForEach-Object { '{0:F6}' -f $_ }) -join ','), `
+              $cosmoMedian, `
+              (($nativeSamples | ForEach-Object { '{0:F6}' -f $_ }) -join ','), `
+              $nativeMedian, `
+              ($cosmoMedian / $nativeMedian))
+          }
+          $summary | Set-Content -LiteralPath (Join-Path $evidence 'summary.txt') -Encoding ascii
+          $summary | ForEach-Object { Write-Host $_ }
+          Write-Host "WINDOWS_SPARSE_BENCHMARK=pass ape_sha256=$actual"
+
+      - name: Upload sparse solver benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-sparse-solver-benchmark-windows
+          path: ${{ runner.temp }}/cosmopolitan-sparse-benchmark/evidence/**
+          if-no-files-found: warn
+          retention-days: 7
+
   run-octave-core-unix:
     needs: octave-core-probe
     if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.qualified_octave_core_run_id != '') || needs.octave-core-probe.result == 'success') }}
