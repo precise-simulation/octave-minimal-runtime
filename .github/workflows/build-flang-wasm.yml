@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build-flang-wasm:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,7 +33,7 @@ jobs:
             clang lld cmake ninja-build git libxml2-dev zlib1g-dev python3
       - name: Build pinned patched Flang and WASM runtime
         env:
-          CMAKE_BUILD_PARALLEL_LEVEL: 2
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
           FLANG_BUILD_ROOT: ${{ runner.temp }}/flang-build
           FLANG_PREFIX: ${{ runner.temp }}/flang-install
         run: bash util/build_flang_wasm.sh
