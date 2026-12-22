@@ -165,6 +165,41 @@ main (int argc, char **argv)
       wasm3_module_free (&module);
       return 8;
     }
+  {
+    double untouched_scalar = 123.0;
+    double untouched_array[8];
+    memcpy (untouched_array, values, sizeof (values));
+    if (wasm3_call_scalar (&module, "missing_scalar_export", 1.0,
+                           &untouched_scalar, error_text, sizeof (error_text))
+        != WASM3_STATUS_EXPORT_NOT_FOUND || untouched_scalar != 123.0)
+      {
+        fprintf (stderr, "WASM3_MISSING_SCALAR_EXPORT_ERROR=status/output mismatch\n");
+        wasm3_module_free (&module);
+        return 17;
+      }
+    if (wasm3_call_array (&module, "missing_array_export", untouched_array, 8,
+                          error_text, sizeof (error_text))
+        != WASM3_STATUS_EXPORT_NOT_FOUND
+        || memcmp (untouched_array, values, sizeof (values)) != 0)
+      {
+        fprintf (stderr, "WASM3_MISSING_ARRAY_EXPORT_ERROR=status/output mismatch\n");
+        wasm3_module_free (&module);
+        return 18;
+      }
+    if (wasm3_call_scalar (&module, NULL, 1.0, &untouched_scalar,
+                           error_text, sizeof (error_text))
+        != WASM3_STATUS_INVALID_ARGUMENT
+        || wasm3_call_array (&module, "add_one_array", values, 0,
+                             error_text, sizeof (error_text))
+        != WASM3_STATUS_INVALID_ARGUMENT
+        || wasm3_module_load (NULL, argv[1], error_text, sizeof (error_text))
+        != WASM3_STATUS_INVALID_ARGUMENT)
+      {
+        fprintf (stderr, "WASM3_INVALID_ARGUMENT_ERROR=status mismatch\n");
+        wasm3_module_free (&module);
+        return 19;
+      }
+  }
   if (wasm3_call_scalar (&module, "add_one", 41.0, &result,
                          error_text, sizeof (error_text)) != 0
       || result != 41.0 + expected_add)

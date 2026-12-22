@@ -53,7 +53,8 @@ The pinned runtime's zero-page memory-maximum sentinel collision is corrected
 as well; regressions verify both a zero-maximum memory and growth to, but not
 beyond, the 256-page maximum.
 Trap, fuel exhaustion, and non-finite-result tests verify that failed calls do not modify
-caller-owned output buffers. A wall-clock deadline and native stack-exhaustion
+caller-owned output buffers. The native probe also verifies typed missing-export
+and invalid-argument statuses without modifying caller-owned outputs. A wall-clock deadline and native stack-exhaustion
 recovery are not implemented; these remain isolation requirements to resolve
 before production use or an Octave-facing integration.
 
