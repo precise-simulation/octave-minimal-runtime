@@ -95,9 +95,6 @@ close_inherited_descriptors (void)
   if (syscall (SYS_close_range, 4u, UINT_MAX, 0u) == 0)
     return;
 #  endif
-#  if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
-  closefrom (4);
-#  else
   {
     long maximum = sysconf (_SC_OPEN_MAX);
     if (maximum < 0 || maximum > 65536)
@@ -105,7 +102,6 @@ close_inherited_descriptors (void)
     for (int descriptor = 4; descriptor < maximum; ++descriptor)
       (void) close (descriptor);
   }
-#  endif
 }
 
 static int
