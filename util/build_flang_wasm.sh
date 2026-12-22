@@ -80,4 +80,4 @@ printf 'FLANG_VERSION='
 printf 'FLANG_PREFIX=%s\n' "$PREFIX"
 printf 'FLANG_COMPILER=%s\n' "$PREFIX/host/bin/flang"
 printf 'FLANG_WASM_RUNTIME=%s\n' "$PREFIX/wasm/lib/libFortranRuntime.a"
-printf 'EM_LLVM_ROOT=%s\n' "$PREFIX/host/llvm"
+printf 'EM_LLVM_ROOT=%s\n' "$PREFIX/host/llvm/bin"

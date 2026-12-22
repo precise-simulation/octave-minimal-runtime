@@ -30,8 +30,8 @@ flang="${FLANG:-${FC:-}}"
 if [[ -z "$flang" && -n "${FLANG_PREFIX:-}" ]]; then
   flang="$FLANG_PREFIX/host/bin/flang"
 fi
-if [[ -n "${FLANG_PREFIX:-}" && -d "$FLANG_PREFIX/host/llvm" ]]; then
-  export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm"
+if [[ -n "${FLANG_PREFIX:-}" && -d "$FLANG_PREFIX/host/llvm/bin" ]]; then
+  export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
   export PATH="$FLANG_PREFIX/host/bin:$PATH"
 fi
 if [[ -z "$flang" ]]; then

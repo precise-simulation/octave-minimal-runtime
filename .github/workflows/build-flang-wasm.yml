@@ -43,7 +43,7 @@ jobs:
           FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
           FLANG_WASM_RUNTIME: ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
         run: |
-          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm"
+          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
           export PATH="$FLANG_PREFIX/host/llvm/bin:$PATH"
           bash util/probe_octave_wasm_toolchain.sh
       - name: Exercise Fortran runtime and wasm32 ABI edge cases
@@ -52,7 +52,7 @@ jobs:
           FLANG_WASM_RUNTIME: ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
           FLANG_PREFIX: ${{ runner.temp }}/flang-install
         run: |
-          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm"
+          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
           export PATH="$FLANG_PREFIX/host/llvm/bin:$PATH"
           bash util/test_flang_wasm_runtime.sh
       - name: Upload compiler and runtime artifacts
