@@ -276,7 +276,7 @@ wasm3_module_load (wasm3_module *module, const char *path,
       }
     module->abi_version = abi_version;
   }
-  return 0;
+  return WASM3_STATUS_OK;
 }
 
 wasm3_status
@@ -326,7 +326,7 @@ wasm3_call_scalar (wasm3_module *module, const char *export_name,
       set_error (error_text, error_capacity, "WASM scalar export returned a non-finite value");
       return WASM3_STATUS_NONFINITE_RESULT;
     }
-  return 0;
+  return WASM3_STATUS_OK;
 }
 
 wasm3_status
@@ -391,7 +391,7 @@ wasm3_call_array (wasm3_module *module, const char *export_name,
     if (! isfinite (values[i]))
       {
         set_error (error_text, error_capacity, "WASM array export returned a non-finite value");
-          return WASM3_STATUS_NONFINITE_RESULT;
+        return WASM3_STATUS_NONFINITE_RESULT;
       }
-  return 0;
+  return WASM3_STATUS_OK;
 }
