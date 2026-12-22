@@ -117,11 +117,13 @@ diagnostic text as a machine interface.
 
 On POSIX, the implementation uses `socketpair`, `posix_spawn`,
 `poll`, `clock_gettime(CLOCK_MONOTONIC)`, `waitpid`, and child-only resource
-limits. The worker applies address-space (or data-segment where address-space
-limits are unavailable), CPU, and stack limits before module processing. The
-parent owns the hard wall-clock deadline and kills and reaps the worker process
-group on timeout or protocol failure. The worker is one process per module
-instance; no shell or mutable module path is involved.
+limits. The worker applies a 128 MiB address-space limit on Linux or a 512 MiB
+data-segment limit on macOS, plus CPU and stack limits, before module
+processing. The larger macOS data-segment ceiling accommodates Darwin's worker
+process baseline while remaining finite. The parent owns the hard wall-clock
+deadline and kills and reaps the worker process group on timeout or protocol
+failure. The worker is one process per module instance; no shell or mutable
+module path is involved.
 
 On Windows, the implementation uses native `CreateProcess` with an explicit
 application path, a private local named pipe, and a Job Object configured with
