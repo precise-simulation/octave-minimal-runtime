@@ -270,12 +270,21 @@ wasm3_module_load (wasm3_module *module, const char *path,
         return WASM3_STATUS_ABI_MISMATCH;
       }
     result = m3_Call (abi_function, 0, NULL);
-    if (! result)
+    if (result)
       {
-        abi_result[0] = &abi_version;
-        result = m3_GetResults (abi_function, 1, abi_result);
+        set_error (error_text, error_capacity, result);
+        wasm3_module_free (module);
+        return WASM3_STATUS_TRAP;
       }
-    if (result || abi_version != WASM3_EXTENSION_ABI_VERSION)
+    abi_result[0] = &abi_version;
+    result = m3_GetResults (abi_function, 1, abi_result);
+    if (result)
+      {
+        set_error (error_text, error_capacity, result);
+        wasm3_module_free (module);
+        return WASM3_STATUS_TRAP;
+      }
+    if (abi_version != WASM3_EXTENSION_ABI_VERSION)
       {
         wasm3_module_free (module);
         set_error (error_text, error_capacity,

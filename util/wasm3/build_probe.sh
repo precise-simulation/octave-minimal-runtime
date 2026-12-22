@@ -72,6 +72,7 @@ test -x "$wat2wasm" || { echo "pinned WABT wat2wasm executable is missing" >&2; 
 module="$output_dir/wasm3-extension-probe.wasm"
 alternate_module="$output_dir/wasm3-extension-probe-alt.wasm"
 bad_abi_module="$output_dir/wasm3-extension-probe-bad-abi.wasm"
+abi_trap_module="$output_dir/wasm3-extension-probe-abi-trap.wasm"
 oversized_memory_module="$output_dir/wasm3-extension-probe-oversized-memory.wasm"
 unbounded_memory_module="$output_dir/wasm3-extension-probe-unbounded-memory.wasm"
 import_module="$output_dir/wasm3-extension-probe-import.wasm"
@@ -79,6 +80,7 @@ malformed_memory_module="$output_dir/wasm3-extension-probe-malformed-memory.wasm
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe.wat" -o "$module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_bad_abi.wat" -o "$bad_abi_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_abi_trap.wat" -o "$abi_trap_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_oversized_memory.wat" -o "$oversized_memory_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_unbounded_memory.wat" -o "$unbounded_memory_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_import.wat" -o "$import_module"
@@ -118,6 +120,7 @@ if "$probe" "$oversized_module" 1 > "$output_dir/oversized-module.log" 2>&1; the
 fi
 for rejection in \
   "$bad_abi_module:expect-abi-rejection" \
+  "$abi_trap_module:expect-trap-rejection" \
   "$oversized_memory_module:expect-resource-rejection" \
   "$unbounded_memory_module:expect-resource-rejection" \
   "$import_module:expect-import-rejection" \
@@ -131,6 +134,7 @@ done
 
 (cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
   wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \
+  wasm3-extension-probe-abi-trap.wasm \
   wasm3-extension-probe-oversized-memory.wasm \
   wasm3-extension-probe-unbounded-memory.wasm wasm3-extension-probe-import.wasm \
   wasm3-extension-probe-malformed-memory.wasm \
@@ -147,6 +151,7 @@ done
   printf 'module_sha256=%s\n' "$(sha256sum "$module" | awk '{print $1}')"
   printf 'alternate_module_sha256=%s\n' "$(sha256sum "$alternate_module" | awk '{print $1}')"
   printf 'bad_abi_module_sha256=%s\n' "$(sha256sum "$bad_abi_module" | awk '{print $1}')"
+  printf 'abi_trap_module_sha256=%s\n' "$(sha256sum "$abi_trap_module" | awk '{print $1}')"
   printf 'oversized_memory_module_sha256=%s\n' "$(sha256sum "$oversized_memory_module" | awk '{print $1}')"
   printf 'unbounded_memory_module_sha256=%s\n' "$(sha256sum "$unbounded_memory_module" | awk '{print $1}')"
   printf 'import_module_sha256=%s\n' "$(sha256sum "$import_module" | awk '{print $1}')"
