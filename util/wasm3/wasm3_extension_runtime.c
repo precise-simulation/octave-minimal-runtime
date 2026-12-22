@@ -105,6 +105,38 @@ wasm3_module_load (wasm3_module *module, const char *path,
 
   /* A successfully loaded module is owned by the runtime. */
   module->parsed_module = NULL;
+
+  /* Every extension must explicitly declare the host ABI it implements. */
+  {
+    IM3Function abi_function = NULL;
+    const void *abi_result[1];
+    uint32_t abi_version = 0;
+
+    result = m3_FindFunction (&abi_function, module->runtime, "abi_version");
+    if (result || m3_GetArgCount (abi_function) != 0
+        || m3_GetRetCount (abi_function) != 1
+        || m3_GetRetType (abi_function, 0) != c_m3Type_i32)
+      {
+        wasm3_module_free (module);
+        set_error (error_text, error_capacity,
+                   "WASM module does not export the required abi_version () -> i32");
+        return -1;
+      }
+    result = m3_Call (abi_function, 0, NULL);
+    if (! result)
+      {
+        abi_result[0] = &abi_version;
+        result = m3_GetResults (abi_function, 1, abi_result);
+      }
+    if (result || abi_version != WASM3_EXTENSION_ABI_VERSION)
+      {
+        wasm3_module_free (module);
+        set_error (error_text, error_capacity,
+                   "WASM module ABI version is unsupported (host requires version 1)");
+        return -1;
+      }
+    module->abi_version = abi_version;
+  }
   return 0;
 }
 

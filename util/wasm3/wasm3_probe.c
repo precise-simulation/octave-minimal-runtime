@@ -24,6 +24,13 @@ main (int argc, char **argv)
       fprintf (stderr, "WASM3_LOAD_ERROR=%s\n", error_text);
       return 1;
     }
+  if (module.abi_version != WASM3_EXTENSION_ABI_VERSION)
+    {
+      fprintf (stderr, "WASM3_ABI_VERSION_ERROR=unexpected version %u\n",
+               module.abi_version);
+      wasm3_module_free (&module);
+      return 8;
+    }
   if (wasm3_call_scalar (&module, "add_one", 41.0, &result,
                          error_text, sizeof (error_text)) != 0
       || result != 41.0 + expected_add)

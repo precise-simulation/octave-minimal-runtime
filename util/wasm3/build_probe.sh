@@ -71,8 +71,10 @@ test -x "$wat2wasm" || { echo "pinned WABT wat2wasm executable is missing" >&2; 
 
 module="$output_dir/wasm3-extension-probe.wasm"
 alternate_module="$output_dir/wasm3-extension-probe-alt.wasm"
+bad_abi_module="$output_dir/wasm3-extension-probe-bad-abi.wasm"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe.wat" -o "$module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_bad_abi.wat" -o "$bad_abi_module"
 
 probe="$output_dir/wasm3-probe"
 if [[ "$wabt_platform" == windows-x64 ]]; then
@@ -105,9 +107,14 @@ if "$probe" "$oversized_module" 1 > "$output_dir/oversized-module.log" 2>&1; the
   echo "Wasm3 host accepted a module larger than the configured limit" >&2
   exit 1
 fi
+if "$probe" "$bad_abi_module" 1 > "$output_dir/bad-abi-module.log" 2>&1; then
+  echo "Wasm3 host accepted an unsupported extension ABI version" >&2
+  exit 1
+fi
 
 (cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
-  wasm3-extension-probe-alt.wasm > wasm3-probe.sha256)
+  wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \
+  > wasm3-probe.sha256)
 {
   printf 'wasm3_version=%s\n' "$WASM3_VERSION"
   printf 'wasm3_commit=%s\n' "$WASM3_COMMIT"
@@ -119,10 +126,12 @@ fi
   printf 'probe_sha256=%s\n' "$(sha256sum "$probe" | awk '{print $1}')"
   printf 'module_sha256=%s\n' "$(sha256sum "$module" | awk '{print $1}')"
   printf 'alternate_module_sha256=%s\n' "$(sha256sum "$alternate_module" | awk '{print $1}')"
+  printf 'bad_abi_module_sha256=%s\n' "$(sha256sum "$bad_abi_module" | awk '{print $1}')"
   printf 'primary_output=%s\n' "$probe_output"
   printf 'alternate_output=%s\n' "$alternate_output"
   printf 'invalid_module_rejected=true\n'
   printf 'oversized_module_rejected=true\n'
+  printf 'unsupported_abi_rejected=true\n'
 } > "$evidence_dir/wasm3-probe-build.txt"
 
 printf '%s\n' 'WASM3_RUNTIME=dynamic-module-load-pass'

@@ -6,6 +6,8 @@
 
 #include "wasm3.h"
 
+#define WASM3_EXTENSION_ABI_VERSION 1u
+
 typedef struct
 {
   IM3Environment environment;
@@ -13,6 +15,7 @@ typedef struct
   IM3Module parsed_module;
   uint8_t *wasm_bytes;
   uint32_t wasm_size;
+  uint32_t abi_version;
 } wasm3_module;
 
 int wasm3_module_load (wasm3_module *module, const char *path,

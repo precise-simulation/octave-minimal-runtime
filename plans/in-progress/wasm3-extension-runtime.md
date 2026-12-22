@@ -38,9 +38,13 @@ the selected runtime-loaded module rather than a hard-coded host implementation.
 The native host matrix targets Linux x86-64, Apple Silicon macOS, and Windows
 x86-64. Each host uses its native C compiler and a separately checksum-pinned
 WABT release archive; no Cosmopolitan compiler, APE, or runtime is involved.
-The next step is to define a versioned extension ABI with explicit memory,
-ownership, limits, error, and lifecycle semantics before integrating with any
-Octave-facing API.
+The initial versioned extension ABI is now specified and enforced at module
+load. The next engineering step is to harden runtime resource enforcement
+before integrating with any Octave-facing API.
+
+The initial ABI v1 contract and compatibility rules are recorded in
+`plans/in-progress/wasm3-extension-abi-v1.md`. The host now requires an
+`abi_version () -> i32` export returning `1` before accepting a module.
 
 Wasm3 is in minimal-maintenance mode. Keep its source pinned, review security
 and resource limits before accepting untrusted modules, and do not expose host

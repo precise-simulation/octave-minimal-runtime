@@ -1,6 +1,9 @@
 (module
   (memory (export "memory") 1)
 
+  (func (export "abi_version") (result i32)
+    i32.const 1)
+
   (func (export "add_one") (param $value f64) (result f64)
     local.get $value
     f64.const 2
