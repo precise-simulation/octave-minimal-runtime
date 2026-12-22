@@ -136,11 +136,15 @@ read rather than blocking indefinitely; `waitpid(..., WNOHANG())` detects a
 child that exits before producing its next frame.
 The dedicated workflow builds the worker once with Cosmopolitan 5.0.0 and
 replays that same worker APE with the already-qualified x86-64 Octave core APE
-on Linux, Windows, and Intel macOS. Workflow run `50954539884` passed all three
-hosts with the same worker and core artifacts. The wrapper also validates the
-operation as a single uppercase ASCII token (maximum 31 characters), preventing
-line-protocol injection while still allowing the worker to report unknown
-operations.
+on Linux, Windows, and Intel macOS. Workflow run `50954539884` passed the
+scalar worker baseline on all three hosts with the same worker and core
+artifacts. Small-array support and strict CR/NUL framing were added afterward;
+their first qualification build passed, but the M-file integration step in
+workflow run `50955748620` found a parser issue in the array-operation selector.
+That expression is now parenthesized; the next cross-host run is pending. The
+wrapper also validates the operation as a single uppercase ASCII token
+(maximum 31 characters), preventing line-protocol injection while still
+allowing the worker to report unknown operations.
 
 This is a new portable extension API, **not** transparent `.oct` or MEX binary
 compatibility. The architecture recommendation is therefore:

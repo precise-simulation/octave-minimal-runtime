@@ -19,8 +19,7 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
              "operation may contain only uppercase ASCII letters, digits, and underscores");
     endif
   endfor
-  is_array_operation = strcmp (operation, "ADD_ONE_ARRAY")
-                       || strcmp (operation, "TEST_BAD_ARRAY_RESPONSE");
+  is_array_operation = (strcmp (operation, "ADD_ONE_ARRAY") || strcmp (operation, "TEST_BAD_ARRAY_RESPONSE"));
   if (! (isa (value, "double") || isa (value, "single"))
       || ! isreal (value) || isempty (value) || ! all (isfinite (value(:))))
     error ("cosmopolitan_extension_call:value", ...
