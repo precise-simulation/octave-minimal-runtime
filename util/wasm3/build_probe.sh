@@ -143,6 +143,7 @@ unbounded_memory_module="$output_dir/wasm3-extension-probe-unbounded-memory.wasm
 import_module="$output_dir/wasm3-extension-probe-import.wasm"
 malformed_memory_module="$output_dir/wasm3-extension-probe-malformed-memory.wasm"
 malformed_leb_module="$output_dir/wasm3-extension-probe-malformed-leb.wasm"
+truncated_section_module="$output_dir/wasm3-extension-probe-truncated-section.wasm"
 duplicate_section_module="$output_dir/wasm3-extension-probe-duplicate-section.wasm"
 out_of_order_module="$output_dir/wasm3-extension-probe-out-of-order.wasm"
 shared_memory_module="$output_dir/wasm3-extension-probe-shared-memory.wasm"
@@ -164,6 +165,7 @@ start_trap_module="$output_dir/wasm3-extension-probe-start-trap.wasm"
 printf '\x00asm\x01\x00\x00\x00\x05\x03\x01\x01\x01' \
   > "$malformed_memory_module"
 printf '\x00asm\x01\x00\x00\x00\x05\x81\x00\x00' > "$malformed_leb_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x03\x01\x01' > "$truncated_section_module"
 printf '\x00asm\x01\x00\x00\x00\x05\x01\x00\x05\x01\x00' > "$duplicate_section_module"
 printf '\x00asm\x01\x00\x00\x00\x02\x01\x00\x01\x01\x00' > "$out_of_order_module"
 printf '\x00asm\x01\x00\x00\x00\x05\x04\x01\x03\x01\x01' > "$shared_memory_module"
@@ -223,6 +225,7 @@ for rejection in \
 done
 for malformed_case in \
   "$malformed_leb_module:expect-malformed-rejection" \
+  "$truncated_section_module:expect-malformed-rejection" \
   "$duplicate_section_module:expect-malformed-rejection" \
   "$out_of_order_module:expect-malformed-rejection" \
   "$multiple_memory_module:expect-malformed-rejection"; do
@@ -268,6 +271,7 @@ printf '%s (%s)\n' "$start_fuel_output" "$(basename "$start_fuel_module")"
   wasm3-extension-probe-unbounded-memory.wasm wasm3-extension-probe-import.wasm \
   wasm3-extension-probe-malformed-memory.wasm \
   wasm3-extension-probe-malformed-leb.wasm wasm3-extension-probe-duplicate-section.wasm \
+  wasm3-extension-probe-truncated-section.wasm \
   wasm3-extension-probe-out-of-order.wasm wasm3-extension-probe-shared-memory.wasm \
   wasm3-extension-probe-memory64.wasm wasm3-extension-probe-multiple-memory.wasm \
   wasm3-extension-probe-scalar-trap.wasm wasm3-extension-probe-array-trap.wasm \
@@ -295,6 +299,7 @@ printf '%s (%s)\n' "$start_fuel_output" "$(basename "$start_fuel_module")"
   printf 'import_module_sha256=%s\n' "$(sha256sum "$import_module" | awk '{print $1}')"
   printf 'malformed_memory_module_sha256=%s\n' "$(sha256sum "$malformed_memory_module" | awk '{print $1}')"
   printf 'malformed_leb_module_sha256=%s\n' "$(sha256sum "$malformed_leb_module" | awk '{print $1}')"
+  printf 'truncated_section_module_sha256=%s\n' "$(sha256sum "$truncated_section_module" | awk '{print $1}')"
   printf 'duplicate_section_module_sha256=%s\n' "$(sha256sum "$duplicate_section_module" | awk '{print $1}')"
   printf 'out_of_order_module_sha256=%s\n' "$(sha256sum "$out_of_order_module" | awk '{print $1}')"
   printf 'shared_memory_module_sha256=%s\n' "$(sha256sum "$shared_memory_module" | awk '{print $1}')"
