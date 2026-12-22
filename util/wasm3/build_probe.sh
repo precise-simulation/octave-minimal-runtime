@@ -62,33 +62,65 @@ tar -xzf "$wasm3_archive" -C "$wasm3_source_dir" --strip-components=1
 
 # Wasm3 0.5.0 exposes m3_Yield at every interpreter dispatch. Route its weak
 # default hook through the host's per-thread instruction-budget counter.
-if [[ "$host_os" == Darwin ]]; then
-  sed_in_place () { sed -i '' "$@"; }
-else
-  sed_in_place () { sed -i "$@"; }
-fi
-sed_in_place '21i\
-M3Result wasm3_fuel_check (void);' "$wasm3_source_dir/source/m3_core.c"
-sed_in_place '/^M3_WEAK$/,/^}/ s/return m3Err_none;/return wasm3_fuel_check ();/' \
-  "$wasm3_source_dir/source/m3_core.c"
-sed_in_place '/^typedef m3ret_t (vectorcall \* IM3Operation)/a\
-static inline m3ret_t vectorcall m3_ExecuteNextOpWithFuel (d_m3OpSig)\
-{\
-    m3ret_t trap = m3_Yield ();\
-    if (trap) return trap;\
-    return ((IM3Operation)(* _pc))(_pc + 1, d_m3OpArgs);\
-}' "$wasm3_source_dir/source/m3_exec_defs.h"
-sed_in_place 's/^#define nextOpImpl().*/#define nextOpImpl() m3_ExecuteNextOpWithFuel (d_m3OpAllArgs)/' \
-  "$wasm3_source_dir/source/m3_exec_defs.h"
-sed_in_place 's/^#define jumpOpImpl(PC).*/#define jumpOpImpl(PC) m3_ExecuteNextOpWithFuel ((pc_t)(PC), d_m3OpArgs)/' \
-  "$wasm3_source_dir/source/m3_exec_defs.h"
-sed_in_place '/m3ret_t possible_trap = m3_Yield ();/,+1d' \
-  "$wasm3_source_dir/source/m3_exec.h"
-grep -q 'return wasm3_fuel_check ();' "$wasm3_source_dir/source/m3_core.c" || {
+core_source="$wasm3_source_dir/source/m3_core.c"
+awk '
+  $0 == "M3_WEAK" && ! declared {
+    print "M3Result wasm3_fuel_check (void);"
+    declared = 1
+    in_yield = 1
+    print
+    next
+  }
+  in_yield && $0 == "    return m3Err_none;" {
+    print "    return wasm3_fuel_check ();"
+    patched = 1
+    in_yield = 0
+    next
+  }
+  in_yield && $0 == "}" { in_yield = 0 }
+  { print }
+  END { if (! declared || ! patched) exit 1 }
+' "$core_source" > "$core_source.tmp" && mv "$core_source.tmp" "$core_source"
+
+exec_defs="$wasm3_source_dir/source/m3_exec_defs.h"
+awk '
+  $0 == "typedef m3ret_t (vectorcall * IM3Operation) (d_m3OpSig);" {
+    print
+    print "static inline m3ret_t vectorcall m3_ExecuteNextOpWithFuel (d_m3OpSig)"
+    print "{"
+    print "    m3ret_t trap = m3_Yield ();"
+    print "    if (trap) return trap;"
+    print "    return ((IM3Operation)(* _pc))(_pc + 1, d_m3OpArgs);"
+    print "}"
+    inserted = 1
+    next
+  }
+  /^#define nextOpImpl\(\)/ {
+    print "#define nextOpImpl() m3_ExecuteNextOpWithFuel (d_m3OpAllArgs)"
+    next_op = 1
+    next
+  }
+  /^#define jumpOpImpl\(PC\)/ {
+    print "#define jumpOpImpl(PC) m3_ExecuteNextOpWithFuel ((pc_t)(PC), d_m3OpArgs)"
+    jump_op = 1
+    next
+  }
+  { print }
+  END { if (! inserted || ! next_op || ! jump_op) exit 1 }
+' "$exec_defs" > "$exec_defs.tmp" && mv "$exec_defs.tmp" "$exec_defs"
+
+exec_header="$wasm3_source_dir/source/m3_exec.h"
+awk '
+  /m3ret_t possible_trap = m3_Yield \(\);/ { skip_next = 1; removed = 1; next }
+  skip_next { skip_next = 0; next }
+  { print }
+  END { if (! removed) exit 1 }
+' "$exec_header" > "$exec_header.tmp" && mv "$exec_header.tmp" "$exec_header"
+grep -q 'return wasm3_fuel_check ();' "$core_source" || {
   echo "could not install the pinned Wasm3 instruction-budget hook" >&2
   exit 1
 }
-grep -q 'm3_ExecuteNextOpWithFuel (d_m3OpAllArgs)' "$wasm3_source_dir/source/m3_exec_defs.h" || {
+grep -q 'm3_ExecuteNextOpWithFuel (d_m3OpAllArgs)' "$exec_defs" || {
   echo "could not instrument Wasm3 interpreter dispatch" >&2
   exit 1
 }
