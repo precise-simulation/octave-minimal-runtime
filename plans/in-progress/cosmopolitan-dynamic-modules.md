@@ -143,7 +143,9 @@ their first qualification build passed, but the M-file integration step in
 workflow run `50955934487` found a parser issue in the array serialization
 expression after the selector was corrected. The serializer now uses a
 separate scalar fragment, and response reads reject all unexpected control
-bytes. The next cross-host run is pending. The wrapper also validates the
+bytes. Workflow run `50956236379` then passed the loader/worker build but found
+that `isequal` is unavailable with `--no-init-path`; the matrix assertion now
+uses builtin `size` and `all`. The next cross-host run is pending. The wrapper also validates the
 operation as a single uppercase ASCII token (maximum 31 characters),
 preventing line-protocol injection while still allowing the worker to report
 unknown operations.

@@ -19,7 +19,8 @@ function cosmopolitan_extension_rpc ()
 
   matrix = [1, 2, 3; 4, 5, 6];
   result = cosmopolitan_extension_call (worker, matrix, "ADD_ONE_ARRAY");
-  if (! isequal (result, matrix + 1))
+  if (any (size (result) != size (matrix))
+      || ! all (result(:) == matrix(:) + 1))
     error ("cosmopolitan_extension_rpc:array", ...
            "worker did not preserve matrix shape and element order");
   endif
