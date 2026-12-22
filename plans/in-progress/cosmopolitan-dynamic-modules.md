@@ -127,12 +127,16 @@ values, callbacks, cancellation, and binary framing are deferred. The
 persistent-session API was added after the first three-host qualification and
 passed a local host-Octave `--no-init-path` integration test, including multiple
 request IDs over one stable worker PID. Its dedicated Cosmopolitan cross-host
-qualification is pending.
+qualification passed in workflow run `50957242704` on Linux, Windows, and
+Intel macOS using the same x86-64 worker and Octave core artifacts.
 
 Framing accepts LF and CRLF, strips only the single CR immediately preceding
 LF, and rejects embedded CR or NUL bytes. Array response fields are
 space-delimited, tokenized, and validated completely rather than relying on a
 numeric scanner that could silently ignore trailing junk.
+Worker `ERR` frames are surfaced as a structured `worker_error`; a persistent
+session remains usable after an operation-level error, and the test sends a
+successful request afterward to prove recovery.
 
 Octave 11.3's two-argument `popen2` defaults to asynchronous mode: POSIX pipe
 reads are nonblocking and Windows uses `PIPE_NOWAIT`. The wrapper's

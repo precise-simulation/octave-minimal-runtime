@@ -74,7 +74,7 @@ function cosmopolitan_extension_rpc ()
     cosmopolitan_extension_call (worker, 41, "NOT_A_REAL_OPERATION");
   catch err
     rejected_unknown_operation = strcmp (err.identifier, ...
-                                         "cosmopolitan_extension_call:response");
+                                         "cosmopolitan_extension_call:worker_error");
   end_try_catch
   if (! rejected_unknown_operation)
     error ("cosmopolitan_extension_rpc:operation", ...
@@ -178,6 +178,14 @@ function cosmopolitan_extension_rpc ()
     session_scalar = cosmopolitan_extension_session ("call", 41, "ADD_ONE");
     session_matrix = cosmopolitan_extension_session ("call", matrix, "ADD_ONE_ARRAY");
     session_subnormal = cosmopolitan_extension_session ("call", subnormal, "IDENTITY");
+    session_worker_error = false;
+    try
+      cosmopolitan_extension_session ("call", 41, "NOT_A_REAL_OPERATION");
+    catch err
+      session_worker_error = strcmp (err.identifier, ...
+                                     "cosmopolitan_extension_call:worker_error");
+    end_try_catch
+    session_recovery = cosmopolitan_extension_session ("call", 41, "ADD_ONE");
     pid_after = cosmopolitan_extension_session ("pid");
     if (pid_before != session_pid || pid_after != session_pid)
       error ("cosmopolitan_extension_rpc:session", ...
@@ -186,7 +194,8 @@ function cosmopolitan_extension_rpc ()
     if (session_scalar != 42
         || any (size (session_matrix) != size (matrix))
         || ! all (session_matrix(:) == matrix(:) + 1)
-        || session_subnormal != subnormal)
+        || session_subnormal != subnormal || ! session_worker_error
+        || session_recovery != 42)
       error ("cosmopolitan_extension_rpc:session", ...
              "persistent RPC session returned an incorrect result");
     endif

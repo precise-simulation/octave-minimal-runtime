@@ -93,6 +93,15 @@ function result = cosmopolitan_extension_session (action, varargin)
                  child_status, wait_message);
         endif
 
+        error_prefix = sprintf ("ERR %d ", request_id);
+        if (length (response) > length (error_prefix)
+            && strncmp (response, error_prefix, length (error_prefix)))
+          error_code = response(length (error_prefix) + 1:end);
+          l_validate_token (error_code, "cosmopolitan_extension_call:response");
+          error ("cosmopolitan_extension_call:worker_error", ...
+                 "worker returned error code: %s", error_code);
+        endif
+
         prefix = sprintf ("RES %d ", request_id);
         if (length (response) <= length (prefix)
             || ! strncmp (response, prefix, length (prefix)))
@@ -116,6 +125,9 @@ function result = cosmopolitan_extension_session (action, varargin)
           endif
         endif
       catch err
+        if (strcmp (err.identifier, "cosmopolitan_extension_call:worker_error"))
+          rethrow (err);
+        endif
         l_abort_session (session);
         session = l_empty_session ();
         rethrow (err);
@@ -187,19 +199,7 @@ function session = l_empty_session ()
 endfunction
 
 function is_array_operation = l_validate_call (value, operation)
-  if (! ischar (operation) || rows (operation) != 1
-      || isempty (operation) || length (operation) > 31)
-    error ("cosmopolitan_extension_call:operation", ...
-           "operation must be a nonempty ASCII token of at most 31 characters");
-  endif
-  for k = 1:length (operation)
-    ch = operation(k);
-    if (! ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-           || ch == '_'))
-      error ("cosmopolitan_extension_call:operation", ...
-             "operation may contain only uppercase ASCII letters, digits, and underscores");
-    endif
-  endfor
+  l_validate_token (operation, "cosmopolitan_extension_call:operation");
 
   is_array_operation = (strcmp (operation, "ADD_ONE_ARRAY") || strcmp (operation, "TEST_BAD_ARRAY_RESPONSE"));
   if (! (isa (value, "double") || isa (value, "single"))
@@ -214,6 +214,22 @@ function is_array_operation = l_validate_call (value, operation)
     error ("cosmopolitan_extension_call:value", ...
            "this RPC operation requires a scalar input");
   endif
+endfunction
+
+function l_validate_token (token, error_identifier)
+  if (! ischar (token) || rows (token) != 1
+      || isempty (token) || length (token) > 31)
+    error (error_identifier, ...
+           "protocol token must be a nonempty ASCII token of at most 31 characters");
+  endif
+  for k = 1:length (token)
+    ch = token(k);
+    if (! ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+           || ch == '_'))
+      error (error_identifier, ...
+             "protocol token may contain only uppercase ASCII letters, digits, and underscores");
+    endif
+  endfor
 endfunction
 
 function l_abort_session (session)

@@ -29,11 +29,13 @@ The same investigation includes a separate-process extension prototype:
 one operation. The first API slice supports finite real single/double scalars
 and arrays of up to eight elements using binary64 text frames, with `ADD_ONE`,
 `IDENTITY`, and `ADD_ONE_ARRAY` operations. The wrapper rejects integer
-classes, bounds request/reply frames, and checks child exit/reaping. It is an
-explicit RPC extension interface, not a binary `.oct`/MEX loader. The scalar
+classes, bounds request/reply frames, checks child exit/reaping, and preserves
+a session after structured worker errors. It is an explicit RPC extension
+interface, not a binary `.oct`/MEX loader. The scalar
 and small-array version passed the same-worker cross-host qualification with
-the Octave core APE on Linux, Windows, and Intel macOS; persistent-session
-qualification is pending.
+the Octave core APE on Linux, Windows, and Intel macOS. The persistent-session
+version also passed the same three-host qualification in workflow run
+`50957242704`.
 
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream
