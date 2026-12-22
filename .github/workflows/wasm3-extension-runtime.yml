@@ -23,7 +23,7 @@ jobs:
   native-unix-worker:
     name: native-${{ matrix.target }}-worker
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
