@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define FRAME_CAPACITY 256
+#define FRAME_PAYLOAD_LIMIT 254
 #define MAX_ARRAY_ELEMENTS 8
 
 static void
@@ -14,6 +15,66 @@ reply_error (int request_id, const char *code)
 {
   printf ("ERR %d %s\n", request_id, code);
   fflush (stdout);
+}
+
+static int
+read_frame (char *frame, size_t capacity)
+{
+  size_t length = 0;
+  int overflow = 0;
+  int contains_nul = 0;
+  int ch;
+
+  while ((ch = fgetc (stdin)) != EOF)
+    {
+      if (ch == '\n')
+        {
+          if (overflow)
+            {
+              reply_error (0, "FRAME_TOO_LARGE");
+              return 2;
+            }
+          if (contains_nul)
+            {
+              reply_error (0, "BAD_FRAME");
+              return 2;
+            }
+
+          if (length && frame[length - 1] == '\r')
+            --length;
+          if (length > FRAME_PAYLOAD_LIMIT)
+            {
+              reply_error (0, "FRAME_TOO_LARGE");
+              return 2;
+            }
+          for (size_t i = 0; i < length; ++i)
+            if (frame[i] == '\r')
+              {
+                reply_error (0, "BAD_FRAME");
+                return 2;
+              }
+          frame[length] = '\0';
+          return 1;
+        }
+
+      if (ch == 0)
+        {
+          contains_nul = 1;
+          continue;
+        }
+      if (length < FRAME_PAYLOAD_LIMIT + 1 && length + 1 < capacity)
+        frame[length++] = (char) ch;
+      else
+        overflow = 1;
+    }
+
+  if (overflow)
+    reply_error (0, "FRAME_TOO_LARGE");
+  else if (contains_nul)
+    reply_error (0, "BAD_FRAME");
+  else if (length)
+    reply_error (0, "UNTERMINATED_FRAME");
+  return 0;
 }
 
 static char *
@@ -68,29 +129,13 @@ main (int argc, char **argv)
   puts ("READY 1");
   fflush (stdout);
 
-  while (fgets (frame, sizeof (frame), stdin))
+  for (;;)
     {
-      size_t length = strlen (frame);
-      if (length == 0)
+      int frame_status = read_frame (frame, sizeof (frame));
+      if (frame_status == 0)
+        return 3;
+      if (frame_status == 2)
         continue;
-
-      if (frame[length - 1] != '\n')
-        {
-          if (! feof (stdin))
-            {
-              int ch;
-              while ((ch = fgetc (stdin)) != '\n' && ch != EOF)
-                ;
-              reply_error (0, "FRAME_TOO_LARGE");
-            }
-          else
-            {
-              reply_error (0, "UNTERMINATED_FRAME");
-            }
-          continue;
-        }
-
-      frame[strcspn (frame, "\r\n")] = '\0';
       if (! strcmp (frame, "EXIT 0"))
         {
           puts ("BYE 0");
@@ -135,6 +180,61 @@ main (int argc, char **argv)
           for (int i = 0; i < 300; ++i)
             putchar ('x');
           putchar ('\n');
+          fflush (stdout);
+          continue;
+        }
+
+      if (! strcmp (operation, "TEST_EMBEDDED_CR"))
+        {
+          token = next_token (&cursor);
+          if (! token || next_token (&cursor))
+            {
+              reply_error (request_id, "BAD_FRAME");
+              continue;
+            }
+          printf ("RES %d 42\rJUNK\n", request_id);
+          fflush (stdout);
+          continue;
+        }
+
+      if (! strcmp (operation, "TEST_CRLF_RESPONSE"))
+        {
+          token = next_token (&cursor);
+          if (! token || next_token (&cursor))
+            {
+              reply_error (request_id, "BAD_FRAME");
+              continue;
+            }
+          printf ("RES %d 42\r\n", request_id);
+          fflush (stdout);
+          continue;
+        }
+
+      if (! strcmp (operation, "TEST_EMBEDDED_NUL"))
+        {
+          token = next_token (&cursor);
+          if (! token || next_token (&cursor))
+            {
+              reply_error (request_id, "BAD_FRAME");
+              continue;
+            }
+          printf ("RES %d 42", request_id);
+          putchar (0);
+          puts ("JUNK");
+          fflush (stdout);
+          continue;
+        }
+
+      if (! strcmp (operation, "TEST_BAD_ARRAY_RESPONSE"))
+        {
+          if (! next_token (&cursor))
+            {
+              reply_error (request_id, "BAD_FRAME");
+              continue;
+            }
+          while (next_token (&cursor))
+            ;
+          printf ("RES %d 2 42 43 JUNK\n", request_id);
           fflush (stdout);
           continue;
         }

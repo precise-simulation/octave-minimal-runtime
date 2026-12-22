@@ -124,6 +124,11 @@ values and unknown operations and preserves finite subnormal inputs. Complex
 values, callbacks, persistent sessions, cancellation, and binary framing are
 deferred.
 
+Framing accepts LF and CRLF, strips only the single CR immediately preceding
+LF, and rejects embedded CR or NUL bytes. Array responses are tokenized and
+validated completely rather than relying on a numeric scanner that could
+silently ignore trailing junk.
+
 Octave 11.3's two-argument `popen2` defaults to asynchronous mode: POSIX pipe
 reads are nonblocking and Windows uses `PIPE_NOWAIT`. The wrapper's
 `fread`/`fclear` retry loop with `tic`/`toc` therefore provides a real bounded

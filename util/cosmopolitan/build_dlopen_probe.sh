@@ -157,10 +157,29 @@ worker_output="$(printf '%s\n' \
   'REQ 5 NOT_A_REAL_OPERATION 41' \
   'REQ 6 ADD_ONE_ARRAY 6 1 2 3 4 5 6' \
   'REQ 7 ADD_ONE_ARRAY 9 1 2 3 4 5 6 7 8 9' \
+  'REQ 8 ADD_ONE 41' \
   'EXIT 0' \
   | "$output_dir/cosmopolitan-extension-worker.com" --rpc-worker)"
 printf '%s\n' "$worker_output"
-expected_worker_output=$'READY 1\nRES 1 42\nERR 2 BAD_VALUE\nRES 3 1\nRES 4 4.9406564584124654e-324\nERR 5 UNKNOWN_OPERATION\nRES 6 6 2 3 4 5 6 7\nERR 7 ARRAY_TOO_LARGE\nBYE 0'
+expected_worker_output=$'READY 1\nRES 1 42\nERR 2 BAD_VALUE\nRES 3 1\nRES 4 4.9406564584124654e-324\nERR 5 UNKNOWN_OPERATION\nRES 6 6 2 3 4 5 6 7\nERR 7 ARRAY_TOO_LARGE\nRES 8 42\nBYE 0'
+
+crlf_output="$(printf 'REQ 9 ADD_ONE 41\r\nREQ 10 ADD_ONE 41\rJUNK\nEXIT 0\n' \
+  | "$output_dir/cosmopolitan-extension-worker.com" --rpc-worker)"
+expected_crlf_output=$'READY 1\nRES 9 42\nERR 0 BAD_FRAME\nBYE 0'
+if [[ "$crlf_output" != "$expected_crlf_output" ]]; then
+  echo "portable extension worker did not enforce strict CR/LF framing" >&2
+  printf '%s\n' "$crlf_output" >&2
+  exit 1
+fi
+
+nul_output="$(printf 'REQ 11 ADD_ONE 41\0JUNK\nEXIT 0\n' \
+  | "$output_dir/cosmopolitan-extension-worker.com" --rpc-worker)"
+expected_nul_output=$'READY 1\nERR 0 BAD_FRAME\nBYE 0'
+if [[ "$nul_output" != "$expected_nul_output" ]]; then
+  echo "portable extension worker accepted an embedded NUL byte" >&2
+  printf '%s\n' "$nul_output" >&2
+  exit 1
+fi
 if [[ "$worker_output" != "$expected_worker_output" ]]; then
   echo "portable extension worker returned an unexpected protocol transcript" >&2
   exit 1

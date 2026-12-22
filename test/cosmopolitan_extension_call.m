@@ -18,8 +18,9 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
       error ("cosmopolitan_extension_call:operation", ...
              "operation may contain only uppercase ASCII letters, digits, and underscores");
     endif
-  endif
-  is_array_operation = strcmp (operation, "ADD_ONE_ARRAY");
+  endfor
+  is_array_operation = strcmp (operation, "ADD_ONE_ARRAY")
+                       || strcmp (operation, "TEST_BAD_ARRAY_RESPONSE");
   if (! (isa (value, "double") || isa (value, "single"))
       || ! isreal (value) || isempty (value) || ! all (isfinite (value(:))))
     error ("cosmopolitan_extension_call:value", ...
@@ -50,7 +51,7 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
     endif
     l_expect (ready, "READY 1");
     if (is_array_operation)
-      request = sprintf ("REQ 1 ADD_ONE_ARRAY %d", numel (value));
+      request = sprintf ("REQ 1 %s %d", operation, numel (value));
       for k = 1:numel (value)
         request = [request, sprintf (" %.17g", double (value(k)))];
       endfor
@@ -72,7 +73,7 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
              "worker returned an invalid response frame: %s", response);
     endif
     if (is_array_operation)
-      values = sscanf (response(length (prefix) + 1:end), "%f");
+      values = l_parse_number_list (response(length (prefix) + 1:end));
       if (numel (values) != numel (value) + 1 || values(1) != numel (value)
           || ! all (isfinite (values(2:end))))
         error ("cosmopolitan_extension_call:response", ...
@@ -137,17 +138,30 @@ function [line, child_reaped, child_status, wait_message] = ...
   while (toc (started) < timeout_seconds)
     [byte, count] = fread (fid, 1, "uint8=>uint8");
     if (count == 1)
-      if (byte == 10)
-        line = char (bytes);
-        return;
+      if (byte == 0)
+        error ("cosmopolitan_extension_call:protocol", ...
+               "worker response contained an embedded NUL byte");
       endif
-      if (byte != 13)
-        if (numel (bytes) >= 254)
+      if (byte == 10)
+        if (! isempty (bytes) && bytes(end) == 13)
+          bytes(end) = [];
+        endif
+        if (numel (bytes) > 254)
           error ("cosmopolitan_extension_call:frame_size", ...
                  "worker response exceeded the 254-byte frame limit");
         endif
-        bytes(end + 1) = byte;
+        if (any (bytes == 13))
+          error ("cosmopolitan_extension_call:protocol", ...
+                 "worker response contained an embedded carriage return");
+        endif
+        line = char (bytes);
+        return;
       endif
+      if (numel (bytes) >= 255)
+        error ("cosmopolitan_extension_call:frame_size", ...
+               "worker response exceeded the 254-byte frame limit");
+      endif
+      bytes(end + 1) = byte;
       continue;
     endif
     [waited_pid, child_status, wait_message] = ...
@@ -166,6 +180,37 @@ function [line, child_reaped, child_status, wait_message] = ...
   endwhile
   error ("cosmopolitan_extension_call:timeout", ...
          "timed out waiting for an extension RPC frame");
+endfunction
+
+function values = l_parse_number_list (text)
+  values = [];
+  start = 1;
+  text_length = length (text);
+  while (start <= text_length)
+    while (start <= text_length && text(start) == ' ')
+      start += 1;
+    endwhile
+    if (start > text_length)
+      break;
+    endif
+    stop = start;
+    while (stop <= text_length && text(stop) != ' ')
+      stop += 1;
+    endwhile
+    token = text(start:stop - 1);
+    if (any (token == char (9)) || any (token == char (13))
+        || any (token == char (0)))
+      error ("cosmopolitan_extension_call:response", ...
+             "worker array response contained a non-space separator");
+    endif
+    value = str2double (token);
+    if (! isfinite (value))
+      error ("cosmopolitan_extension_call:response", ...
+             "worker array response contained an invalid numeric token");
+    endif
+    values(end + 1) = value;
+    start = stop + 1;
+  endwhile
 endfunction
 
 function l_expect (actual, expected)

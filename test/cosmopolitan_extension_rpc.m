@@ -117,5 +117,47 @@ function cosmopolitan_extension_rpc ()
            "RPC wrapper did not reject an oversized worker response");
   endif
 
+  rejected_embedded_cr = false;
+  try
+    cosmopolitan_extension_call (worker, 41, "TEST_EMBEDDED_CR");
+  catch err
+    rejected_embedded_cr = strcmp (err.identifier, ...
+                                   "cosmopolitan_extension_call:protocol");
+  end_try_catch
+  if (! rejected_embedded_cr)
+    error ("cosmopolitan_extension_rpc:protocol", ...
+           "RPC wrapper accepted an embedded carriage return in a response");
+  endif
+
+  result = cosmopolitan_extension_call (worker, 41, "TEST_CRLF_RESPONSE");
+  if (result != 42)
+    error ("cosmopolitan_extension_rpc:protocol", ...
+           "RPC wrapper did not accept a valid CRLF response frame");
+  endif
+
+  rejected_embedded_nul = false;
+  try
+    cosmopolitan_extension_call (worker, 41, "TEST_EMBEDDED_NUL");
+  catch err
+    rejected_embedded_nul = strcmp (err.identifier, ...
+                                    "cosmopolitan_extension_call:protocol");
+  end_try_catch
+  if (! rejected_embedded_nul)
+    error ("cosmopolitan_extension_rpc:protocol", ...
+           "RPC wrapper accepted an embedded NUL byte in a response");
+  endif
+
+  rejected_bad_array_response = false;
+  try
+    cosmopolitan_extension_call (worker, [1, 2], "TEST_BAD_ARRAY_RESPONSE");
+  catch err
+    rejected_bad_array_response = strcmp (err.identifier, ...
+                                          "cosmopolitan_extension_call:response");
+  end_try_catch
+  if (! rejected_bad_array_response)
+    error ("cosmopolitan_extension_rpc:response", ...
+           "RPC wrapper accepted trailing junk in an array response");
+  endif
+
   disp ("COSMOPOLITAN_EXTENSION_RPC:worker=pass");
 endfunction
