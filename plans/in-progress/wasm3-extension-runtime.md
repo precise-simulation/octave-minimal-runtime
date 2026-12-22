@@ -32,6 +32,9 @@ host reacquires linear memory after a call before reading results so a guest
 grows its memory during the array call, exercising that path. The two modules
 intentionally implement different increments, proving that behavior comes from
 the selected runtime-loaded module rather than a hard-coded host implementation.
+Both modules place a sentinel data byte immediately after the 64-byte ABI v1
+array-staging region; the eight-element probe verifies that host staging does
+not overwrite guest data outside the reserved range.
 
 ## Current boundary and next work
 
@@ -44,8 +47,11 @@ memories, multiple memories, non-canonical LEB encodings, duplicate or
 out-of-order standard sections, truncated sections, and linear-memory maxima
 above 16 MiB before Wasm3 instantiates the module. Calls have a
 1,000,000-operation interpreter budget enforced by a reproducible patch to
-Wasm3's dispatch path. Trap, fuel
-exhaustion, and non-finite-result tests verify that failed calls do not modify
+Wasm3's dispatch path. The build also corrects Wasm3 0.5.0's start-function
+index-zero check, and tests an index-zero start trap and fuel-exhausting start.
+The pinned runtime's zero-page memory-maximum sentinel collision is corrected
+as well; the regression verifies that a zero-maximum memory cannot grow.
+Trap, fuel exhaustion, and non-finite-result tests verify that failed calls do not modify
 caller-owned output buffers. A wall-clock deadline and native stack-exhaustion
 recovery are not implemented; these remain isolation requirements to resolve
 before production use or an Octave-facing integration.

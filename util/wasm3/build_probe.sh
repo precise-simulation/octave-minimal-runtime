@@ -116,12 +116,45 @@ awk '
   { print }
   END { if (! removed) exit 1 }
 ' "$exec_header" > "$exec_header.tmp" && mv "$exec_header.tmp" "$exec_header"
+
+# Wasm3 0.5.0 accidentally treats start-function index zero as "no start".
+# The parser uses -1 as the absent sentinel, so test the actual sentinel.
+env_source="$wasm3_source_dir/source/m3_env.c"
+awk '
+  $0 == "        if (function->module->startFunction)" {
+    print "        if (function->module->startFunction >= 0)"
+    patched = 1
+    next
+  }
+  { print }
+  END { if (! patched) exit 1 }
+' "$env_source" > "$env_source.tmp" && mv "$env_source.tmp" "$env_source"
+
+# The preflight requires explicit memory maxima, so zero is a real maximum,
+# not Wasm3's historical "unspecified maximum" sentinel.
+awk '
+  $0 == "        io_runtime->memory.maxPages = maxPages ? maxPages : 65536;" {
+    print "        io_runtime->memory.maxPages = maxPages;"
+    patched = 1
+    next
+  }
+  { print }
+  END { if (! patched) exit 1 }
+' "$env_source" > "$env_source.tmp" && mv "$env_source.tmp" "$env_source"
 grep -q 'return wasm3_fuel_check ();' "$core_source" || {
   echo "could not install the pinned Wasm3 instruction-budget hook" >&2
   exit 1
 }
 grep -q 'm3_ExecuteNextOpWithFuel (d_m3OpAllArgs)' "$exec_defs" || {
   echo "could not instrument Wasm3 interpreter dispatch" >&2
+  exit 1
+}
+grep -q 'if (function->module->startFunction >= 0)' "$env_source" || {
+  echo "could not fix the pinned Wasm3 start-function index-zero check" >&2
+  exit 1
+}
+grep -q 'io_runtime->memory.maxPages = maxPages;' "$env_source" || {
+  echo "could not preserve a zero-page explicit Wasm memory maximum" >&2
   exit 1
 }
 
@@ -155,6 +188,7 @@ fuel_exhaustion_module="$output_dir/wasm3-extension-probe-fuel-exhaustion.wasm"
 nonfinite_module="$output_dir/wasm3-extension-probe-nonfinite.wasm"
 start_fuel_module="$output_dir/wasm3-extension-probe-start-fuel.wasm"
 start_trap_module="$output_dir/wasm3-extension-probe-start-trap.wasm"
+zero_max_memory_module="$output_dir/wasm3-extension-probe-zero-max-memory.wasm"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe.wat" -o "$module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_bad_abi.wat" -o "$bad_abi_module"
@@ -177,6 +211,7 @@ printf '\x00asm\x01\x00\x00\x00\x05\x07\x02\x01\x01\x01\x01\x01\x01' > "$multipl
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_nonfinite.wat" -o "$nonfinite_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_start_fuel.wat" -o "$start_fuel_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_start_trap.wat" -o "$start_trap_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_zero_max_memory.wat" -o "$zero_max_memory_module"
 
 probe="$output_dir/wasm3-probe"
 if [[ "$wabt_platform" == windows-x64 ]]; then
@@ -263,6 +298,9 @@ printf '%s (%s)\n' "$nonfinite_output" "$(basename "$nonfinite_module")"
 start_fuel_output="$("$probe" "$start_fuel_module" 1 expect-fuel-rejection)"
 printf '%s (%s)\n' "$start_fuel_output" "$(basename "$start_fuel_module")"
 [[ "$start_fuel_output" == "WASM3_POLICY_REJECTION=pass" ]]
+zero_max_memory_output="$("$probe" "$zero_max_memory_module" 1 expect-zero-max-memory)"
+printf '%s (%s)\n' "$zero_max_memory_output" "$(basename "$zero_max_memory_module")"
+[[ "$zero_max_memory_output" == "WASM3_ZERO_MAX_MEMORY=pass" ]]
 
 (cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
   wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \
@@ -279,12 +317,16 @@ printf '%s (%s)\n' "$start_fuel_output" "$(basename "$start_fuel_module")"
   wasm3-extension-probe-nonfinite.wasm \
   wasm3-extension-probe-start-fuel.wasm \
   wasm3-extension-probe-start-trap.wasm \
+  wasm3-extension-probe-zero-max-memory.wasm \
   > wasm3-probe.sha256)
 {
   printf 'wasm3_version=%s\n' "$WASM3_VERSION"
   printf 'wasm3_commit=%s\n' "$WASM3_COMMIT"
   printf 'wasm3_source_sha256=%s\n' "$WASM3_SHA256"
   printf 'wasm3_instruction_budget=1000000\n'
+  printf 'wasm3_start_function_index_zero_fix=true\n'
+  printf 'wasm3_array_staging_bytes=64\n'
+  printf 'wasm3_zero_page_memory_max_preserved=true\n'
   printf 'wabt_version=%s\n' "$WABT_VERSION"
   printf 'wabt_platform=%s\n' "$wabt_platform"
   printf 'wabt_archive_sha256=%s\n' "$wabt_sha256"
@@ -311,6 +353,7 @@ printf '%s (%s)\n' "$start_fuel_output" "$(basename "$start_fuel_module")"
   printf 'nonfinite_module_sha256=%s\n' "$(sha256sum "$nonfinite_module" | awk '{print $1}')"
   printf 'start_fuel_module_sha256=%s\n' "$(sha256sum "$start_fuel_module" | awk '{print $1}')"
   printf 'start_trap_module_sha256=%s\n' "$(sha256sum "$start_trap_module" | awk '{print $1}')"
+  printf 'zero_max_memory_module_sha256=%s\n' "$(sha256sum "$zero_max_memory_module" | awk '{print $1}')"
   printf 'primary_output=%s\n' "$probe_output"
   printf 'alternate_output=%s\n' "$alternate_output"
   printf 'invalid_module_rejected=true\n'

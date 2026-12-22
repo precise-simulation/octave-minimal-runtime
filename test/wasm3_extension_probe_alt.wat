@@ -1,5 +1,6 @@
 (module
   (memory (export "memory") 1 256)
+  (data (i32.const 64) "\2a")
 
   (func (export "abi_version") (result i32)
     i32.const 1)
@@ -41,5 +42,12 @@
         i32.const 1
         i32.add
         local.set $index
-        br $loop)))
+        br $loop))
+    i32.const 64
+    i32.load8_u
+    i32.const 42
+    i32.ne
+    if
+      unreachable
+    end)
 )

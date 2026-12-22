@@ -43,6 +43,7 @@ void wasm3_module_free (wasm3_module *module);
 wasm3_status wasm3_call_scalar (wasm3_module *module, const char *export_name,
                                 double input, double *output,
                                 char *error_text, size_t error_capacity);
+/* ABI v1 reserves guest linear-memory bytes [0, 64) for array staging. */
 wasm3_status wasm3_call_array (wasm3_module *module, const char *export_name,
                                double *values, uint32_t count,
                                char *error_text, size_t error_capacity);

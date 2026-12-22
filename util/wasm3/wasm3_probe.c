@@ -11,7 +11,7 @@ main (int argc, char **argv)
   wasm3_module module = { 0 };
   char error_text[256] = { 0 };
   double result = 0.0;
-  double values[] = { 1.0, 2.0, 3.0, 4.0 };
+  double values[] = { 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0 };
   double expected_add;
 
   if (argc == 4)
@@ -59,7 +59,9 @@ main (int argc, char **argv)
               || (! array_call && ! nonfinite_call && scalar_output != 123.0)
               || ((array_call || nonfinite_call)
                   && (values[0] != 1.0 || values[1] != 2.0
-                      || values[2] != 3.0 || values[3] != 4.0)))
+                      || values[2] != 3.0 || values[3] != 4.0
+                      || values[4] != 5.0 || values[5] != 6.0
+                      || values[6] != 7.0 || values[7] != 8.0)))
             {
               fprintf (stderr, "WASM3_CALL_TRAP_ERROR=status=%d output=%.17g error=%s\n",
                        status, scalar_output, error_text);
@@ -70,6 +72,28 @@ main (int argc, char **argv)
           puts (fuel_call ? "WASM3_FUEL_EXHAUSTION=pass"
                  : nonfinite_call ? "WASM3_NONFINITE_RESULTS=pass"
                  : "WASM3_CALL_TRAP=pass");
+          return 0;
+        }
+      if (strcmp (argv[3], "expect-zero-max-memory") == 0)
+        {
+          double value = 17.0;
+          if (wasm3_module_load (&module, argv[1], error_text,
+                                 sizeof (error_text)) != WASM3_STATUS_OK)
+            {
+              fprintf (stderr, "WASM3_ZERO_MAX_MEMORY_LOAD_ERROR=%s\n", error_text);
+              return 13;
+            }
+          status = wasm3_call_array (&module, "add_one_array", &value, 1,
+                                     error_text, sizeof (error_text));
+          if (status != WASM3_STATUS_MEMORY_BOUNDS || value != 17.0)
+            {
+              fprintf (stderr, "WASM3_ZERO_MAX_MEMORY_ERROR=status=%d value=%.17g error=%s\n",
+                       status, value, error_text);
+              wasm3_module_free (&module);
+              return 14;
+            }
+          wasm3_module_free (&module);
+          puts ("WASM3_ZERO_MAX_MEMORY=pass");
           return 0;
         }
       if (strcmp (argv[3], "expect-abi-rejection") == 0)
@@ -135,7 +159,7 @@ main (int argc, char **argv)
       wasm3_module_free (&module);
       return 3;
     }
-  if (wasm3_call_array (&module, "add_one_array", values, 4,
+  if (wasm3_call_array (&module, "add_one_array", values, 8,
                         error_text, sizeof (error_text)) != 0)
     {
       fprintf (stderr, "WASM3_ARRAY_ERROR=%s\n", error_text);
@@ -158,7 +182,7 @@ main (int argc, char **argv)
       wasm3_module_free (&module);
       return 7;
     }
-  for (uint32_t i = 0; i < 4; ++i)
+  for (uint32_t i = 0; i < 8; ++i)
     if (values[i] != (double) (i + 1) + expected_add)
       {
         fprintf (stderr, "WASM3_ARRAY_MISMATCH index=%u value=%.17g\n", i, values[i]);
