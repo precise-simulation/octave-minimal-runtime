@@ -72,7 +72,7 @@ grep -Eq '[[:space:]]U[[:space:]]+ape_exported_value$' "$undefined_symbols" || {
   -o "$output_dir/cosmo-dlopen-probe.com" \
   "$script_dir/dlopen-probe/main.c"
 
-self_output="$(cd "$output_dir" && ./cosmo-dlopen-probe.com ./libself-contained.so)"
+self_output="$(cd "$output_dir" && ./cosmo-dlopen-probe.com ./libself-contained.so call 2>&1)"
 printf '%s\n' "$self_output"
 grep -Fxq 'COSMO_DLOPEN_PROBE:value=23' <<< "$self_output" || {
   echo "self-contained host DSO did not load and execute" >&2
@@ -80,14 +80,19 @@ grep -Fxq 'COSMO_DLOPEN_PROBE:value=23' <<< "$self_output" || {
 }
 
 set +e
-import_output="$(cd "$output_dir" && ./cosmo-dlopen-probe.com ./libimports-executable.so 2>&1)"
+import_output="$(cd "$output_dir" && ./cosmo-dlopen-probe.com ./libimports-executable.so load-only 2>&1)"
 import_status=$?
 set -e
 printf '%s\n' "$import_output"
+printf 'COSMO_DLOPEN_PROBE:import-exit-status=%s\n' "$import_status"
 if [[ $import_status -eq 0 ]]; then
   echo "unexpectedly resolved a host DSO import from the APE executable" >&2
   exit 1
 fi
+grep -Fq 'COSMO_DLOPEN_PROBE:load-failed:' <<< "$import_output" || {
+  echo "the importing DSO did not fail cleanly during the dlopen step" >&2
+  exit 1
+}
 grep -Fq 'ape_exported_value' <<< "$import_output" || {
   echo "the importing DSO failed for a reason other than its unresolved APE symbol" >&2
   exit 1
