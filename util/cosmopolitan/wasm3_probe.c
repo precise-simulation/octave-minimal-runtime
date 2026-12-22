@@ -1,0 +1,61 @@
+#include "wasm3_extension_runtime.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int
+main (int argc, char **argv)
+{
+  cosmo_wasm_module module = { 0 };
+  char error_text[256] = { 0 };
+  double result = 0.0;
+  double values[] = { 1.0, 2.0, 3.0, 4.0 };
+  double expected_add;
+
+  if (argc != 3)
+    {
+      fprintf (stderr, "usage: %s MODULE.wasm EXPECTED_ADD\n", argv[0]);
+      return 64;
+    }
+  expected_add = strtod (argv[2], NULL);
+  if (cosmo_wasm_module_load (&module, argv[1], error_text, sizeof (error_text)) != 0)
+    {
+      fprintf (stderr, "WASM3_LOAD_ERROR=%s\n", error_text);
+      return 1;
+    }
+  if (cosmo_wasm_call_scalar (&module, "add_one", 41.0, &result,
+                              error_text, sizeof (error_text)) != 0
+      || result != 41.0 + expected_add)
+    {
+      fprintf (stderr, "WASM3_SCALAR_ERROR=%s result=%.17g\n", error_text, result);
+      cosmo_wasm_module_free (&module);
+      return 2;
+    }
+  if (cosmo_wasm_call_scalar (&module, "identity", 4.9406564584124654e-324,
+                              &result, error_text, sizeof (error_text)) != 0
+      || result != 4.9406564584124654e-324)
+    {
+      fprintf (stderr, "WASM3_IDENTITY_ERROR=%s result=%.17g\n", error_text, result);
+      cosmo_wasm_module_free (&module);
+      return 3;
+    }
+  if (cosmo_wasm_call_array (&module, "add_one_array", values, 4,
+                             error_text, sizeof (error_text)) != 0)
+    {
+      fprintf (stderr, "WASM3_ARRAY_ERROR=%s\n", error_text);
+      cosmo_wasm_module_free (&module);
+      return 4;
+    }
+  for (uint32_t i = 0; i < 4; ++i)
+    if (values[i] != (double) (i + 1) + expected_add)
+      {
+        fprintf (stderr, "WASM3_ARRAY_MISMATCH index=%u value=%.17g\n", i, values[i]);
+        cosmo_wasm_module_free (&module);
+        return 5;
+      }
+
+  cosmo_wasm_module_free (&module);
+  puts ("WASM3_EXTENSION_PROBE=pass");
+  return 0;
+}

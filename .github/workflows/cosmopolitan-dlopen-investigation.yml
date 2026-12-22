@@ -1,0 +1,234 @@
+name: Cosmopolitan dynamic module investigation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - investigate/cosmopolitan-dynamic-modules
+    paths:
+      - .github/workflows/cosmopolitan-dlopen-investigation.yml
+      - util/cosmopolitan/arch.sh
+      - util/cosmopolitan/build_dlopen_probe.sh
+      - util/cosmopolitan/build_wasm3_probe.sh
+      - util/cosmopolitan/dlopen-probe/**
+      - util/cosmopolitan/extension-worker.c
+      - util/cosmopolitan/wasm3_extension_runtime.c
+      - util/cosmopolitan/wasm3_extension_runtime.h
+      - util/cosmopolitan/wasm3_probe.c
+      - test/cosmopolitan_extension_call.m
+      - test/cosmopolitan_extension_session.m
+      - test/cosmopolitan_extension_rpc.m
+      - test/cosmopolitan_extension_probe.wat
+      - test/cosmopolitan_extension_probe_alt.wat
+      - util/cosmopolitan/README.md
+      - plans/in-progress/cosmopolitan-dynamic-modules.md
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  linux-x86_64-symbol-resolution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run the pinned Cosmopolitan loader probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          work_dir="$RUNNER_TEMP/cosmopolitan-dlopen-investigation"
+          bash util/cosmopolitan/build_dlopen_probe.sh "$work_dir"
+          COSMOCC_TOOLCHAIN_DIR="$work_dir/cosmocc" \
+            bash util/cosmopolitan/build_wasm3_probe.sh "$work_dir"
+
+      - name: Upload probe binaries and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-dlopen-symbol-resolution-x86_64
+          path: |
+            ${{ runner.temp }}/cosmopolitan-dlopen-investigation/out/**
+            ${{ runner.temp }}/cosmopolitan-dlopen-investigation/evidence/**
+          if-no-files-found: error
+          retention-days: 14
+
+  latest-qualified-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run_id: ${{ steps.lookup.outputs.run_id }}
+
+    steps:
+      - name: Find latest successful main-branch Octave core run
+        id: lookup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          response="$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/build-cosmopolitan-poc.yml/runs?branch=main&status=completed&per_page=20")"
+          run_id="$(jq -r '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "main")] | first | .id // empty' <<< "$response")"
+          if [[ -z "$run_id" ]]; then
+            echo "no successful main-branch Cosmopolitan Octave core run was found" >&2
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Using qualified Octave core run $run_id"
+
+  run-portable-extension-worker:
+    needs:
+      - linux-x86_64-symbol-resolution
+      - latest-qualified-core
+    name: run-portable-extension-worker-${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+          - target: windows
+            runner: windows-2025
+          - target: macos
+            runner: macos-15-intel
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Download qualified x86-64 Octave core APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-poc-x86_64-octave-core
+          path: ${{ runner.temp }}/cosmopolitan-extension-rpc/core
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.latest-qualified-core.outputs.run_id }}
+
+      - name: Download portable extension worker APE
+        uses: actions/download-artifact@v8
+        with:
+          name: cosmopolitan-dlopen-symbol-resolution-x86_64
+          path: ${{ runner.temp }}/cosmopolitan-extension-rpc/worker
+
+      - name: Verify and call the portable worker on ${{ matrix.target }}
+        if: ${{ matrix.target != 'windows' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cosmopolitan-extension-rpc"
+          out="$root/core/out"
+          ape="$out/octave-cli.com"
+          worker="$root/worker/out/cosmopolitan-extension-worker.com"
+          wasm_probe="$root/worker/out/cosmopolitan-wasm3-probe.com"
+          test -f "$ape"
+          test -f "$worker"
+          test -f "$wasm_probe"
+          python3 - "$ape" "$ape.sha256" "$worker" "$worker.sha256" "$wasm_probe" "$root/worker/out/cosmopolitan-wasm3-probe.sha256" <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import sys
+
+          for binary, checksum in zip(sys.argv[1::2], sys.argv[2::2]):
+              expected = Path(checksum).read_text().split()[0].lower()
+              actual = sha256(Path(binary).read_bytes()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"SHA-256 mismatch for {binary}: {actual} != {expected}")
+          PY
+          (cd "$root/worker/out" && sha256sum --check --strict cosmopolitan-wasm3-probe.sha256)
+          wasm_output="$(cd "$root/worker/out" && ./cosmopolitan-wasm3-probe.com cosmopolitan-extension-probe.wasm 1)"
+          printf '%s\n' "$wasm_output"
+          [[ "$wasm_output" == 'WASM3_EXTENSION_PROBE=pass' ]]
+          wasm_alt_output="$(cd "$root/worker/out" && ./cosmopolitan-wasm3-probe.com cosmopolitan-extension-probe-alt.wasm 2)"
+          printf '%s\n' "$wasm_alt_output"
+          [[ "$wasm_alt_output" == 'WASM3_EXTENSION_PROBE=pass' ]]
+          cp "$worker" "$out/cosmopolitan-extension-worker.com"
+          cp test/cosmopolitan_extension_call.m test/cosmopolitan_extension_session.m test/cosmopolitan_extension_rpc.m "$out/"
+          chmod +x "$ape" "$out/cosmopolitan-extension-worker.com"
+          set +e
+          output="$(cd "$out" && OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
+            ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
+            --no-init-path --eval 'disp("COSMOPOLITAN_EXTENSION_RPC:started"); addpath(pwd); cosmopolitan_extension_rpc()' 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [[ $status -ne 0 ]]; then
+            echo "portable extension worker test exited with status $status" >&2
+            exit "$status"
+          fi
+          printf '%s\n' "$output" | tr -d '\r' \
+            | grep -qx 'COSMOPOLITAN_EXTENSION_RPC:worker=pass'
+
+      - name: Verify and call the portable worker on Windows
+        if: ${{ matrix.target == 'windows' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'cosmopolitan-extension-rpc'
+          $out = Join-Path $root 'core\out'
+          $workerDir = Join-Path $root 'worker\out'
+          $ape = Join-Path $out 'octave-cli.com'
+          $worker = Join-Path $workerDir 'cosmopolitan-extension-worker.com'
+          $workerChecksum = Join-Path $workerDir 'cosmopolitan-extension-worker.com.sha256'
+          $wasmProbe = Join-Path $workerDir 'cosmopolitan-wasm3-probe.com'
+          $wasmChecksum = Join-Path $workerDir 'cosmopolitan-wasm3-probe.sha256'
+          if (-not (Test-Path -LiteralPath $ape -PathType Leaf)) { throw "Octave core APE is missing: $ape" }
+          $expectedApe = ((Get-Content -LiteralPath ($ape + '.sha256') -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualApe = (Get-FileHash -LiteralPath $ape -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualApe -ne $expectedApe) { throw "Octave core APE checksum mismatch" }
+          $expectedWorker = ((Get-Content -LiteralPath $workerChecksum -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualWorker = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualWorker -ne $expectedWorker) { throw "Extension worker checksum mismatch" }
+          foreach ($line in Get-Content -LiteralPath $wasmChecksum) {
+            $parts = $line -split '\s+'
+            $file = Join-Path $workerDir $parts[1]
+            $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $parts[0].ToLowerInvariant()) { throw "Wasm3 probe artifact checksum mismatch: $file" }
+          }
+          Push-Location $workerDir
+          try {
+            $wasmOutput = @(& $wasmProbe 'cosmopolitan-extension-probe.wasm' '1' 2>&1)
+            $wasmStatus = $LASTEXITCODE
+            $wasmAltOutput = @(& $wasmProbe 'cosmopolitan-extension-probe-alt.wasm' '2' 2>&1)
+            $wasmAltStatus = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          $wasmOutput | ForEach-Object { Write-Host $_ }
+          $wasmAltOutput | ForEach-Object { Write-Host $_ }
+          if ($wasmStatus -ne 0 -or -not ($wasmOutput | Where-Object { ([string] $_).Trim() -eq 'WASM3_EXTENSION_PROBE=pass' })) {
+            throw "Wasm3 primary module probe failed on Windows (status $wasmStatus)"
+          }
+          if ($wasmAltStatus -ne 0 -or -not ($wasmAltOutput | Where-Object { ([string] $_).Trim() -eq 'WASM3_EXTENSION_PROBE=pass' })) {
+            throw "Wasm3 alternate module probe failed on Windows (status $wasmAltStatus)"
+          }
+          Copy-Item -LiteralPath $worker -Destination (Join-Path $out 'cosmopolitan-extension-worker.com') -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_extension_call.m') -Destination $out -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_extension_session.m') -Destination $out -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_extension_rpc.m') -Destination $out -Force
+          $env:OCTAVE_HOME = ''
+          $env:OCTAVE_EXEC_HOME = ''
+          $env:OCTAVE_PATH = ''
+          Push-Location $out
+          try {
+            $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp("COSMOPOLITAN_EXTENSION_RPC:started"); addpath(pwd); cosmopolitan_extension_rpc()' 2>&1)
+            $status = $LASTEXITCODE
+          } finally {
+            Pop-Location
+          }
+          $output | ForEach-Object { Write-Host $_ }
+          if ($status -ne 0 -or -not ($output | Where-Object { ([string] $_).Trim() -eq 'COSMOPOLITAN_EXTENSION_RPC:worker=pass' })) {
+            throw "Portable extension worker RPC failed on Windows (status $status): $($output -join ' | ')"
+          }
