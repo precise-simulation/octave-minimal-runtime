@@ -613,6 +613,7 @@ worker_request (wasm3_worker_state *state, uint16_t operation,
   uint8_t diagnostic[255];
   uint64_t request_id;
   int timed_out;
+  const char *failure_message = "invalid worker response";
   if (!state || state->magic != WASM3_WORKER_STATE_MAGIC || state->dead
       || state->next_request_id == UINT64_MAX)
     {
@@ -624,22 +625,49 @@ worker_request (wasm3_worker_state *state, uint16_t operation,
   header.request_id = request_id;
   header.payload_length = payload_length;
   header.status = 0;
-  if (!wasm3_worker_header_encode (raw_header, &header, 0)
-      || !worker_write (state, raw_header, sizeof (raw_header), deadline)
-      || (payload_length && !worker_write (state, payload, payload_length, deadline))
-      || !worker_read (state, raw_header, sizeof (raw_header), deadline)
-      || !wasm3_worker_header_decode (&response_header, raw_header, 1)
-      || response_header.operation != operation
-      || response_header.request_id != request_id)
+  if (!wasm3_worker_header_encode (raw_header, &header, 0))
     goto protocol_failure;
+  if (!worker_write (state, raw_header, sizeof (raw_header), deadline))
+    {
+      failure_message = "could not write worker request header";
+      goto protocol_failure;
+    }
+  if (payload_length && !worker_write (state, payload, payload_length, deadline))
+    {
+      failure_message = "could not write worker request payload";
+      goto protocol_failure;
+    }
+  if (!worker_read (state, raw_header, sizeof (raw_header), deadline))
+    {
+      failure_message = "worker closed IPC before response header";
+      goto protocol_failure;
+    }
+  if (!wasm3_worker_header_decode (&response_header, raw_header, 1))
+    {
+      failure_message = "worker returned an invalid response header";
+      goto protocol_failure;
+    }
+  if (response_header.operation != operation
+      || response_header.request_id != request_id)
+    {
+      failure_message = "worker response did not match the request";
+      goto protocol_failure;
+    }
   if (response_header.status != WASM3_STATUS_OK)
     {
       if (response_header.payload_length
-          && (!worker_read (state, diagnostic, response_header.payload_length,
-                            deadline)
-              || !wasm3_worker_utf8_valid (diagnostic,
-                                           response_header.payload_length)))
-        goto protocol_failure;
+          && !worker_read (state, diagnostic, response_header.payload_length,
+                           deadline))
+        {
+          failure_message = "worker closed IPC during error diagnostic";
+          goto protocol_failure;
+        }
+      if (response_header.payload_length
+          && !wasm3_worker_utf8_valid (diagnostic, response_header.payload_length))
+        {
+          failure_message = "worker returned an invalid UTF-8 diagnostic";
+          goto protocol_failure;
+        }
       if (response_header.payload_length && error_text && error_capacity
           && response_header.payload_length < error_capacity)
         {
@@ -659,10 +687,17 @@ worker_request (wasm3_worker_state *state, uint16_t operation,
         }
       return (wasm3_status) response_header.status;
     }
-  if (response_header.payload_length != expected_response_length
-      || (expected_response_length
-          && !worker_read (state, response, expected_response_length, deadline)))
-    goto protocol_failure;
+  if (response_header.payload_length != expected_response_length)
+    {
+      failure_message = "worker response payload length did not match the request";
+      goto protocol_failure;
+    }
+  if (expected_response_length
+      && !worker_read (state, response, expected_response_length, deadline))
+    {
+      failure_message = "worker closed IPC during response payload";
+      goto protocol_failure;
+    }
   if (operation != WASM3_WORKER_OP_SHUTDOWN && !worker_alive (state))
     {
       worker_terminate (state);
@@ -677,7 +712,7 @@ protocol_failure:
   worker_terminate (state);
   set_error (error_text, error_capacity,
              timed_out ? "WASM worker request deadline exceeded"
-             : "WASM worker exited or returned an invalid protocol response");
+             : failure_message);
   return timed_out ? WASM3_STATUS_RESOURCE_LIMIT : WASM3_STATUS_IO_ERROR;
 }
 
