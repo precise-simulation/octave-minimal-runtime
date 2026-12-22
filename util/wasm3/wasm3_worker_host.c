@@ -536,17 +536,15 @@ worker_stop (wasm3_worker_state *state)
 static int
 worker_alive (wasm3_worker_state *state)
 {
-  int status;
-  pid_t result;
-  if (state->reaped || state->process <= 0)
+  uint8_t unexpected_byte;
+  ssize_t result;
+  if (state->socket_fd < 0 || state->process <= 0)
     return 0;
   do
-    result = waitpid (state->process, &status, WNOHANG);
+    result = recv (state->socket_fd, &unexpected_byte, 1, MSG_PEEK);
   while (result < 0 && errno == EINTR);
-  if (result == 0)
+  if (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
     return 1;
-  if (result == state->process || (result < 0 && errno == ECHILD))
-    state->reaped = 1;
   return 0;
 }
 
