@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native-host-probe:
+  native-unix-probe:
     name: native-${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -29,13 +29,8 @@ jobs:
         include:
           - target: linux-x86_64
             runner: ubuntu-24.04
-            shell: bash
           - target: macos-arm64
             runner: macos-15
-            shell: bash
-          - target: windows-x86_64
-            runner: windows-2025
-            shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,14 +51,40 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-gcc curl tar coreutils
       - name: Build and execute independently loadable Wasm3 modules
-        shell: ${{ matrix.shell }}
+        run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
+      - name: Upload probe and reproducibility evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm3-native-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/wasm3-extension-runtime/out/**
+            ${{ runner.temp }}/wasm3-extension-runtime/evidence/**
+          if-no-files-found: error
+          retention-days: 14
+
+  native-windows-probe:
+    name: native-windows-x86_64
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Install native Windows toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc curl tar coreutils
+      - name: Build and execute independently loadable Wasm3 modules
+        shell: 'msys2 {0}'
         env:
           CC: gcc
         run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
       - name: Upload probe and reproducibility evidence
         uses: actions/upload-artifact@v4
         with:
-          name: wasm3-native-${{ matrix.target }}
+          name: wasm3-native-windows-x86_64
           path: |
             ${{ runner.temp }}/wasm3-extension-runtime/out/**
             ${{ runner.temp }}/wasm3-extension-runtime/evidence/**
