@@ -7,6 +7,7 @@
 #include "wasm3.h"
 
 #define WASM3_EXTENSION_ABI_VERSION 1u
+#define WASM3_MAX_INSTRUCTIONS_PER_CALL UINT64_C(1000000)
 
 typedef enum
 {

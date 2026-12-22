@@ -18,6 +18,60 @@ main (int argc, char **argv)
     {
       wasm3_status expected_status;
       wasm3_status status;
+      if (strcmp (argv[3], "expect-scalar-trap") == 0
+          || strcmp (argv[3], "expect-array-trap") == 0
+          || strcmp (argv[3], "expect-fuel-exhaustion") == 0
+          || strcmp (argv[3], "expect-nonfinite-results") == 0)
+        {
+          int array_call = strcmp (argv[3], "expect-array-trap") == 0;
+          int fuel_call = strcmp (argv[3], "expect-fuel-exhaustion") == 0;
+          int nonfinite_call = strcmp (argv[3], "expect-nonfinite-results") == 0;
+          double scalar_output = 123.0;
+          if (wasm3_module_load (&module, argv[1], error_text,
+                                 sizeof (error_text)) != WASM3_STATUS_OK)
+            {
+              fprintf (stderr, "WASM3_TRAP_FIXTURE_LOAD_ERROR=%s\n", error_text);
+              return 10;
+            }
+          if (nonfinite_call)
+            {
+              status = wasm3_call_scalar (&module, "add_one", 1.0, &scalar_output,
+                                          error_text, sizeof (error_text));
+              if (status != WASM3_STATUS_NONFINITE_RESULT || scalar_output != 123.0)
+                {
+                  fprintf (stderr, "WASM3_NONFINITE_SCALAR_ERROR=status=%d output=%.17g\n",
+                           status, scalar_output);
+                  wasm3_module_free (&module);
+                  return 12;
+                }
+              status = wasm3_call_array (&module, "add_one_array", values, 4,
+                                         error_text, sizeof (error_text));
+            }
+          else
+            status = array_call
+              ? wasm3_call_array (&module, "add_one_array", values, 4,
+                                  error_text, sizeof (error_text))
+              : wasm3_call_scalar (&module, "add_one", 1.0, &scalar_output,
+                                   error_text, sizeof (error_text));
+          if (status != (fuel_call ? WASM3_STATUS_RESOURCE_LIMIT
+                         : nonfinite_call ? WASM3_STATUS_NONFINITE_RESULT
+                         : WASM3_STATUS_TRAP)
+              || (! array_call && ! nonfinite_call && scalar_output != 123.0)
+              || ((array_call || nonfinite_call)
+                  && (values[0] != 1.0 || values[1] != 2.0
+                      || values[2] != 3.0 || values[3] != 4.0)))
+            {
+              fprintf (stderr, "WASM3_CALL_TRAP_ERROR=status=%d output=%.17g error=%s\n",
+                       status, scalar_output, error_text);
+              wasm3_module_free (&module);
+              return 11;
+            }
+          wasm3_module_free (&module);
+          puts (fuel_call ? "WASM3_FUEL_EXHAUSTION=pass"
+                 : nonfinite_call ? "WASM3_NONFINITE_RESULTS=pass"
+                 : "WASM3_CALL_TRAP=pass");
+          return 0;
+        }
       if (strcmp (argv[3], "expect-abi-rejection") == 0)
         expected_status = WASM3_STATUS_ABI_MISMATCH;
       else if (strcmp (argv[3], "expect-resource-rejection") == 0)
@@ -28,6 +82,8 @@ main (int argc, char **argv)
         expected_status = WASM3_STATUS_INVALID_MODULE;
       else if (strcmp (argv[3], "expect-trap-rejection") == 0)
         expected_status = WASM3_STATUS_TRAP;
+      else if (strcmp (argv[3], "expect-fuel-rejection") == 0)
+        expected_status = WASM3_STATUS_RESOURCE_LIMIT;
       else
         {
           fprintf (stderr, "unknown rejection expectation: %s\n", argv[3]);

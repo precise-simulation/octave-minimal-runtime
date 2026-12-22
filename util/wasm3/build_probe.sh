@@ -60,6 +60,39 @@ curl --fail --location --retry 5 --retry-all-errors --output "$wasm3_archive" "$
 printf '%s  %s\n' "$WASM3_SHA256" "$wasm3_archive" | sha256sum --check --strict
 tar -xzf "$wasm3_archive" -C "$wasm3_source_dir" --strip-components=1
 
+# Wasm3 0.5.0 exposes m3_Yield at every interpreter dispatch. Route its weak
+# default hook through the host's per-thread instruction-budget counter.
+if [[ "$host_os" == Darwin ]]; then
+  sed_in_place () { sed -i '' "$@"; }
+else
+  sed_in_place () { sed -i "$@"; }
+fi
+sed_in_place '21i\
+M3Result wasm3_fuel_check (void);' "$wasm3_source_dir/source/m3_core.c"
+sed_in_place '/^M3_WEAK$/,/^}/ s/return m3Err_none;/return wasm3_fuel_check ();/' \
+  "$wasm3_source_dir/source/m3_core.c"
+sed_in_place '/^typedef m3ret_t (vectorcall \* IM3Operation)/a\
+static inline m3ret_t vectorcall m3_ExecuteNextOpWithFuel (d_m3OpSig)\
+{\
+    m3ret_t trap = m3_Yield ();\
+    if (trap) return trap;\
+    return ((IM3Operation)(* _pc))(_pc + 1, d_m3OpArgs);\
+}' "$wasm3_source_dir/source/m3_exec_defs.h"
+sed_in_place 's/^#define nextOpImpl().*/#define nextOpImpl() m3_ExecuteNextOpWithFuel (d_m3OpAllArgs)/' \
+  "$wasm3_source_dir/source/m3_exec_defs.h"
+sed_in_place 's/^#define jumpOpImpl(PC).*/#define jumpOpImpl(PC) m3_ExecuteNextOpWithFuel ((pc_t)(PC), d_m3OpArgs)/' \
+  "$wasm3_source_dir/source/m3_exec_defs.h"
+sed_in_place '/m3ret_t possible_trap = m3_Yield ();/,+1d' \
+  "$wasm3_source_dir/source/m3_exec.h"
+grep -q 'return wasm3_fuel_check ();' "$wasm3_source_dir/source/m3_core.c" || {
+  echo "could not install the pinned Wasm3 instruction-budget hook" >&2
+  exit 1
+}
+grep -q 'm3_ExecuteNextOpWithFuel (d_m3OpAllArgs)' "$wasm3_source_dir/source/m3_exec_defs.h" || {
+  echo "could not instrument Wasm3 interpreter dispatch" >&2
+  exit 1
+}
+
 wabt_archive_name="wabt-${WABT_VERSION}-${wabt_platform}.tar.gz"
 wabt_archive="$download_dir/$wabt_archive_name"
 wabt_url="https://github.com/WebAssembly/wabt/releases/download/${WABT_VERSION}/${wabt_archive_name}"
@@ -77,6 +110,18 @@ oversized_memory_module="$output_dir/wasm3-extension-probe-oversized-memory.wasm
 unbounded_memory_module="$output_dir/wasm3-extension-probe-unbounded-memory.wasm"
 import_module="$output_dir/wasm3-extension-probe-import.wasm"
 malformed_memory_module="$output_dir/wasm3-extension-probe-malformed-memory.wasm"
+malformed_leb_module="$output_dir/wasm3-extension-probe-malformed-leb.wasm"
+duplicate_section_module="$output_dir/wasm3-extension-probe-duplicate-section.wasm"
+out_of_order_module="$output_dir/wasm3-extension-probe-out-of-order.wasm"
+shared_memory_module="$output_dir/wasm3-extension-probe-shared-memory.wasm"
+memory64_module="$output_dir/wasm3-extension-probe-memory64.wasm"
+multiple_memory_module="$output_dir/wasm3-extension-probe-multiple-memory.wasm"
+scalar_trap_module="$output_dir/wasm3-extension-probe-scalar-trap.wasm"
+array_trap_module="$output_dir/wasm3-extension-probe-array-trap.wasm"
+fuel_exhaustion_module="$output_dir/wasm3-extension-probe-fuel-exhaustion.wasm"
+nonfinite_module="$output_dir/wasm3-extension-probe-nonfinite.wasm"
+start_fuel_module="$output_dir/wasm3-extension-probe-start-fuel.wasm"
+start_trap_module="$output_dir/wasm3-extension-probe-start-trap.wasm"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe.wat" -o "$module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_bad_abi.wat" -o "$bad_abi_module"
@@ -84,8 +129,20 @@ malformed_memory_module="$output_dir/wasm3-extension-probe-malformed-memory.wasm
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_oversized_memory.wat" -o "$oversized_memory_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_unbounded_memory.wat" -o "$unbounded_memory_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_import.wat" -o "$import_module"
-printf '\\x00asm\\x01\\x00\\x00\\x00\\x05\\x03\\x01\\x01\\x01' \
+printf '\x00asm\x01\x00\x00\x00\x05\x03\x01\x01\x01' \
   > "$malformed_memory_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x81\x00\x00' > "$malformed_leb_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x01\x00\x05\x01\x00' > "$duplicate_section_module"
+printf '\x00asm\x01\x00\x00\x00\x02\x01\x00\x01\x01\x00' > "$out_of_order_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x04\x01\x03\x01\x01' > "$shared_memory_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x04\x01\x05\x01\x01' > "$memory64_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x07\x02\x01\x01\x01\x01\x01\x01' > "$multiple_memory_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_scalar_trap.wat" -o "$scalar_trap_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_array_trap.wat" -o "$array_trap_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_fuel_exhaustion.wat" -o "$fuel_exhaustion_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_nonfinite.wat" -o "$nonfinite_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_start_fuel.wat" -o "$start_fuel_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_start_trap.wat" -o "$start_trap_module"
 
 probe="$output_dir/wasm3-probe"
 if [[ "$wabt_platform" == windows-x64 ]]; then
@@ -121,6 +178,7 @@ fi
 for rejection in \
   "$bad_abi_module:expect-abi-rejection" \
   "$abi_trap_module:expect-trap-rejection" \
+  "$start_trap_module:expect-trap-rejection" \
   "$oversized_memory_module:expect-resource-rejection" \
   "$unbounded_memory_module:expect-resource-rejection" \
   "$import_module:expect-import-rejection" \
@@ -131,6 +189,45 @@ for rejection in \
   printf '%s (%s)\n' "$rejection_output" "$(basename "$rejection_module")"
   [[ "$rejection_output" == "WASM3_POLICY_REJECTION=pass" ]]
 done
+for malformed_case in \
+  "$malformed_leb_module:expect-malformed-rejection" \
+  "$duplicate_section_module:expect-malformed-rejection" \
+  "$out_of_order_module:expect-malformed-rejection" \
+  "$multiple_memory_module:expect-malformed-rejection"; do
+  malformed_module="${malformed_case%%:*}"
+  malformed_expectation="${malformed_case#*:}"
+  malformed_output="$("$probe" "$malformed_module" 1 "$malformed_expectation")"
+  printf '%s (%s)\n' "$malformed_output" "$(basename "$malformed_module")"
+  [[ "$malformed_output" == "WASM3_POLICY_REJECTION=pass" ]]
+done
+for resource_case in \
+  "$shared_memory_module:expect-resource-rejection" \
+  "$memory64_module:expect-resource-rejection"; do
+  resource_module="${resource_case%%:*}"
+  resource_expectation="${resource_case#*:}"
+  resource_output="$("$probe" "$resource_module" 1 "$resource_expectation")"
+  printf '%s (%s)\n' "$resource_output" "$(basename "$resource_module")"
+  [[ "$resource_output" == "WASM3_POLICY_REJECTION=pass" ]]
+done
+
+for trap_case in \
+  "$scalar_trap_module:expect-scalar-trap" \
+  "$array_trap_module:expect-array-trap"; do
+  trap_module="${trap_case%%:*}"
+  trap_expectation="${trap_case#*:}"
+  trap_output="$("$probe" "$trap_module" 1 "$trap_expectation")"
+  printf '%s (%s)\n' "$trap_output" "$(basename "$trap_module")"
+  [[ "$trap_output" == "WASM3_CALL_TRAP=pass" ]]
+done
+fuel_output="$("$probe" "$fuel_exhaustion_module" 1 expect-fuel-exhaustion)"
+printf '%s (%s)\n' "$fuel_output" "$(basename "$fuel_exhaustion_module")"
+[[ "$fuel_output" == "WASM3_FUEL_EXHAUSTION=pass" ]]
+nonfinite_output="$("$probe" "$nonfinite_module" 1 expect-nonfinite-results)"
+printf '%s (%s)\n' "$nonfinite_output" "$(basename "$nonfinite_module")"
+[[ "$nonfinite_output" == "WASM3_NONFINITE_RESULTS=pass" ]]
+start_fuel_output="$("$probe" "$start_fuel_module" 1 expect-fuel-rejection)"
+printf '%s (%s)\n' "$start_fuel_output" "$(basename "$start_fuel_module")"
+[[ "$start_fuel_output" == "WASM3_POLICY_REJECTION=pass" ]]
 
 (cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
   wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \
@@ -138,11 +235,20 @@ done
   wasm3-extension-probe-oversized-memory.wasm \
   wasm3-extension-probe-unbounded-memory.wasm wasm3-extension-probe-import.wasm \
   wasm3-extension-probe-malformed-memory.wasm \
+  wasm3-extension-probe-malformed-leb.wasm wasm3-extension-probe-duplicate-section.wasm \
+  wasm3-extension-probe-out-of-order.wasm wasm3-extension-probe-shared-memory.wasm \
+  wasm3-extension-probe-memory64.wasm wasm3-extension-probe-multiple-memory.wasm \
+  wasm3-extension-probe-scalar-trap.wasm wasm3-extension-probe-array-trap.wasm \
+  wasm3-extension-probe-fuel-exhaustion.wasm \
+  wasm3-extension-probe-nonfinite.wasm \
+  wasm3-extension-probe-start-fuel.wasm \
+  wasm3-extension-probe-start-trap.wasm \
   > wasm3-probe.sha256)
 {
   printf 'wasm3_version=%s\n' "$WASM3_VERSION"
   printf 'wasm3_commit=%s\n' "$WASM3_COMMIT"
   printf 'wasm3_source_sha256=%s\n' "$WASM3_SHA256"
+  printf 'wasm3_instruction_budget=1000000\n'
   printf 'wabt_version=%s\n' "$WABT_VERSION"
   printf 'wabt_platform=%s\n' "$wabt_platform"
   printf 'wabt_archive_sha256=%s\n' "$wabt_sha256"
@@ -156,6 +262,18 @@ done
   printf 'unbounded_memory_module_sha256=%s\n' "$(sha256sum "$unbounded_memory_module" | awk '{print $1}')"
   printf 'import_module_sha256=%s\n' "$(sha256sum "$import_module" | awk '{print $1}')"
   printf 'malformed_memory_module_sha256=%s\n' "$(sha256sum "$malformed_memory_module" | awk '{print $1}')"
+  printf 'malformed_leb_module_sha256=%s\n' "$(sha256sum "$malformed_leb_module" | awk '{print $1}')"
+  printf 'duplicate_section_module_sha256=%s\n' "$(sha256sum "$duplicate_section_module" | awk '{print $1}')"
+  printf 'out_of_order_module_sha256=%s\n' "$(sha256sum "$out_of_order_module" | awk '{print $1}')"
+  printf 'shared_memory_module_sha256=%s\n' "$(sha256sum "$shared_memory_module" | awk '{print $1}')"
+  printf 'memory64_module_sha256=%s\n' "$(sha256sum "$memory64_module" | awk '{print $1}')"
+  printf 'multiple_memory_module_sha256=%s\n' "$(sha256sum "$multiple_memory_module" | awk '{print $1}')"
+  printf 'scalar_trap_module_sha256=%s\n' "$(sha256sum "$scalar_trap_module" | awk '{print $1}')"
+  printf 'array_trap_module_sha256=%s\n' "$(sha256sum "$array_trap_module" | awk '{print $1}')"
+  printf 'fuel_exhaustion_module_sha256=%s\n' "$(sha256sum "$fuel_exhaustion_module" | awk '{print $1}')"
+  printf 'nonfinite_module_sha256=%s\n' "$(sha256sum "$nonfinite_module" | awk '{print $1}')"
+  printf 'start_fuel_module_sha256=%s\n' "$(sha256sum "$start_fuel_module" | awk '{print $1}')"
+  printf 'start_trap_module_sha256=%s\n' "$(sha256sum "$start_trap_module" | awk '{print $1}')"
   printf 'primary_output=%s\n' "$probe_output"
   printf 'alternate_output=%s\n' "$alternate_output"
   printf 'invalid_module_rejected=true\n'

@@ -66,16 +66,36 @@ them. The current host policy is:
   explicit maximum of at most 256 64-KiB pages (16 MiB). Unbounded memory,
   shared/memory64 flags, imported memory, and multiple memories are rejected.
 - Maximum array call length: 8 binary64 elements (64 bytes).
+- Maximum interpreted instruction budget: 1,000,000 operations per host call.
 - Scalar and array results must be finite.
 - Guest linear memory may grow only up to its declared 16 MiB maximum; the
   host refreshes its memory pointer after a call. The probe does not yet
-  enforce an instruction/fuel budget, wall-clock deadline, or
-  stack-exhaustion recovery guarantee.
+  enforce a wall-clock deadline or provide a stack-exhaustion recovery
+  guarantee.
+
+The instruction budget is enforced by a small, deterministic patch applied to
+the pinned Wasm3 0.5.0 source during the native build. The patch routes both
+ordinary and branch dispatch through `m3_Yield`, which decrements a per-thread
+counter. Module initialization (including a guest start function), ABI
+validation, scalar calls, and array calls run under a fresh budget. Exhaustion
+aborts the guest call and returns `WASM3_STATUS_RESOURCE_LIMIT`. The
+thread-local counter keeps independent runtime calls on different threads
+from sharing fuel; calls on one runtime
+remain non-concurrent and non-reentrant. The build verifies that the expected
+interpreter dispatch hook was installed before compiling Wasm3.
+
+The host validates scalar and array results before copying them into caller
+buffers. Traps and resource exhaustion therefore leave caller-owned output
+buffers unchanged. Guest traps in ABI validation, scalar calls, and array
+calls have separate regression coverage.
 
 These limits are qualification guards, not a claim that Wasm3 v0.5.0 is a
-complete security sandbox for hostile modules. Do not load untrusted modules
-in a privileged process. Before production use, add enforced fuel/time
-budgets, trap containment, and a reviewed opt-in import capability model.
+complete security sandbox for hostile modules. The instruction budget bounds
+interpreter dispatch but is not a wall-clock deadline and does not provide
+native stack-exhaustion recovery or process isolation. Do not load untrusted
+modules in a privileged process. Before production use, add a reviewed opt-in
+import capability model and determine whether wall-clock isolation requires a
+separate worker process.
 
 ## Error behavior
 
