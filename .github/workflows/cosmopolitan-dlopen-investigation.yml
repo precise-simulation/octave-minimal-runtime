@@ -13,6 +13,8 @@ on:
       - util/cosmopolitan/extension-worker.c
       - test/cosmopolitan_extension_call.m
       - test/cosmopolitan_extension_rpc.m
+      - util/cosmopolitan/README.md
+      - plans/in-progress/cosmopolitan-dynamic-modules.md
 
 permissions:
   actions: read
