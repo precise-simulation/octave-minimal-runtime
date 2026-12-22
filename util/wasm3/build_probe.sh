@@ -182,6 +182,10 @@ out_of_order_module="$output_dir/wasm3-extension-probe-out-of-order.wasm"
 shared_memory_module="$output_dir/wasm3-extension-probe-shared-memory.wasm"
 memory64_module="$output_dir/wasm3-extension-probe-memory64.wasm"
 multiple_memory_module="$output_dir/wasm3-extension-probe-multiple-memory.wasm"
+initial_over_max_module="$output_dir/wasm3-extension-probe-initial-over-max.wasm"
+malformed_import_module="$output_dir/wasm3-extension-probe-malformed-import.wasm"
+overflow_section_leb_module="$output_dir/wasm3-extension-probe-overflow-section-leb.wasm"
+overflow_memory_leb_module="$output_dir/wasm3-extension-probe-overflow-memory-leb.wasm"
 scalar_trap_module="$output_dir/wasm3-extension-probe-scalar-trap.wasm"
 array_trap_module="$output_dir/wasm3-extension-probe-array-trap.wasm"
 fuel_exhaustion_module="$output_dir/wasm3-extension-probe-fuel-exhaustion.wasm"
@@ -206,6 +210,10 @@ printf '\x00asm\x01\x00\x00\x00\x02\x01\x00\x01\x01\x00' > "$out_of_order_module
 printf '\x00asm\x01\x00\x00\x00\x05\x04\x01\x03\x01\x01' > "$shared_memory_module"
 printf '\x00asm\x01\x00\x00\x00\x05\x04\x01\x05\x01\x01' > "$memory64_module"
 printf '\x00asm\x01\x00\x00\x00\x05\x07\x02\x01\x01\x01\x01\x01\x01' > "$multiple_memory_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x04\x01\x01\x02\x01' > "$initial_over_max_module"
+printf '\x00asm\x01\x00\x00\x00\x02\x02\x00\x00' > "$malformed_import_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x80\x80\x80\x80\x10' > "$overflow_section_leb_module"
+printf '\x00asm\x01\x00\x00\x00\x05\x08\x01\x01\x80\x80\x80\x80\x10\x01' > "$overflow_memory_leb_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_scalar_trap.wat" -o "$scalar_trap_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_array_trap.wat" -o "$array_trap_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_fuel_exhaustion.wat" -o "$fuel_exhaustion_module"
@@ -219,6 +227,10 @@ probe="$output_dir/wasm3-probe"
 if [[ "$wabt_platform" == windows-x64 ]]; then
   probe+=".exe"
 fi
+policy_fuzz="$output_dir/wasm3-policy-fuzz"
+if [[ "$wabt_platform" == windows-x64 ]]; then
+  policy_fuzz+=".exe"
+fi
 "$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
   -I"$wasm3_source_dir/source" -I"$script_dir" \
   -o "$probe" \
@@ -226,6 +238,60 @@ fi
   "$script_dir/wasm3_probe.c" \
   "$wasm3_source_dir"/source/*.c \
   -lm
+"$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
+  -I"$wasm3_source_dir/source" -I"$script_dir" \
+  -o "$policy_fuzz" \
+  "$script_dir/wasm3_extension_runtime.c" \
+  "$script_dir/wasm3_policy_fuzz.c" \
+  "$wasm3_source_dir"/source/*.c \
+  -lm
+fuzz_output="$("$policy_fuzz")"
+printf '%s\n' "$fuzz_output"
+[[ "$fuzz_output" == "WASM3_POLICY_FUZZ_ITERATIONS=40960" ]]
+
+# Run the same deterministic mutation corpus under ASan/UBSan when supported
+# by the native compiler. Some native Windows toolchains do not ship runtimes.
+if "$compiler" -std=c99 -O1 -g -fsanitize=address,undefined \
+    -fno-omit-frame-pointer -Wno-int-to-pointer-cast -Wno-sign-compare \
+    -I"$wasm3_source_dir/source" -I"$script_dir" \
+    -o "$output_dir/wasm3-policy-fuzz-sanitized" \
+    "$script_dir/wasm3_extension_runtime.c" \
+    "$script_dir/wasm3_policy_fuzz.c" \
+    "$wasm3_source_dir"/source/*.c -lm \
+    > "$output_dir/sanitizer-build.log" 2>&1; then
+  sanitizer_output="$(ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+    UBSAN_OPTIONS=halt_on_error=1 "$output_dir/wasm3-policy-fuzz-sanitized")"
+  printf '%s (ASan/UBSan)\n' "$sanitizer_output"
+  [[ "$sanitizer_output" == "WASM3_POLICY_FUZZ_ITERATIONS=40960" ]]
+else
+  echo "WASM3_POLICY_FUZZ_SANITIZERS=unavailable"
+fi
+libfuzzer_status="unavailable"
+if "$compiler" --version 2>/dev/null | grep -qi clang; then
+  fuzz_corpus="$output_dir/fuzz-corpus"
+  mkdir -p "$fuzz_corpus"
+  cp "$module" "$alternate_module" "$malformed_memory_module" \
+    "$malformed_leb_module" "$truncated_section_module" \
+    "$duplicate_section_module" "$out_of_order_module" \
+    "$shared_memory_module" "$memory64_module" "$multiple_memory_module" \
+    "$initial_over_max_module" "$malformed_import_module" \
+    "$overflow_section_leb_module" "$overflow_memory_leb_module" \
+    "$fuzz_corpus/"
+  if "$compiler" -std=c99 -O1 -g -DWASM3_LIBFUZZER \
+      -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer \
+      -Wno-int-to-pointer-cast -Wno-sign-compare \
+      -I"$wasm3_source_dir/source" -I"$script_dir" \
+      -o "$output_dir/wasm3-policy-libfuzzer" \
+      "$script_dir/wasm3_extension_runtime.c" \
+      "$script_dir/wasm3_policy_fuzz.c" \
+      "$wasm3_source_dir"/source/*.c -lm \
+      > "$output_dir/libfuzzer-build.log" 2>&1; then
+    "$output_dir/wasm3-policy-libfuzzer" -runs=20000 -max_len=256 \
+      "$fuzz_corpus" > "$output_dir/libfuzzer-run.log" 2>&1
+    tail -n 3 "$output_dir/libfuzzer-run.log"
+    libfuzzer_status="passed"
+  fi
+fi
 
 probe_output="$("$probe" "$module" 1)"
 printf '%s\n' "$probe_output"
@@ -268,7 +334,10 @@ for malformed_case in \
   "$truncated_section_module:expect-malformed-rejection" \
   "$duplicate_section_module:expect-malformed-rejection" \
   "$out_of_order_module:expect-malformed-rejection" \
-  "$multiple_memory_module:expect-malformed-rejection"; do
+  "$multiple_memory_module:expect-malformed-rejection" \
+  "$malformed_import_module:expect-malformed-rejection" \
+  "$overflow_section_leb_module:expect-malformed-rejection" \
+  "$overflow_memory_leb_module:expect-malformed-rejection"; do
   malformed_module="${malformed_case%%:*}"
   malformed_expectation="${malformed_case#*:}"
   malformed_output="$("$probe" "$malformed_module" 1 "$malformed_expectation")"
@@ -277,7 +346,8 @@ for malformed_case in \
 done
 for resource_case in \
   "$shared_memory_module:expect-resource-rejection" \
-  "$memory64_module:expect-resource-rejection"; do
+  "$memory64_module:expect-resource-rejection" \
+  "$initial_over_max_module:expect-resource-rejection"; do
   resource_module="${resource_case%%:*}"
   resource_expectation="${resource_case#*:}"
   resource_output="$("$probe" "$resource_module" 1 "$resource_expectation")"
@@ -320,6 +390,10 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
   wasm3-extension-probe-truncated-section.wasm \
   wasm3-extension-probe-out-of-order.wasm wasm3-extension-probe-shared-memory.wasm \
   wasm3-extension-probe-memory64.wasm wasm3-extension-probe-multiple-memory.wasm \
+  wasm3-extension-probe-initial-over-max.wasm \
+  wasm3-extension-probe-malformed-import.wasm \
+  wasm3-extension-probe-overflow-section-leb.wasm \
+  wasm3-extension-probe-overflow-memory-leb.wasm \
   wasm3-extension-probe-scalar-trap.wasm wasm3-extension-probe-array-trap.wasm \
   wasm3-extension-probe-fuel-exhaustion.wasm \
   wasm3-extension-probe-nonfinite.wasm \
@@ -337,6 +411,10 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
   printf 'wasm3_array_staging_bytes=64\n'
   printf 'wasm3_zero_page_memory_max_preserved=true\n'
   printf 'wasm3_max_memory_boundary_tested=true\n'
+  printf 'wasm3_policy_fuzz_iterations=40960\n'
+  printf 'wasm3_policy_fuzz_sanitizers=%s\n' \
+    "$([[ -f "$output_dir/wasm3-policy-fuzz-sanitized" ]] && echo enabled || echo unavailable)"
+  printf 'wasm3_policy_libfuzzer=%s\n' "$libfuzzer_status"
   printf 'wabt_version=%s\n' "$WABT_VERSION"
   printf 'wabt_platform=%s\n' "$wabt_platform"
   printf 'wabt_archive_sha256=%s\n' "$wabt_sha256"
@@ -357,6 +435,10 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
   printf 'shared_memory_module_sha256=%s\n' "$(sha256sum "$shared_memory_module" | awk '{print $1}')"
   printf 'memory64_module_sha256=%s\n' "$(sha256sum "$memory64_module" | awk '{print $1}')"
   printf 'multiple_memory_module_sha256=%s\n' "$(sha256sum "$multiple_memory_module" | awk '{print $1}')"
+  printf 'initial_over_max_module_sha256=%s\n' "$(sha256sum "$initial_over_max_module" | awk '{print $1}')"
+  printf 'malformed_import_module_sha256=%s\n' "$(sha256sum "$malformed_import_module" | awk '{print $1}')"
+  printf 'overflow_section_leb_module_sha256=%s\n' "$(sha256sum "$overflow_section_leb_module" | awk '{print $1}')"
+  printf 'overflow_memory_leb_module_sha256=%s\n' "$(sha256sum "$overflow_memory_leb_module" | awk '{print $1}')"
   printf 'scalar_trap_module_sha256=%s\n' "$(sha256sum "$scalar_trap_module" | awk '{print $1}')"
   printf 'array_trap_module_sha256=%s\n' "$(sha256sum "$array_trap_module" | awk '{print $1}')"
   printf 'fuel_exhaustion_module_sha256=%s\n' "$(sha256sum "$fuel_exhaustion_module" | awk '{print $1}')"

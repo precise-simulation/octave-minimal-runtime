@@ -89,9 +89,9 @@ read_u32_leb (const uint8_t **cursor, const uint8_t *end, uint32_t *value)
 }
 
 /* Apply host policy before Wasm3 allocates guest linear memory. */
-static wasm3_status
-validate_binary_policy (const uint8_t *bytes, uint32_t size,
-                        char *error_text, size_t error_capacity)
+wasm3_status
+wasm3_validate_binary_policy (const uint8_t *bytes, uint32_t size,
+                             char *error_text, size_t error_capacity)
 {
   const uint8_t *cursor;
   const uint8_t *end;
@@ -99,6 +99,16 @@ validate_binary_policy (const uint8_t *bytes, uint32_t size,
   uint16_t seen_sections = 0;
   uint8_t last_section_order = 0;
 
+  if (! bytes)
+    {
+      set_error (error_text, error_capacity, "null WebAssembly binary buffer");
+      return WASM3_STATUS_INVALID_ARGUMENT;
+    }
+  if (size > WASM3_MAX_MODULE_BYTES)
+    {
+      set_error (error_text, error_capacity, "WebAssembly binary exceeds the 16 MiB host limit");
+      return WASM3_STATUS_RESOURCE_LIMIT;
+    }
   if (size < 8 || memcmp (bytes, "\0asm\1\0\0\0", 8) != 0)
     {
       set_error (error_text, error_capacity, "invalid WebAssembly binary header");
@@ -285,7 +295,7 @@ wasm3_module_load (wasm3_module *module, const char *path,
   fclose (file);
 
   {
-    wasm3_status policy_status = validate_binary_policy
+    wasm3_status policy_status = wasm3_validate_binary_policy
       (module->wasm_bytes, module->wasm_size, error_text, error_capacity);
     if (policy_status != WASM3_STATUS_OK)
       {

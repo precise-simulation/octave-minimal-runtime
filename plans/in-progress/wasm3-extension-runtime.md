@@ -60,6 +60,20 @@ and invalid-argument statuses without modifying caller-owned outputs. A wall-clo
 recovery are not implemented; these remain isolation requirements to resolve
 before production use or an Octave-facing integration.
 
+The preflight policy parser has a dedicated Wasm3-only mutation harness in
+`util/wasm3/wasm3_policy_fuzz.[ch]`. Its fixed-seed run exercises 40,960
+mutated inputs derived from valid and malformed module headers, import
+sections, memory limits, and section encodings. The native build runs this
+corpus under AddressSanitizer and UndefinedBehaviorSanitizer when supported by
+the selected compiler. Clang builds additionally enable a 20,000-run
+coverage-guided libFuzzer session seeded from the malformed-module fixtures.
+The parser's internal test entry point rejects null buffers and inputs above
+the 16 MiB module limit before walking section bytes. Deterministic rejection
+fixtures cover initial memory greater than its declared maximum, malformed
+empty-import sections, and overflowing section-size and memory-limit LEBs.
+These tests exercise the host policy parser, not Wasm3's complete binary
+validator, and do not constitute exhaustive fuzzing or a security audit.
+
 The initial ABI v1 contract and compatibility rules are recorded in
 `plans/in-progress/wasm3-extension-abi-v1.md`. The host now requires an
 `abi_version () -> i32` export returning `1` before accepting a module.
