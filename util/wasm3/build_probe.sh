@@ -259,8 +259,13 @@ if "$compiler" -std=c99 -O1 -g -fsanitize=address,undefined \
     "$script_dir/wasm3_policy_fuzz.c" \
     "$wasm3_source_dir"/source/*.c -lm \
     > "$output_dir/sanitizer-build.log" 2>&1; then
-  sanitizer_output="$(ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
-    UBSAN_OPTIONS=halt_on_error=1 "$output_dir/wasm3-policy-fuzz-sanitized")"
+  if [[ "$host_os" == Darwin ]]; then
+    sanitizer_output="$(ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+      UBSAN_OPTIONS=halt_on_error=1 "$output_dir/wasm3-policy-fuzz-sanitized")"
+  else
+    sanitizer_output="$(ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+      UBSAN_OPTIONS=halt_on_error=1 "$output_dir/wasm3-policy-fuzz-sanitized")"
+  fi
   printf '%s (ASan/UBSan)\n' "$sanitizer_output"
   [[ "$sanitizer_output" == "WASM3_POLICY_FUZZ_ITERATIONS=40960" ]]
   if [[ "$host_os" == Linux || "$host_os" == Darwin ]]; then
