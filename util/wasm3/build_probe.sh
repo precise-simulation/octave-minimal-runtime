@@ -107,10 +107,9 @@ if "$probe" "$oversized_module" 1 > "$output_dir/oversized-module.log" 2>&1; the
   echo "Wasm3 host accepted a module larger than the configured limit" >&2
   exit 1
 fi
-if "$probe" "$bad_abi_module" 1 > "$output_dir/bad-abi-module.log" 2>&1; then
-  echo "Wasm3 host accepted an unsupported extension ABI version" >&2
-  exit 1
-fi
+abi_rejection_output="$("$probe" "$bad_abi_module" 1 expect-abi-rejection)"
+printf '%s\n' "$abi_rejection_output"
+[[ "$abi_rejection_output" == "WASM3_ABI_REJECTION=pass" ]]
 
 (cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
   wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \

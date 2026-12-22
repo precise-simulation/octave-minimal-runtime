@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 int
 main (int argc, char **argv)
@@ -13,6 +14,20 @@ main (int argc, char **argv)
   double values[] = { 1.0, 2.0, 3.0, 4.0 };
   double expected_add;
 
+  if (argc == 4 && strcmp (argv[3], "expect-abi-rejection") == 0)
+    {
+      wasm3_status status = wasm3_module_load (&module, argv[1], error_text,
+                                              sizeof (error_text));
+      if (status != WASM3_STATUS_ABI_MISMATCH)
+        {
+          fprintf (stderr, "WASM3_ABI_GUARD_ERROR=status=%d error=%s\n",
+                   status, error_text);
+          wasm3_module_free (&module);
+          return 9;
+        }
+      puts ("WASM3_ABI_REJECTION=pass");
+      return 0;
+    }
   if (argc != 3)
     {
       fprintf (stderr, "usage: %s MODULE.wasm EXPECTED_ADD\n", argv[0]);
@@ -55,14 +70,16 @@ main (int argc, char **argv)
       return 4;
     }
   if (wasm3_call_scalar (&module, "add_one_array", 1.0, &result,
-                         error_text, sizeof (error_text)) == 0)
+                         error_text, sizeof (error_text))
+      != WASM3_STATUS_SIGNATURE_MISMATCH)
     {
       fprintf (stderr, "WASM3_SIGNATURE_GUARD_ERROR=wrong-signature accepted\n");
       wasm3_module_free (&module);
       return 6;
     }
   if (wasm3_call_array (&module, "add_one_array", values, 9,
-                        error_text, sizeof (error_text)) == 0)
+                        error_text, sizeof (error_text))
+      != WASM3_STATUS_INVALID_ARGUMENT)
     {
       fprintf (stderr, "WASM3_ARRAY_LIMIT_ERROR=oversized array accepted\n");
       wasm3_module_free (&module);

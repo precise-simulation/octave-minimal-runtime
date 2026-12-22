@@ -76,13 +76,13 @@ budgets, trap containment, and a reviewed import capability model.
 
 ## Error behavior
 
-The current C wrapper returns `0` on success and `-1` on failure, with a
-bounded diagnostic string when the caller supplies an error buffer. Load
-failures include invalid file size/read, allocation/runtime creation, parse or
-load failure, and ABI declaration/signature/version rejection. Call failures
-include missing exports, signature mismatch, guest traps, unavailable memory,
-and non-finite results. Diagnostics are descriptive text, not a stable
-machine-readable error taxonomy in this experimental revision.
+The C wrapper returns `WASM3_STATUS_OK` on success and a negative
+`wasm3_status` value on failure, with a bounded diagnostic string when the
+caller supplies an error buffer. The public status categories distinguish
+invalid arguments, I/O, allocation, malformed modules, module-load errors,
+ABI mismatch, missing exports, signature mismatch, guest traps, memory bounds,
+and non-finite results. The diagnostic text is supplementary and is not a
+stable machine-readable interface.
 
 ## Compatibility and evolution
 

@@ -30,7 +30,7 @@ wasm3_module_free (wasm3_module *module)
   memset (module, 0, sizeof (*module));
 }
 
-int
+wasm3_status
 wasm3_module_load (wasm3_module *module, const char *path,
                    char *error_text, size_t error_capacity)
 {
@@ -41,7 +41,7 @@ wasm3_module_load (wasm3_module *module, const char *path,
   if (! module || ! path || ! *path)
     {
       set_error (error_text, error_capacity, "invalid WASM module arguments");
-      return -1;
+      return WASM3_STATUS_INVALID_ARGUMENT;
     }
   memset (module, 0, sizeof (*module));
 
@@ -49,7 +49,7 @@ wasm3_module_load (wasm3_module *module, const char *path,
   if (! file)
     {
       set_error (error_text, error_capacity, "could not open WASM module");
-      return -1;
+      return WASM3_STATUS_IO_ERROR;
     }
   if (fseek (file, 0, SEEK_END) != 0 || (file_size = ftell (file)) <= 0
       || (unsigned long) file_size > WASM3_MAX_MODULE_BYTES
@@ -57,18 +57,24 @@ wasm3_module_load (wasm3_module *module, const char *path,
     {
       fclose (file);
       set_error (error_text, error_capacity, "WASM module has an invalid size");
-      return -1;
+      return WASM3_STATUS_INVALID_MODULE;
     }
 
   module->wasm_size = (uint32_t) file_size;
   module->wasm_bytes = (uint8_t *) malloc (module->wasm_size);
-  if (! module->wasm_bytes
-      || fread (module->wasm_bytes, 1, module->wasm_size, file) != module->wasm_size)
+  if (! module->wasm_bytes)
+    {
+      fclose (file);
+      wasm3_module_free (module);
+      set_error (error_text, error_capacity, "could not allocate WASM module bytes");
+      return WASM3_STATUS_OUT_OF_MEMORY;
+    }
+  if (fread (module->wasm_bytes, 1, module->wasm_size, file) != module->wasm_size)
     {
       fclose (file);
       wasm3_module_free (module);
       set_error (error_text, error_capacity, "could not read complete WASM module");
-      return -1;
+      return WASM3_STATUS_IO_ERROR;
     }
   fclose (file);
 
@@ -77,14 +83,14 @@ wasm3_module_load (wasm3_module *module, const char *path,
     {
       wasm3_module_free (module);
       set_error (error_text, error_capacity, "could not create Wasm3 environment");
-      return -1;
+      return WASM3_STATUS_OUT_OF_MEMORY;
     }
   module->runtime = m3_NewRuntime (module->environment, 64 * 1024, NULL);
   if (! module->runtime)
     {
       wasm3_module_free (module);
       set_error (error_text, error_capacity, "could not create Wasm3 runtime");
-      return -1;
+      return WASM3_STATUS_OUT_OF_MEMORY;
     }
 
   result = m3_ParseModule (module->environment, &module->parsed_module,
@@ -93,14 +99,14 @@ wasm3_module_load (wasm3_module *module, const char *path,
     {
       set_error (error_text, error_capacity, result);
       wasm3_module_free (module);
-      return -1;
+      return WASM3_STATUS_INVALID_MODULE;
     }
   result = m3_LoadModule (module->runtime, module->parsed_module);
   if (result)
     {
       set_error (error_text, error_capacity, result);
       wasm3_module_free (module);
-      return -1;
+      return WASM3_STATUS_MODULE_LOAD_ERROR;
     }
 
   /* A successfully loaded module is owned by the runtime. */
@@ -120,7 +126,7 @@ wasm3_module_load (wasm3_module *module, const char *path,
         wasm3_module_free (module);
         set_error (error_text, error_capacity,
                    "WASM module does not export the required abi_version () -> i32");
-        return -1;
+        return WASM3_STATUS_ABI_MISMATCH;
       }
     result = m3_Call (abi_function, 0, NULL);
     if (! result)
@@ -133,14 +139,14 @@ wasm3_module_load (wasm3_module *module, const char *path,
         wasm3_module_free (module);
         set_error (error_text, error_capacity,
                    "WASM module ABI version is unsupported (host requires version 1)");
-        return -1;
+        return WASM3_STATUS_ABI_MISMATCH;
       }
     module->abi_version = abi_version;
   }
   return 0;
 }
 
-int
+wasm3_status
 wasm3_call_scalar (wasm3_module *module, const char *export_name,
                    double input, double *output,
                    char *error_text, size_t error_capacity)
@@ -153,19 +159,19 @@ wasm3_call_scalar (wasm3_module *module, const char *export_name,
   if (! module || ! module->runtime || ! export_name || ! output)
     {
       set_error (error_text, error_capacity, "invalid scalar WASM call arguments");
-      return -1;
+      return WASM3_STATUS_INVALID_ARGUMENT;
     }
   result = m3_FindFunction (&function, module->runtime, export_name);
   if (result)
     {
       set_error (error_text, error_capacity, result);
-      return -1;
+      return WASM3_STATUS_EXPORT_NOT_FOUND;
     }
   if (m3_GetArgCount (function) != 1 || m3_GetArgType (function, 0) != c_m3Type_f64
       || m3_GetRetCount (function) != 1 || m3_GetRetType (function, 0) != c_m3Type_f64)
     {
       set_error (error_text, error_capacity, "WASM scalar export has the wrong signature");
-      return -1;
+      return WASM3_STATUS_SIGNATURE_MISMATCH;
     }
 
   arguments[0] = &input;
@@ -173,24 +179,24 @@ wasm3_call_scalar (wasm3_module *module, const char *export_name,
   if (result)
     {
       set_error (error_text, error_capacity, result);
-      return -1;
+      return WASM3_STATUS_TRAP;
     }
   results[0] = output;
   result = m3_GetResults (function, 1, results);
   if (result)
     {
       set_error (error_text, error_capacity, result);
-      return -1;
+      return WASM3_STATUS_TRAP;
     }
   if (! isfinite (*output))
     {
       set_error (error_text, error_capacity, "WASM scalar export returned a non-finite value");
-      return -1;
+      return WASM3_STATUS_NONFINITE_RESULT;
     }
   return 0;
 }
 
-int
+wasm3_status
 wasm3_call_array (wasm3_module *module, const char *export_name,
                   double *values, uint32_t count,
                   char *error_text, size_t error_capacity)
@@ -207,13 +213,13 @@ wasm3_call_array (wasm3_module *module, const char *export_name,
   if (! module || ! module->runtime || ! export_name || ! values || ! count || count > 8)
     {
       set_error (error_text, error_capacity, "invalid array WASM call arguments");
-      return -1;
+      return WASM3_STATUS_INVALID_ARGUMENT;
     }
   result = m3_FindFunction (&function, module->runtime, export_name);
   if (result)
     {
       set_error (error_text, error_capacity, result);
-      return -1;
+      return WASM3_STATUS_EXPORT_NOT_FOUND;
     }
   if (m3_GetArgCount (function) != 2
       || m3_GetArgType (function, 0) != c_m3Type_i32
@@ -221,7 +227,7 @@ wasm3_call_array (wasm3_module *module, const char *export_name,
       || m3_GetRetCount (function) != 0)
     {
       set_error (error_text, error_capacity, "WASM array export has the wrong signature");
-      return -1;
+      return WASM3_STATUS_SIGNATURE_MISMATCH;
     }
 
   bytes = (size_t) count * sizeof (double);
@@ -229,7 +235,7 @@ wasm3_call_array (wasm3_module *module, const char *export_name,
   if (! memory || bytes > memory_size)
     {
       set_error (error_text, error_capacity, "WASM module memory is too small for the array");
-      return -1;
+      return WASM3_STATUS_MEMORY_BOUNDS;
     }
   memcpy (memory + memory_offset, values, bytes);
   arguments[0] = &memory_offset;
@@ -238,21 +244,21 @@ wasm3_call_array (wasm3_module *module, const char *export_name,
   if (result)
     {
       set_error (error_text, error_capacity, result);
-      return -1;
+      return WASM3_STATUS_TRAP;
     }
   /* A module may grow linear memory during the call; reacquire its base. */
   memory = m3_GetMemory (module->runtime, &memory_size, 0);
   if (! memory || bytes > memory_size)
     {
       set_error (error_text, error_capacity, "WASM array export invalidated its memory buffer");
-      return -1;
+      return WASM3_STATUS_MEMORY_BOUNDS;
     }
   memcpy (values, memory + memory_offset, bytes);
   for (uint32_t i = 0; i < count; ++i)
     if (! isfinite (values[i]))
       {
         set_error (error_text, error_capacity, "WASM array export returned a non-finite value");
-        return -1;
+          return WASM3_STATUS_NONFINITE_RESULT;
       }
   return 0;
 }
