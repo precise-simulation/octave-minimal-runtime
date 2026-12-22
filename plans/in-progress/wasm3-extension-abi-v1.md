@@ -92,7 +92,8 @@ infinite-loop start function at index zero, so both execution and metering are
 exercised. Wasm3 also uses zero as an internal sentinel for an unspecified
 memory maximum, so the build preserves the declared maximum directly; a
 zero-maximum fixture verifies that `memory.grow` fails rather than expanding to
-the runtime's default unbounded maximum.
+the runtime's default unbounded maximum. A boundary fixture grows a memory to
+the full 256-page limit and verifies that one additional page cannot be grown.
 
 The host validates scalar and array results before copying them into caller
 buffers. Traps and resource exhaustion therefore leave caller-owned output

@@ -96,6 +96,28 @@ main (int argc, char **argv)
           puts ("WASM3_ZERO_MAX_MEMORY=pass");
           return 0;
         }
+      if (strcmp (argv[3], "expect-max-memory-boundary") == 0)
+        {
+          double value = 17.0;
+          if (wasm3_module_load (&module, argv[1], error_text,
+                                 sizeof (error_text)) != WASM3_STATUS_OK)
+            {
+              fprintf (stderr, "WASM3_MAX_MEMORY_BOUNDARY_LOAD_ERROR=%s\n", error_text);
+              return 15;
+            }
+          status = wasm3_call_array (&module, "add_one_array", &value, 1,
+                                     error_text, sizeof (error_text));
+          if (status != WASM3_STATUS_OK || value != 17.0)
+            {
+              fprintf (stderr, "WASM3_MAX_MEMORY_BOUNDARY_ERROR=status=%d value=%.17g error=%s\n",
+                       status, value, error_text);
+              wasm3_module_free (&module);
+              return 16;
+            }
+          wasm3_module_free (&module);
+          puts ("WASM3_MAX_MEMORY_BOUNDARY=pass");
+          return 0;
+        }
       if (strcmp (argv[3], "expect-abi-rejection") == 0)
         expected_status = WASM3_STATUS_ABI_MISMATCH;
       else if (strcmp (argv[3], "expect-resource-rejection") == 0)

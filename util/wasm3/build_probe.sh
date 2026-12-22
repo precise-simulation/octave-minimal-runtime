@@ -189,6 +189,7 @@ nonfinite_module="$output_dir/wasm3-extension-probe-nonfinite.wasm"
 start_fuel_module="$output_dir/wasm3-extension-probe-start-fuel.wasm"
 start_trap_module="$output_dir/wasm3-extension-probe-start-trap.wasm"
 zero_max_memory_module="$output_dir/wasm3-extension-probe-zero-max-memory.wasm"
+max_memory_boundary_module="$output_dir/wasm3-extension-probe-max-memory-boundary.wasm"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe.wat" -o "$module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_bad_abi.wat" -o "$bad_abi_module"
@@ -212,6 +213,7 @@ printf '\x00asm\x01\x00\x00\x00\x05\x07\x02\x01\x01\x01\x01\x01\x01' > "$multipl
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_start_fuel.wat" -o "$start_fuel_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_start_trap.wat" -o "$start_trap_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_zero_max_memory.wat" -o "$zero_max_memory_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_max_memory_boundary.wat" -o "$max_memory_boundary_module"
 
 probe="$output_dir/wasm3-probe"
 if [[ "$wabt_platform" == windows-x64 ]]; then
@@ -301,6 +303,9 @@ printf '%s (%s)\n' "$start_fuel_output" "$(basename "$start_fuel_module")"
 zero_max_memory_output="$("$probe" "$zero_max_memory_module" 1 expect-zero-max-memory)"
 printf '%s (%s)\n' "$zero_max_memory_output" "$(basename "$zero_max_memory_module")"
 [[ "$zero_max_memory_output" == "WASM3_ZERO_MAX_MEMORY=pass" ]]
+max_memory_boundary_output="$("$probe" "$max_memory_boundary_module" 1 expect-max-memory-boundary)"
+printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_boundary_module")"
+[[ "$max_memory_boundary_output" == "WASM3_MAX_MEMORY_BOUNDARY=pass" ]]
 
 (cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
   wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \
@@ -318,6 +323,7 @@ printf '%s (%s)\n' "$zero_max_memory_output" "$(basename "$zero_max_memory_modul
   wasm3-extension-probe-start-fuel.wasm \
   wasm3-extension-probe-start-trap.wasm \
   wasm3-extension-probe-zero-max-memory.wasm \
+  wasm3-extension-probe-max-memory-boundary.wasm \
   > wasm3-probe.sha256)
 {
   printf 'wasm3_version=%s\n' "$WASM3_VERSION"
@@ -327,6 +333,7 @@ printf '%s (%s)\n' "$zero_max_memory_output" "$(basename "$zero_max_memory_modul
   printf 'wasm3_start_function_index_zero_fix=true\n'
   printf 'wasm3_array_staging_bytes=64\n'
   printf 'wasm3_zero_page_memory_max_preserved=true\n'
+  printf 'wasm3_max_memory_boundary_tested=true\n'
   printf 'wabt_version=%s\n' "$WABT_VERSION"
   printf 'wabt_platform=%s\n' "$wabt_platform"
   printf 'wabt_archive_sha256=%s\n' "$wabt_sha256"
@@ -354,6 +361,7 @@ printf '%s (%s)\n' "$zero_max_memory_output" "$(basename "$zero_max_memory_modul
   printf 'start_fuel_module_sha256=%s\n' "$(sha256sum "$start_fuel_module" | awk '{print $1}')"
   printf 'start_trap_module_sha256=%s\n' "$(sha256sum "$start_trap_module" | awk '{print $1}')"
   printf 'zero_max_memory_module_sha256=%s\n' "$(sha256sum "$zero_max_memory_module" | awk '{print $1}')"
+  printf 'max_memory_boundary_module_sha256=%s\n' "$(sha256sum "$max_memory_boundary_module" | awk '{print $1}')"
   printf 'primary_output=%s\n' "$probe_output"
   printf 'alternate_output=%s\n' "$alternate_output"
   printf 'invalid_module_rejected=true\n'

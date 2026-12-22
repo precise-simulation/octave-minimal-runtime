@@ -50,7 +50,8 @@ above 16 MiB before Wasm3 instantiates the module. Calls have a
 Wasm3's dispatch path. The build also corrects Wasm3 0.5.0's start-function
 index-zero check, and tests an index-zero start trap and fuel-exhausting start.
 The pinned runtime's zero-page memory-maximum sentinel collision is corrected
-as well; the regression verifies that a zero-maximum memory cannot grow.
+as well; regressions verify both a zero-maximum memory and growth to, but not
+beyond, the 256-page maximum.
 Trap, fuel exhaustion, and non-finite-result tests verify that failed calls do not modify
 caller-owned output buffers. A wall-clock deadline and native stack-exhaustion
 recovery are not implemented; these remain isolation requirements to resolve
