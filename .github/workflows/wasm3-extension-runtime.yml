@@ -1,0 +1,105 @@
+name: Wasm3 portable extension runtime
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/wasm-core
+    paths:
+      - .github/workflows/wasm3-extension-runtime.yml
+      - util/wasm3/**
+      - test/wasm3_extension_probe*.wat
+      - plans/in-progress/wasm3-extension-runtime.md
+      - plans/in-progress/wasm3-extension-abi-v1.md
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/wasm3-extension-runtime.yml
+      - util/wasm3/**
+      - test/wasm3_extension_probe*.wat
+      - plans/in-progress/wasm3-extension-runtime.md
+      - plans/in-progress/wasm3-extension-abi-v1.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm3-extension-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-unix-worker:
+    name: native-${{ matrix.target }}-worker
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+          - target: macos-arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install native build prerequisites on Linux
+        if: ${{ matrix.target == 'linux-x86_64' }}
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential curl ca-certificates
+      - name: Install native build prerequisites on macOS
+        if: ${{ matrix.target == 'macos-arm64' }}
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Build and test the isolated Wasm3 worker
+        run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
+      - name: Verify worker protocol and failure-test evidence
+        run: |
+          grep -q '^wasm3_worker_protocol=1$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+          grep -q '^worker_protocol_test=WASM3_WORKER_PROTOCOL=pass$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+          grep -q '^worker_failure_tests=WASM3_WORKER_FAILURE_TESTS=pass$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+      - name: Upload probe and reproducibility evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm3-native-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/wasm3-extension-runtime/out/**
+            ${{ runner.temp }}/wasm3-extension-runtime/evidence/**
+          if-no-files-found: error
+          retention-days: 14
+
+  native-windows-worker:
+    name: native-windows-x86_64-worker
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install MinGW UCRT64 toolchain for native Windows worker
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc curl tar coreutils
+      - name: Build and test native Windows worker and Job Object lifecycle
+        shell: 'msys2 {0}'
+        env:
+          CC: gcc
+        run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
+      - name: Verify native Windows process backend evidence
+        shell: 'msys2 {0}'
+        run: |
+          grep -q '^wasm3_worker_backend=windows-createprocess-job-object$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+          grep -q '^worker_failure_tests=WASM3_WORKER_FAILURE_TESTS=pass$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+      - name: Upload probe and reproducibility evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm3-native-windows-x86_64
+          path: |
+            ${{ runner.temp }}/wasm3-extension-runtime/out/**
+            ${{ runner.temp }}/wasm3-extension-runtime/evidence/**
+          if-no-files-found: error
+          retention-days: 14
