@@ -121,6 +121,12 @@ reaps the worker on both success and failure. The worker returns structured
 errors for malformed values and unknown operations and preserves finite
 subnormal inputs. Arrays, complex values, callbacks, persistent sessions,
 cancellation, and binary framing are deferred.
+
+Octave 11.3's two-argument `popen2` defaults to asynchronous mode: POSIX pipe
+reads are nonblocking and Windows uses `PIPE_NOWAIT`. The wrapper's
+`fread`/`fclear` retry loop with `tic`/`toc` therefore provides a real bounded
+read rather than blocking indefinitely; `waitpid(..., WNOHANG())` detects a
+child that exits before producing its next frame.
 The dedicated workflow builds the worker once with Cosmopolitan 5.0.0 and
 replays that same worker APE with the already-qualified x86-64 Octave core APE
 on Linux, Windows, and Intel macOS. These cross-host checks are pending.
@@ -177,15 +183,22 @@ and [Octave API version header](https://docs.octave.org/doxygen/11/df/dfc/versio
    was not a clean unresolved-symbol diagnostic. The probe now distinguishes
    this crash from a normal loader error and also tests whether `RTLD_LAZY`
    defers the crash until the imported symbol is called. The second hosted run
-   confirmed the eager-load crash; the expanded lazy-load run is pending.
+   confirmed the eager-load crash; the expanded hosted run then confirmed
+   `RTLD_LAZY` loads and resolves the extension entry point but SIGSEGVs when
+   that entry point calls the unresolved APE symbol.
 3. **Portable worker prototype:** implemented the scalar `ADD_ONE` worker and
    `IDENTITY` worker operations and M-file caller. The host-native protocol
    fixture passes valid, invalid-value, unknown-operation, and subnormal
    cases; it also rejects unterminated input frames. The cross-host workflow
    builds one worker APE and tests it with the qualified x86-64 Octave core on
-   Linux, Windows, and Intel macOS. The first attempt exposed a staging issue:
-   `fullfile` is unavailable under `--no-init-path`; the test now constructs
-   its POSIX-style path using builtin `pwd`. Cross-host rerun is pending.
+   Linux, Windows, and Intel macOS. The first attempt exposed that `fullfile`
+   is unavailable under `--no-init-path`; the next exposed a parser issue in
+   the path expression. The test now uses `pwd()` without whitespace and a
+   POSIX-style character literal. The following run successfully launched the
+   worker and received `RES 1 42`, but the wrapper treated Octave's logical
+   `strncmp` result like C's integer return and rejected the valid frame. The
+   comparison now uses Octave's boolean semantics; the next cross-host run is
+   pending.
 4. **Octave ABI inventory:** substantially complete from Octave 11.3.0 loader
    source and docs; a real native module's undefined-symbol inventory remains
    a useful confirmatory step.
@@ -215,7 +228,9 @@ Investigation opened on branch `investigate/cosmopolitan-dynamic-modules` from
 the current `main` baseline. The pinned 5.0.0 and follow-up 5.1.0
 implementations explicitly rule out using `cosmo_dlopen()` for ordinary
 high-level-language plugins. Octave 11.3.0 `.oct` and MEX modules have
-Octave-specific ABI requirements. The remaining empirical gate is the hosted
-5.0.0 symbol-resolution probe; a successful result will close the host-loader
-feasibility question and focus implementation on a new portable worker API or
-build-time static registration.
+Octave-specific ABI requirements. The host-loader experiment is now conclusive:
+self-contained host DSOs work, but DSOs importing APE symbols crash under both
+eager and lazy resolution. The remaining empirical gate is the same-worker
+cross-host RPC test; once it passes, the portable worker API can be expanded
+from scalar frames toward arrays and persistent sessions without claiming
+binary-compatible `.oct`/MEX loading.

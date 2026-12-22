@@ -42,7 +42,7 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
     endif
     prefix = "RES 1 ";
     if (length (response) <= length (prefix)
-        || strncmp (response, prefix, length (prefix)) != 0)
+        || ! strncmp (response, prefix, length (prefix)))
       error ("cosmopolitan_extension_call:response", ...
              "worker returned an invalid response frame: %s", response);
     endif
