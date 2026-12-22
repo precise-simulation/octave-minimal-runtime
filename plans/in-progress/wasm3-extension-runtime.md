@@ -34,7 +34,9 @@ intentionally implement different increments, proving that behavior comes from
 the selected runtime-loaded module rather than a hard-coded host implementation.
 Both modules place a sentinel data byte immediately after the 64-byte ABI v1
 array-staging region; the eight-element probe verifies that host staging does
-not overwrite guest data outside the reserved range.
+not overwrite guest data outside the reserved range. A separate probe keeps
+both modules loaded at once, checks their distinct outputs, and grows only the
+alternate instance's memory to verify independent runtime ownership.
 
 ## Current boundary and next work
 

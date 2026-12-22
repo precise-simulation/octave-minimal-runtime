@@ -233,6 +233,9 @@ printf '%s\n' "$probe_output"
 alternate_output="$("$probe" "$alternate_module" 2)"
 printf '%s\n' "$alternate_output"
 [[ "$alternate_output" == "WASM3_EXTENSION_PROBE=pass" ]]
+independent_output="$("$probe" "$module" "$alternate_module" expect-independent-instances)"
+printf '%s\n' "$independent_output"
+[[ "$independent_output" == "WASM3_INDEPENDENT_INSTANCES=pass" ]]
 
 invalid_module="$output_dir/invalid-module.wasm"
 printf 'not a WebAssembly module\n' > "$invalid_module"
@@ -364,6 +367,7 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
   printf 'max_memory_boundary_module_sha256=%s\n' "$(sha256sum "$max_memory_boundary_module" | awk '{print $1}')"
   printf 'primary_output=%s\n' "$probe_output"
   printf 'alternate_output=%s\n' "$alternate_output"
+  printf 'independent_instances_output=%s\n' "$independent_output"
   printf 'invalid_module_rejected=true\n'
   printf 'oversized_module_rejected=true\n'
   printf 'unsupported_abi_rejected=true\n'

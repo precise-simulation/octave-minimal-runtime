@@ -14,6 +14,52 @@ main (int argc, char **argv)
   double values[] = { 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0 };
   double expected_add;
 
+  if (argc == 4 && strcmp (argv[3], "expect-independent-instances") == 0)
+    {
+      wasm3_module primary = { 0 };
+      wasm3_module alternate = { 0 };
+      double primary_scalar = 0.0;
+      double alternate_scalar = 0.0;
+      double primary_values[] = { 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0 };
+      double alternate_values[] = { 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0 };
+      int failed = 0;
+
+      if (wasm3_module_load (&primary, argv[1], error_text,
+                             sizeof (error_text)) != WASM3_STATUS_OK
+          || wasm3_module_load (&alternate, argv[2], error_text,
+                                sizeof (error_text)) != WASM3_STATUS_OK)
+        {
+          fprintf (stderr, "WASM3_INDEPENDENT_LOAD_ERROR=%s\n", error_text);
+          wasm3_module_free (&alternate);
+          wasm3_module_free (&primary);
+          return 20;
+        }
+      if (wasm3_call_scalar (&primary, "add_one", 10.0, &primary_scalar,
+                             error_text, sizeof (error_text)) != WASM3_STATUS_OK
+          || wasm3_call_scalar (&alternate, "add_one", 10.0, &alternate_scalar,
+                                error_text, sizeof (error_text)) != WASM3_STATUS_OK
+          || primary_scalar != 11.0 || alternate_scalar != 12.0)
+        failed = 1;
+      if (wasm3_call_array (&primary, "add_one_array", primary_values, 8,
+                            error_text, sizeof (error_text)) != WASM3_STATUS_OK
+          || wasm3_call_array (&alternate, "add_one_array", alternate_values, 8,
+                               error_text, sizeof (error_text)) != WASM3_STATUS_OK)
+        failed = 1;
+      for (uint32_t i = 0; i < 8; ++i)
+        if (primary_values[i] != (double) (i + 2)
+            || alternate_values[i] != (double) (i + 3))
+          failed = 1;
+      wasm3_module_free (&alternate);
+      wasm3_module_free (&primary);
+      if (failed)
+        {
+          fprintf (stderr, "WASM3_INDEPENDENT_INSTANCE_ERROR=%s\n", error_text);
+          return 21;
+        }
+      puts ("WASM3_INDEPENDENT_INSTANCES=pass");
+      return 0;
+    }
+
   if (argc == 4)
     {
       wasm3_status expected_status;

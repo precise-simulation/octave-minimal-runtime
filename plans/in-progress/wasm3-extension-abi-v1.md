@@ -46,7 +46,9 @@ relocate the backing allocation. Guest results must be finite binary64 values.
   own a loaded instance. Free an instance before reusing its structure.
 - The runtime owns the parsed/loaded module after `m3_LoadModule` succeeds.
 - Each `wasm3_module` is an isolated runtime instance; instances share no
-  mutable linear memory through this host API.
+  mutable linear memory through this host API. The native probe loads the
+  primary and alternate modules simultaneously, exercises their distinct
+  scalar/array behavior, and grows only the alternate instance's memory.
 - Calls are synchronous. The host does not retain guest-memory pointers across
   calls and does not permit concurrent or re-entrant calls on one instance.
 - `wasm3_module_free` is the terminal lifecycle operation. It releases the
