@@ -38,7 +38,43 @@ not overwrite guest data outside the reserved range. A separate probe keeps
 both modules loaded at once, checks their distinct outputs, and grows only the
 alternate instance's memory to verify independent runtime ownership.
 
-## Current boundary and next work
+## Isolated worker and current qualification
+
+The isolated-worker protocol is now specified in
+`util/wasm3/worker-protocol.md`. Protocol v1 defines a 24-byte big-endian
+header, request identifiers, bounded operation payloads, binary64 bit-pattern
+transport, response validation, lifecycle states, deadlines, and platform
+containment requirements. A standalone header codec and deterministic malformed
+header test are included in `util/wasm3/worker_protocol.[ch]` and
+`util/wasm3/worker_protocol_test.c`; the native probe build runs this test.
+The parent starts one persistent worker per module instance using the explicit
+absolute executable path in `WASM3_WORKER_PATH`. It reads and validates module
+bytes before process creation, transfers those bytes over the private channel,
+and the worker repeats binary policy validation before loading. The public
+`wasm3_module` layout and ABI v1 call signatures remain unchanged; its existing
+environment pointer stores the private parent-side worker state while loaded.
+Scalar and array calls preserve binary64 bit patterns and only copy successful,
+validated results into caller buffers.
+
+The POSIX backend uses `posix_spawn`, a private `socketpair`, monotonic `poll`,
+and `waitpid`. It retries interrupted and partial I/O, places the worker in a
+dedicated process group, and kills/reaps it on timeout, protocol failure, or
+unexpected exit. The worker applies 128 MiB address-space (or data-segment),
+8 MiB stack, and 10-second CPU limits. The Windows backend uses native
+`CreateProcess`, a private local named pipe with overlapped I/O, and a Job
+Object configured for kill-on-close, one active process, 128 MiB process
+memory, and 10 seconds of process CPU time. Windows worker processes are native
+PE executables even when built through the existing MSYS2 UCRT64 CI shell.
+
+Startup has a 5-second monotonic deadline, including IPC connection and module
+initialization; each execution request has a 1-second parent-enforced deadline.
+Timeout, malformed response, broken IPC, and abnormal process exit permanently
+invalidate the handle. Free requests shutdown, waits briefly for a clean exit,
+then terminates and reaps any remaining process. The fake-worker suite verifies
+successful scalar/array exchange, startup and execution stalls, initialization
+failure, worker crash, mismatched response identifier, truncated response,
+missing executable, UTF-8 diagnostic forwarding, and unusable-handle behavior
+after failure.
 
 The native host matrix targets Linux x86-64, Apple Silicon macOS, and Windows
 x86-64. Each host uses its native C compiler and a separately checksum-pinned
@@ -56,9 +92,11 @@ as well; regressions verify both a zero-maximum memory and growth to, but not
 beyond, the 256-page maximum.
 Trap, fuel exhaustion, and non-finite-result tests verify that failed calls do not modify
 caller-owned output buffers. The native probe also verifies typed missing-export
-and invalid-argument statuses without modifying caller-owned outputs. A wall-clock deadline and native stack-exhaustion
-recovery are not implemented; these remain isolation requirements to resolve
-before production use or an Octave-facing integration.
+and invalid-argument statuses without modifying caller-owned outputs. A worker
+native crash or stack exhaustion now terminates the worker process and is
+reported to the parent as a failed handle; the parent process remains available
+to free that handle. The process boundary and resource limits are containment
+measures, not a complete OS sandbox.
 
 The preflight policy parser has a dedicated Wasm3-only mutation harness in
 `util/wasm3/wasm3_policy_fuzz.[ch]`. Its fixed-seed run exercises 40,960
@@ -71,10 +109,21 @@ The parser's internal test entry point rejects null buffers and inputs above
 the 16 MiB module limit before walking section bytes. Deterministic rejection
 fixtures cover initial memory greater than its declared maximum, malformed
 empty-import sections, and overflowing section-size and memory-limit LEBs.
-The runtime probe also repeats module load, scalar/array execution, and cleanup
-for 128 cycles; Linux and macOS builds run this lifecycle stress case under
-ASan/UBSan when the compiler supports the sanitizers (with leak detection on
-Linux).
+The runtime probe also repeats worker module load, scalar/array execution, and
+cleanup for 128 cycles; Linux and macOS builds run this lifecycle stress case
+under ASan/UBSan when the compiler supports the sanitizers (with leak detection
+on Linux). The Linux build has passed the protocol, fake-worker failure, parser
+mutation, sanitizer, ABI, trap, fuel, memory-boundary, and lifecycle suites.
+The native Windows process backend has passed an MSVC compile check and the
+fake-worker success, timeout, crash, malformed-response, truncated-response,
+and failed-initialization tests. Full MinGW Windows and macOS qualification is
+left to the platform CI matrix.
+
+POSIX process groups let the parent terminate the worker and ordinary children,
+but a compromised native worker could deliberately escape its process group.
+Windows Job Object active-process limits prevent ordinary worker child-process
+creation. Both platforms retain the launching user's privileges; inherited
+filesystem, environment, and OS authority are not comprehensively sandboxed.
 These tests exercise the host policy parser, not Wasm3's complete binary
 validator, and do not constitute exhaustive fuzzing or a security audit.
 

@@ -230,6 +230,7 @@ set_error (char *error_text, size_t error_capacity, const char *message)
     snprintf (error_text, error_capacity, "%s", message ? message : "unknown error");
 }
 
+#ifdef WASM3_WORKER_EXECUTABLE
 void
 wasm3_module_free (wasm3_module *module)
 {
@@ -246,53 +247,35 @@ wasm3_module_free (wasm3_module *module)
   memset (module, 0, sizeof (*module));
 }
 
-wasm3_status
-wasm3_module_load (wasm3_module *module, const char *path,
-                   char *error_text, size_t error_capacity)
+static wasm3_status
+wasm3_module_load_bytes (wasm3_module *module, const uint8_t *bytes,
+                         uint32_t size, char *error_text,
+                         size_t error_capacity)
 {
-  FILE *file = NULL;
-  long file_size;
   M3Result result;
 
-  if (! module || ! path || ! *path)
+  if (! module || ! bytes || ! size)
     {
       set_error (error_text, error_capacity, "invalid WASM module arguments");
       return WASM3_STATUS_INVALID_ARGUMENT;
     }
   memset (module, 0, sizeof (*module));
 
-  file = fopen (path, "rb");
-  if (! file)
+  if (size > WASM3_MAX_MODULE_BYTES)
     {
-      set_error (error_text, error_capacity, "could not open WASM module");
-      return WASM3_STATUS_IO_ERROR;
-    }
-  if (fseek (file, 0, SEEK_END) != 0 || (file_size = ftell (file)) <= 0
-      || (unsigned long) file_size > WASM3_MAX_MODULE_BYTES
-      || fseek (file, 0, SEEK_SET) != 0)
-    {
-      fclose (file);
       set_error (error_text, error_capacity, "WASM module has an invalid size");
-      return WASM3_STATUS_INVALID_MODULE;
+      return WASM3_STATUS_RESOURCE_LIMIT;
     }
 
-  module->wasm_size = (uint32_t) file_size;
+  module->wasm_size = size;
   module->wasm_bytes = (uint8_t *) malloc (module->wasm_size);
   if (! module->wasm_bytes)
     {
-      fclose (file);
       wasm3_module_free (module);
       set_error (error_text, error_capacity, "could not allocate WASM module bytes");
       return WASM3_STATUS_OUT_OF_MEMORY;
     }
-  if (fread (module->wasm_bytes, 1, module->wasm_size, file) != module->wasm_size)
-    {
-      fclose (file);
-      wasm3_module_free (module);
-      set_error (error_text, error_capacity, "could not read complete WASM module");
-      return WASM3_STATUS_IO_ERROR;
-    }
-  fclose (file);
+  memcpy (module->wasm_bytes, bytes, size);
 
   {
     wasm3_status policy_status = wasm3_validate_binary_policy
@@ -399,6 +382,15 @@ wasm3_module_load (wasm3_module *module, const char *path,
     module->abi_version = abi_version;
   }
   return WASM3_STATUS_OK;
+}
+
+wasm3_status
+wasm3_worker_module_load_bytes (wasm3_module *module, const uint8_t *bytes,
+                                uint32_t size, char *error_text,
+                                size_t error_capacity)
+{
+  return wasm3_module_load_bytes (module, bytes, size, error_text,
+                                  error_capacity);
 }
 
 wasm3_status
@@ -559,3 +551,4 @@ wasm3_call_array (wasm3_module *module, const char *export_name,
   memcpy (values, memory + memory_offset, bytes);
   return WASM3_STATUS_OK;
 }
+#endif /* WASM3_WORKER_EXECUTABLE */

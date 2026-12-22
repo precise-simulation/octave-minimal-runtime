@@ -29,6 +29,7 @@ typedef enum
 
 typedef struct
 {
+  /* Opaque ownership slots; callers must not inspect these implementation fields. */
   IM3Environment environment;
   IM3Runtime runtime;
   IM3Module parsed_module;

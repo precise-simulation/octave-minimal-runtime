@@ -41,19 +41,27 @@ relocate the backing allocation. Guest results must be finite binary64 values.
 
 ## Ownership and lifecycle
 
-- A successful load owns the Wasm3 environment, runtime, and module bytes.
+- A successful `wasm3_module` owns one persistent worker process. That worker
+  owns the Wasm3 environment, runtime, parsed module, and module bytes.
+- The public `wasm3_module` structure retains its ABI v1 layout; the parent
+  stores opaque worker state in its existing environment ownership slot. Other
+  Wasm3 ownership fields remain null in the parent. Callers must treat all
+  structure fields as private implementation details.
 - The destination `wasm3_module` must be zero-initialized and must not already
   own a loaded instance. Free an instance before reusing its structure.
-- The runtime owns the parsed/loaded module after `m3_LoadModule` succeeds.
+- The worker runtime owns the parsed/loaded module after `m3_LoadModule`
+  succeeds.
 - Each `wasm3_module` is an isolated runtime instance; instances share no
   mutable linear memory through this host API. The native probe loads the
   primary and alternate modules simultaneously, exercises their distinct
   scalar/array behavior, and grows only the alternate instance's memory.
 - Calls are synchronous. The host does not retain guest-memory pointers across
   calls and does not permit concurrent or re-entrant calls on one instance.
-- `wasm3_module_free` is the terminal lifecycle operation. It releases the
-  runtime, environment, and source bytes, then clears the structure. Callers
-  must not use an instance after freeing it.
+- `wasm3_module_free` is the terminal lifecycle operation. It requests worker
+  shutdown, waits briefly for a clean exit, terminates and reaps a remaining
+  process, releases IPC and process state, then clears the structure. Free is
+  safe for an already-dead worker. Callers must not use an instance after
+  freeing it.
 - The caller owns scalar/array input and output buffers. The guest owns its
   linear memory; the host only borrows it for the duration of a call.
 
@@ -73,9 +81,13 @@ them. The current host policy is:
 - Maximum interpreted instruction budget: 1,000,000 operations per host call.
 - Scalar and array results must be finite.
 - Guest linear memory may grow only up to its declared 16 MiB maximum; the
-  host refreshes its memory pointer after a call. The probe does not yet
-  enforce a wall-clock deadline or provide a stack-exhaustion recovery
-  guarantee.
+  worker refreshes its memory pointer after a call.
+- One persistent worker process per loaded module instance, with a 5-second
+  startup deadline and a 1-second parent-enforced deadline for each execution
+  request.
+- Worker process limits: 128 MiB address space or data segment, 8 MiB native
+  stack, and 10 seconds cumulative CPU time on POSIX; 128 MiB process memory
+  and 10 seconds process CPU time in a Windows Job Object.
 
 The instruction budget is enforced by a small, deterministic patch applied to
 the pinned Wasm3 0.5.0 source during the native build. The patch routes both
@@ -97,18 +109,24 @@ zero-maximum fixture verifies that `memory.grow` fails rather than expanding to
 the runtime's default unbounded maximum. A boundary fixture grows a memory to
 the full 256-page limit and verifies that one additional page cannot be grown.
 
-The host validates scalar and array results before copying them into caller
-buffers. Traps and resource exhaustion therefore leave caller-owned output
-buffers unchanged. Guest traps in ABI validation, scalar calls, and array
-calls have separate regression coverage.
+The worker validates scalar and array results before responding, and the parent
+validates the complete response before copying values into caller buffers.
+Traps, resource exhaustion, worker timeout, malformed responses, and process
+failure therefore leave caller-owned output buffers unchanged. Guest traps in
+ABI validation, scalar calls, and array calls have separate regression
+coverage. A fake worker deterministically tests timeout, crash, malformed
+response, truncated response, and failed initialization cleanup.
 
 These limits are qualification guards, not a claim that Wasm3 v0.5.0 is a
-complete security sandbox for hostile modules. The instruction budget bounds
-interpreter dispatch but is not a wall-clock deadline and does not provide
-native stack-exhaustion recovery or process isolation. Do not load untrusted
-modules in a privileged process. Before production use, add a reviewed opt-in
-import capability model and determine whether wall-clock isolation requires a
-separate worker process.
+complete security sandbox for hostile modules. The parent enforces the wall-
+clock deadline and terminates a worker that stalls or exits abnormally, keeping
+the parent process alive. POSIX process-group termination does not prevent a
+compromised native worker from deliberately escaping its process group.
+Windows Job Objects restrict worker child-process creation and terminate
+contained processes when the job closes. Both backends retain the launching
+user's privileges and may retain access to filesystem and other OS resources.
+Do not load untrusted modules in a privileged process; review the worker
+containment policy and native Wasm3 vulnerabilities before production use.
 
 ## Error behavior
 

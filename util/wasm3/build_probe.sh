@@ -224,17 +224,92 @@ printf '\x00asm\x01\x00\x00\x00\x05\x08\x01\x01\x80\x80\x80\x80\x10\x01' > "$ove
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_max_memory_boundary.wat" -o "$max_memory_boundary_module"
 
 probe="$output_dir/wasm3-probe"
+worker="$output_dir/wasm3-worker"
 if [[ "$wabt_platform" == windows-x64 ]]; then
   probe+=".exe"
+  worker+=".exe"
 fi
 policy_fuzz="$output_dir/wasm3-policy-fuzz"
 if [[ "$wabt_platform" == windows-x64 ]]; then
   policy_fuzz+=".exe"
 fi
+worker_protocol_test="$output_dir/wasm3-worker-protocol-test"
+if [[ "$wabt_platform" == windows-x64 ]]; then
+  worker_protocol_test+=".exe"
+fi
+"$compiler" -std=c99 -O2 -Wall -Wextra -Werror \
+  -I"$script_dir" -o "$worker_protocol_test" \
+  "$script_dir/worker_protocol.c" "$script_dir/worker_protocol_test.c"
+worker_protocol_output="$("$worker_protocol_test")"
+printf '%s\n' "$worker_protocol_output"
+[[ "$worker_protocol_output" == "WASM3_WORKER_PROTOCOL=pass" ]]
+
+if [[ "$wabt_platform" == windows-x64 ]]; then
+  "$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
+    -DWASM3_WORKER_EXECUTABLE \
+    -I"$wasm3_source_dir/source" -I"$script_dir" \
+    -o "$worker" \
+    "$script_dir/wasm3_extension_runtime.c" \
+    "$script_dir/wasm3_worker.c" \
+    "$script_dir/worker_protocol.c" \
+    "$wasm3_source_dir"/source/*.c \
+    -lm -Wl,--stack,8388608 -static-libgcc
+else
+  "$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
+    -DWASM3_WORKER_EXECUTABLE \
+    -I"$wasm3_source_dir/source" -I"$script_dir" \
+    -o "$worker" \
+    "$script_dir/wasm3_extension_runtime.c" \
+    "$script_dir/wasm3_worker.c" \
+    "$script_dir/worker_protocol.c" \
+    "$wasm3_source_dir"/source/*.c \
+    -lm
+fi
+if [[ "$wabt_platform" == windows-x64 ]]; then
+  export WASM3_WORKER_PATH="$(cygpath -w "$worker")"
+else
+  export WASM3_WORKER_PATH="$worker"
+fi
+
+worker_stub="$output_dir/wasm3-worker-stub"
+worker_host_test="$output_dir/wasm3-worker-host-test"
+worker_stub_suffix=""
+if [[ "$wabt_platform" == windows-x64 ]]; then
+  worker_stub+=".exe"
+  worker_host_test+=".exe"
+  worker_stub_suffix=".exe"
+fi
+if [[ "$wabt_platform" == windows-x64 ]]; then
+  "$compiler" -std=c99 -O2 -Wall -Wextra \
+    -I"$wasm3_source_dir/source" -I"$script_dir" -o "$worker_stub" \
+    "$script_dir/wasm3_worker_stub.c" "$script_dir/worker_protocol.c" \
+    -static-libgcc
+else
+  "$compiler" -std=c99 -O2 -Wall -Wextra \
+    -I"$wasm3_source_dir/source" -I"$script_dir" -o "$worker_stub" \
+    "$script_dir/wasm3_worker_stub.c" "$script_dir/worker_protocol.c"
+fi
+for stub_mode in normal stall crash malformed truncated init-fail startup-stall call-error; do
+  cp "$worker_stub" "$output_dir/wasm3-worker-stub-${stub_mode}${worker_stub_suffix}"
+done
+"$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
+  -I"$wasm3_source_dir/source" -I"$script_dir" \
+  -o "$worker_host_test" \
+  "$script_dir/wasm3_extension_runtime.c" \
+  "$script_dir/wasm3_worker_host.c" \
+  "$script_dir/worker_protocol.c" \
+  "$script_dir/wasm3_worker_host_test.c" \
+  "$wasm3_source_dir"/source/*.c -lm
+worker_test_output="$("$worker_host_test" "$module" "$output_dir")"
+printf '%s\n' "$worker_test_output"
+[[ "$worker_test_output" == "WASM3_WORKER_FAILURE_TESTS=pass" ]]
+
 "$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
   -I"$wasm3_source_dir/source" -I"$script_dir" \
   -o "$probe" \
   "$script_dir/wasm3_extension_runtime.c" \
+  "$script_dir/wasm3_worker_host.c" \
+  "$script_dir/worker_protocol.c" \
   "$script_dir/wasm3_probe.c" \
   "$wasm3_source_dir"/source/*.c \
   -lm
@@ -274,6 +349,8 @@ if "$compiler" -std=c99 -O1 -g -fsanitize=address,undefined \
       -I"$wasm3_source_dir/source" -I"$script_dir" \
       -o "$output_dir/wasm3-probe-sanitized" \
       "$script_dir/wasm3_extension_runtime.c" \
+      "$script_dir/wasm3_worker_host.c" \
+      "$script_dir/worker_protocol.c" \
       "$script_dir/wasm3_probe.c" \
       "$wasm3_source_dir"/source/*.c -lm
     if [[ "$host_os" == Darwin ]]; then
@@ -406,7 +483,7 @@ max_memory_boundary_output="$("$probe" "$max_memory_boundary_module" 1 expect-ma
 printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_boundary_module")"
 [[ "$max_memory_boundary_output" == "WASM3_MAX_MEMORY_BOUNDARY=pass" ]]
 
-(cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
+(cd "$output_dir" && sha256sum "$(basename "$probe")" "$(basename "$worker")" wasm3-extension-probe.wasm \
   wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \
   wasm3-extension-probe-abi-trap.wasm \
   wasm3-extension-probe-oversized-memory.wasm \
@@ -433,6 +510,14 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
   printf 'wasm3_commit=%s\n' "$WASM3_COMMIT"
   printf 'wasm3_source_sha256=%s\n' "$WASM3_SHA256"
   printf 'wasm3_instruction_budget=1000000\n'
+  printf 'wasm3_worker_protocol=1\n'
+  printf 'wasm3_worker_backend=%s\n' \
+    "$([[ "$wabt_platform" == windows-x64 ]] && echo windows-createprocess-job-object || echo posix-spawn-socketpair)"
+  printf 'wasm3_worker_start_deadline_ms=5000\n'
+  printf 'wasm3_worker_call_deadline_ms=1000\n'
+  printf 'wasm3_worker_process_memory_limit_bytes=134217728\n'
+  printf 'worker_protocol_test=%s\n' "$worker_protocol_output"
+  printf 'worker_failure_tests=%s\n' "$worker_test_output"
   printf 'wasm3_start_function_index_zero_fix=true\n'
   printf 'wasm3_array_staging_bytes=64\n'
   printf 'wasm3_zero_page_memory_max_preserved=true\n'
@@ -446,6 +531,7 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
   printf 'wabt_archive_sha256=%s\n' "$wabt_sha256"
   printf 'compiler=%s\n' "$("$compiler" --version | head -n 1)"
   printf 'probe_sha256=%s\n' "$(sha256sum "$probe" | awk '{print $1}')"
+  printf 'worker_sha256=%s\n' "$(sha256sum "$worker" | awk '{print $1}')"
   printf 'module_sha256=%s\n' "$(sha256sum "$module" | awk '{print $1}')"
   printf 'alternate_module_sha256=%s\n' "$(sha256sum "$alternate_module" | awk '{print $1}')"
   printf 'bad_abi_module_sha256=%s\n' "$(sha256sum "$bad_abi_module" | awk '{print $1}')"

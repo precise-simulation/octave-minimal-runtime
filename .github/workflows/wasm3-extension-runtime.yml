@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native-unix-probe:
-    name: native-${{ matrix.target }}
+  native-unix-worker:
+    name: native-${{ matrix.target }}-worker
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -44,15 +44,13 @@ jobs:
         run: |
           brew install coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-      - name: Install native build prerequisites on Windows
-        if: ${{ matrix.target == 'windows-x86_64' }}
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: mingw-w64-ucrt-x86_64-gcc curl tar coreutils
-      - name: Build and execute independently loadable Wasm3 modules
+      - name: Build and test the isolated Wasm3 worker
         run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
+      - name: Verify worker protocol and failure-test evidence
+        run: |
+          grep -q '^wasm3_worker_protocol=1$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+          grep -q '^worker_protocol_test=WASM3_WORKER_PROTOCOL=pass$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+          grep -q '^worker_failure_tests=WASM3_WORKER_FAILURE_TESTS=pass$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
       - name: Upload probe and reproducibility evidence
         uses: actions/upload-artifact@v4
         with:
@@ -63,25 +61,30 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  native-windows-probe:
-    name: native-windows-x86_64
+  native-windows-worker:
+    name: native-windows-x86_64-worker
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
-      - name: Install native Windows toolchain
+      - name: Install MinGW UCRT64 toolchain for native Windows worker
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
           install: mingw-w64-ucrt-x86_64-gcc curl tar coreutils
-      - name: Build and execute independently loadable Wasm3 modules
+      - name: Build and test native Windows worker and Job Object lifecycle
         shell: 'msys2 {0}'
         env:
           CC: gcc
         run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
+      - name: Verify native Windows process backend evidence
+        shell: 'msys2 {0}'
+        run: |
+          grep -q '^wasm3_worker_backend=windows-createprocess-job-object$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
+          grep -q '^worker_failure_tests=WASM3_WORKER_FAILURE_TESTS=pass$' "$RUNNER_TEMP/wasm3-extension-runtime/evidence/wasm3-probe-build.txt"
       - name: Upload probe and reproducibility evidence
         uses: actions/upload-artifact@v4
         with:
