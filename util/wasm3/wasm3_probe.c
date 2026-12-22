@@ -49,8 +49,12 @@ main (int argc, char **argv)
         if (primary_values[i] != (double) (i + 2)
             || alternate_values[i] != (double) (i + 3))
           failed = 1;
-      wasm3_module_free (&alternate);
       wasm3_module_free (&primary);
+      if (wasm3_call_scalar (&alternate, "add_one", 10.0, &alternate_scalar,
+                             error_text, sizeof (error_text)) != WASM3_STATUS_OK
+          || alternate_scalar != 12.0)
+        failed = 1;
+      wasm3_module_free (&alternate);
       if (failed)
         {
           fprintf (stderr, "WASM3_INDEPENDENT_INSTANCE_ERROR=%s\n", error_text);
