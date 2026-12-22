@@ -12,6 +12,9 @@
   (func (export "add_one_array") (param $pointer i32) (param $count i32)
     (local $index i32)
     (local $address i32)
+    i32.const 1
+    memory.grow
+    drop
     i32.const 0
     local.set $index
     (block $done

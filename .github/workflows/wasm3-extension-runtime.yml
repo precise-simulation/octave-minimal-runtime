@@ -1,0 +1,41 @@
+name: Wasm3 portable extension runtime
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/wasm-core
+    paths:
+      - .github/workflows/wasm3-extension-runtime.yml
+      - util/wasm3/**
+      - test/wasm3_extension_probe*.wat
+      - plans/in-progress/wasm3-extension-runtime.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm3-extension-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-linux-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Install native build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential curl ca-certificates
+      - name: Build and execute independently loadable Wasm3 modules
+        run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
+      - name: Upload probe and reproducibility evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm3-native-linux-x86_64
+          path: |
+            ${{ runner.temp }}/wasm3-extension-runtime/out/**
+            ${{ runner.temp }}/wasm3-extension-runtime/evidence/**
+          if-no-files-found: error
+          retention-days: 14

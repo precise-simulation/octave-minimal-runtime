@@ -1,0 +1,47 @@
+# Portable WebAssembly extension runtime
+
+## Scope
+
+This experiment is independent of Cosmopolitan and of Octave's native `.oct` /
+MEX loader investigation. It evaluates WebAssembly as a separately specified,
+portable extension format, hosted by a native process. It does not attempt to
+load native shared libraries, link against Cosmopolitan, or claim `.oct`/MEX
+binary compatibility.
+
+## Initial implementation
+
+- Runtime: Wasm3 v0.5.0, pinned to commit
+  `6b8bcb1e07bf26ebef09a7211b0a37a446eafd52` and source archive SHA-256
+  `b778dd72ee2251f4fe9e2666ee3fe1c26f06f517c3ffce572416db067546536c`.
+- Module assembler: WABT 1.0.42, Linux x86-64 release archive SHA-256
+  `84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131`.
+- Host probe: `util/wasm3/wasm3_extension_runtime.[ch]` and
+  `util/wasm3/wasm3_probe.c`.
+- Test modules: `test/wasm3_extension_probe.wat` and
+  `test/wasm3_extension_probe_alt.wat`.
+- Reproducible native-host build: `util/wasm3/build_probe.sh`.
+- Independent CI: `.github/workflows/wasm3-extension-runtime.yml`.
+
+The probe loads each module from a separate `.wasm` file at runtime and checks
+scalar `f64` calls, preservation of the smallest positive subnormal, and
+in-place array-memory calls. It also rejects an export with the wrong function
+signature and rejects arrays above the current eight-element API limit. Module
+files are capped at 16 MiB; malformed and oversized modules are rejected. The
+host reacquires linear memory after a call before reading results so a guest
+`memory.grow` cannot leave a stale host pointer. The alternate module explicitly
+grows its memory during the array call, exercising that path. The two modules
+intentionally implement different increments, proving that behavior comes from
+the selected runtime-loaded module rather than a hard-coded host implementation.
+
+## Current boundary and next work
+
+The first qualification target is native Linux x86-64 using the system C
+compiler. This deliberately removes Cosmopolitan from the build and runtime
+path. Once this independent baseline is green, extend the host matrix to macOS
+and Windows, then define a versioned extension ABI with explicit memory,
+ownership, limits, error, and lifecycle semantics before integrating with any
+Octave-facing API.
+
+Wasm3 is in minimal-maintenance mode. Keep its source pinned, review security
+and resource limits before accepting untrusted modules, and do not expose host
+filesystem or process capabilities implicitly.

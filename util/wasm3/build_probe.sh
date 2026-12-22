@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: $0 WORK_DIR" >&2
+  exit 2
+fi
+
+readonly WASM3_VERSION="0.5.0"
+readonly WASM3_COMMIT="6b8bcb1e07bf26ebef09a7211b0a37a446eafd52"
+readonly WASM3_ARCHIVE="wasm3-${WASM3_VERSION}.tar.gz"
+readonly WASM3_SHA256="b778dd72ee2251f4fe9e2666ee3fe1c26f06f517c3ffce572416db067546536c"
+readonly WASM3_URL="https://github.com/wasm3/wasm3/archive/refs/tags/v${WASM3_VERSION}.tar.gz"
+readonly WABT_VERSION="1.0.42"
+readonly WABT_ARCHIVE="wabt-${WABT_VERSION}-linux-x64.tar.gz"
+readonly WABT_SHA256="84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131"
+readonly WABT_URL="https://github.com/WebAssembly/wabt/releases/download/${WABT_VERSION}/${WABT_ARCHIVE}"
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "$script_dir/../.." && pwd)"
+compiler="${CC:-cc}"
+
+if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
+  echo "the initial Wasm3 probe currently requires Linux x86_64" >&2
+  exit 2
+fi
+command -v "$compiler" >/dev/null 2>&1 || {
+  echo "native C compiler not found: $compiler" >&2
+  exit 1
+}
+
+work_dir="$(mkdir -p "$1" && cd "$1" && pwd)"
+download_dir="$work_dir/download"
+wasm3_source_dir="$work_dir/wasm3-source"
+wabt_dir="$work_dir/wabt-${WABT_VERSION}"
+output_dir="$work_dir/out"
+evidence_dir="$work_dir/evidence"
+mkdir -p "$download_dir" "$wasm3_source_dir" "$wabt_dir" "$output_dir" "$evidence_dir"
+
+wasm3_archive="$download_dir/$WASM3_ARCHIVE"
+curl --fail --location --retry 5 --retry-all-errors --output "$wasm3_archive" "$WASM3_URL"
+printf '%s  %s\n' "$WASM3_SHA256" "$wasm3_archive" | sha256sum --check --strict
+tar -xzf "$wasm3_archive" -C "$wasm3_source_dir" --strip-components=1
+
+wabt_archive="$download_dir/$WABT_ARCHIVE"
+curl --fail --location --retry 5 --retry-all-errors --output "$wabt_archive" "$WABT_URL"
+printf '%s  %s\n' "$WABT_SHA256" "$wabt_archive" | sha256sum --check --strict
+tar -xzf "$wabt_archive" -C "$wabt_dir"
+wat2wasm="$wabt_dir/wabt-${WABT_VERSION}/bin/wat2wasm"
+test -x "$wat2wasm" || { echo "pinned WABT wat2wasm executable is missing" >&2; exit 1; }
+
+module="$output_dir/wasm3-extension-probe.wasm"
+alternate_module="$output_dir/wasm3-extension-probe-alt.wasm"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe.wat" -o "$module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
+
+probe="$output_dir/wasm3-probe"
+"$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
+  -I"$wasm3_source_dir/source" -I"$script_dir" \
+  -o "$probe" \
+  "$script_dir/wasm3_extension_runtime.c" \
+  "$script_dir/wasm3_probe.c" \
+  "$wasm3_source_dir"/source/*.c \
+  -lm
+
+probe_output="$("$probe" "$module" 1)"
+printf '%s\n' "$probe_output"
+[[ "$probe_output" == "WASM3_EXTENSION_PROBE=pass" ]]
+alternate_output="$("$probe" "$alternate_module" 2)"
+printf '%s\n' "$alternate_output"
+[[ "$alternate_output" == "WASM3_EXTENSION_PROBE=pass" ]]
+
+invalid_module="$output_dir/invalid-module.wasm"
+printf 'not a WebAssembly module\n' > "$invalid_module"
+if "$probe" "$invalid_module" 1 > "$output_dir/invalid-module.log" 2>&1; then
+  echo "Wasm3 accepted an invalid module" >&2
+  exit 1
+fi
+oversized_module="$output_dir/oversized-module.wasm"
+truncate -s $((16 * 1024 * 1024 + 1)) "$oversized_module"
+if "$probe" "$oversized_module" 1 > "$output_dir/oversized-module.log" 2>&1; then
+  echo "Wasm3 host accepted a module larger than the configured limit" >&2
+  exit 1
+fi
+
+(cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
+  wasm3-extension-probe-alt.wasm > wasm3-probe.sha256)
+{
+  printf 'wasm3_version=%s\n' "$WASM3_VERSION"
+  printf 'wasm3_commit=%s\n' "$WASM3_COMMIT"
+  printf 'wasm3_source_sha256=%s\n' "$WASM3_SHA256"
+  printf 'wabt_version=%s\n' "$WABT_VERSION"
+  printf 'wabt_archive_sha256=%s\n' "$WABT_SHA256"
+  printf 'compiler=%s\n' "$("$compiler" --version | head -n 1)"
+  printf 'probe_sha256=%s\n' "$(sha256sum "$probe" | awk '{print $1}')"
+  printf 'module_sha256=%s\n' "$(sha256sum "$module" | awk '{print $1}')"
+  printf 'alternate_module_sha256=%s\n' "$(sha256sum "$alternate_module" | awk '{print $1}')"
+  printf 'primary_output=%s\n' "$probe_output"
+  printf 'alternate_output=%s\n' "$alternate_output"
+  printf 'invalid_module_rejected=true\n'
+  printf 'oversized_module_rejected=true\n'
+} > "$evidence_dir/wasm3-probe-build.txt"
+
+printf '%s\n' 'WASM3_RUNTIME=dynamic-module-load-pass'

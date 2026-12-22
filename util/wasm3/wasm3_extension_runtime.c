@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define WASM3_MAX_MODULE_BYTES (16u * 1024u * 1024u)
+
 static void
 set_error (char *error_text, size_t error_capacity, const char *message)
 {
@@ -13,7 +15,7 @@ set_error (char *error_text, size_t error_capacity, const char *message)
 }
 
 void
-cosmo_wasm_module_free (cosmo_wasm_module *module)
+wasm3_module_free (wasm3_module *module)
 {
   if (! module)
     return;
@@ -29,8 +31,8 @@ cosmo_wasm_module_free (cosmo_wasm_module *module)
 }
 
 int
-cosmo_wasm_module_load (cosmo_wasm_module *module, const char *path,
-                        char *error_text, size_t error_capacity)
+wasm3_module_load (wasm3_module *module, const char *path,
+                   char *error_text, size_t error_capacity)
 {
   FILE *file = NULL;
   long file_size;
@@ -50,7 +52,8 @@ cosmo_wasm_module_load (cosmo_wasm_module *module, const char *path,
       return -1;
     }
   if (fseek (file, 0, SEEK_END) != 0 || (file_size = ftell (file)) <= 0
-      || (unsigned long) file_size > UINT32_MAX || fseek (file, 0, SEEK_SET) != 0)
+      || (unsigned long) file_size > WASM3_MAX_MODULE_BYTES
+      || fseek (file, 0, SEEK_SET) != 0)
     {
       fclose (file);
       set_error (error_text, error_capacity, "WASM module has an invalid size");
@@ -63,7 +66,7 @@ cosmo_wasm_module_load (cosmo_wasm_module *module, const char *path,
       || fread (module->wasm_bytes, 1, module->wasm_size, file) != module->wasm_size)
     {
       fclose (file);
-      cosmo_wasm_module_free (module);
+      wasm3_module_free (module);
       set_error (error_text, error_capacity, "could not read complete WASM module");
       return -1;
     }
@@ -72,14 +75,14 @@ cosmo_wasm_module_load (cosmo_wasm_module *module, const char *path,
   module->environment = m3_NewEnvironment ();
   if (! module->environment)
     {
-      cosmo_wasm_module_free (module);
+      wasm3_module_free (module);
       set_error (error_text, error_capacity, "could not create Wasm3 environment");
       return -1;
     }
   module->runtime = m3_NewRuntime (module->environment, 64 * 1024, NULL);
   if (! module->runtime)
     {
-      cosmo_wasm_module_free (module);
+      wasm3_module_free (module);
       set_error (error_text, error_capacity, "could not create Wasm3 runtime");
       return -1;
     }
@@ -89,14 +92,14 @@ cosmo_wasm_module_load (cosmo_wasm_module *module, const char *path,
   if (result)
     {
       set_error (error_text, error_capacity, result);
-      cosmo_wasm_module_free (module);
+      wasm3_module_free (module);
       return -1;
     }
   result = m3_LoadModule (module->runtime, module->parsed_module);
   if (result)
     {
       set_error (error_text, error_capacity, result);
-      cosmo_wasm_module_free (module);
+      wasm3_module_free (module);
       return -1;
     }
 
@@ -106,9 +109,9 @@ cosmo_wasm_module_load (cosmo_wasm_module *module, const char *path,
 }
 
 int
-cosmo_wasm_call_scalar (cosmo_wasm_module *module, const char *export_name,
-                        double input, double *output,
-                        char *error_text, size_t error_capacity)
+wasm3_call_scalar (wasm3_module *module, const char *export_name,
+                   double input, double *output,
+                   char *error_text, size_t error_capacity)
 {
   IM3Function function = NULL;
   const void *arguments[1];
@@ -156,9 +159,9 @@ cosmo_wasm_call_scalar (cosmo_wasm_module *module, const char *export_name,
 }
 
 int
-cosmo_wasm_call_array (cosmo_wasm_module *module, const char *export_name,
-                       double *values, uint32_t count,
-                       char *error_text, size_t error_capacity)
+wasm3_call_array (wasm3_module *module, const char *export_name,
+                  double *values, uint32_t count,
+                  char *error_text, size_t error_capacity)
 {
   IM3Function function = NULL;
   uint32_t memory_size = 0;
@@ -203,6 +206,13 @@ cosmo_wasm_call_array (cosmo_wasm_module *module, const char *export_name,
   if (result)
     {
       set_error (error_text, error_capacity, result);
+      return -1;
+    }
+  /* A module may grow linear memory during the call; reacquire its base. */
+  memory = m3_GetMemory (module->runtime, &memory_size, 0);
+  if (! memory || bytes > memory_size)
+    {
+      set_error (error_text, error_capacity, "WASM array export invalidated its memory buffer");
       return -1;
     }
   memcpy (values, memory + memory_offset, bytes);

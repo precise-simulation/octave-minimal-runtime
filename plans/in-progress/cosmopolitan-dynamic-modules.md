@@ -95,41 +95,6 @@ objects to the APE at build time. This preserves direct in-process Octave API
 semantics and portability, but requires rebuilding the runtime for each
 extension set and is not runtime loading.
 
-### D. Portable WebAssembly modules inside the worker
-
-Embed a WebAssembly interpreter in the portable worker APE and load a separate
-`.wasm` module at worker startup. The module is architecture/OS-neutral and can
-be replaced without rebuilding the worker. This would provide genuinely
-runtime-loaded portable extensions, but through a new WASM ABI rather than
-binary-compatible `.oct`/MEX entry points.
-
-Wasm3 is a plausible interpreter for a first spike: its v0.5.0 C API exposes
-`m3_ParseModule`, `m3_LoadModule`, `m3_FindFunction`, `m3_Call`, and
-`m3_GetResults`; the project documents Cosmopolitan support since v0.4.9 and
-ships a `wasm3-cosmopolitan.com` build in v0.4.8. The v0.5.0 tag is pinned to
-`6b8bcb1e07bf26ebef09a7211b0a37a446eafd52`; its source archive SHA-256 is
-`b778dd72ee2251f4fe9e2666ee3fe1c26f06f517c3ffce572416db067546536c`. The
-project is MIT-licensed, but its maintainers currently describe it as being in
-minimal-maintenance mode, so security review and version pinning are required.
-
-The next experiment is to link Wasm3 statically into a Cosmopolitan worker,
-load a tiny `.wasm` module at runtime, and invoke scalar and array exports over
-the existing RPC session. Qualify the exact same worker APE and `.wasm` module
-on Linux, Windows, and macOS. This is a separate extension format, not a claim
-of MEX or `.oct` binary compatibility.
-
-The first native-host C-API spike is implemented in
-`wasm3_extension_runtime.[ch]` and `wasm3_probe.c`. A WSL/GCC build against the
-pinned Wasm3 sources loaded both sample modules at runtime and passed scalar
-`f64`, subnormal identity, and in-place array-memory calls. The next gate is
-the same probe built with Cosmopolitan 5.0.0 and replayed on the three x86-64
-hosts. The Cosmopolitan APE build and its two runtime module-load tests pass in
-the Linux builder. Initial consumer-host jobs exposed an artifact-mode issue:
-GitHub artifact extraction did not preserve the APE executable bit. Windows
-passed; Linux and macOS failed before process startup with `Permission denied`.
-The consumer workflow now restores the executable bit before invoking the
-probe; rerun qualification is pending.
-
 ## Portable worker prototype
 
 The repository already qualifies persistent child-process communication with
