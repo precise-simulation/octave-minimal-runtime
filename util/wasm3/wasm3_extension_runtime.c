@@ -102,14 +102,22 @@ validate_binary_policy (const uint8_t *bytes, uint32_t size,
           saw_memory_section = 1;
           if (count == 1)
             {
-              if (! read_u32_leb (&cursor, section_end, &flags)
-                  || flags != 1u
-                  || ! read_u32_leb (&cursor, section_end, &initial_pages)
-                  || ! read_u32_leb (&cursor, section_end, &maximum_pages))
+              if (! read_u32_leb (&cursor, section_end, &flags))
+                {
+                  set_error (error_text, error_capacity, "malformed WebAssembly memory limits");
+                  return WASM3_STATUS_INVALID_MODULE;
+                }
+              if (flags != 1u)
                 {
                   set_error (error_text, error_capacity,
                              "WASM ABI v1 requires a memory with an explicit maximum");
                   return WASM3_STATUS_RESOURCE_LIMIT;
+                }
+              if (! read_u32_leb (&cursor, section_end, &initial_pages)
+                  || ! read_u32_leb (&cursor, section_end, &maximum_pages))
+                {
+                  set_error (error_text, error_capacity, "malformed WebAssembly memory limits");
+                  return WASM3_STATUS_INVALID_MODULE;
                 }
               if (initial_pages > maximum_pages
                   || maximum_pages > WASM3_MAX_LINEAR_MEMORY_PAGES)

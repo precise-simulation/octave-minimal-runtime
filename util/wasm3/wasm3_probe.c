@@ -24,6 +24,8 @@ main (int argc, char **argv)
         expected_status = WASM3_STATUS_RESOURCE_LIMIT;
       else if (strcmp (argv[3], "expect-import-rejection") == 0)
         expected_status = WASM3_STATUS_UNSUPPORTED_IMPORT;
+      else if (strcmp (argv[3], "expect-malformed-rejection") == 0)
+        expected_status = WASM3_STATUS_INVALID_MODULE;
       else
         {
           fprintf (stderr, "unknown rejection expectation: %s\n", argv[3]);
