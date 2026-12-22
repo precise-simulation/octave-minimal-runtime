@@ -114,8 +114,13 @@ The first slice now consists of:
   operation asks the worker to add one to 41 and requires 42.
 
 The current protocol is deliberately narrow and process-per-call. It transfers
-values, not pointers or Octave/MEX object layouts. Arrays, complex values,
-callbacks, persistent sessions, cancellation, and binary framing are deferred.
+single/double scalar values as binary64 text frames, not pointers or Octave/MEX
+object layouts. The wrapper rejects integer classes to avoid silent rounding
+above 2^53, caps response frames at 254 bytes, checks for early child exit, and
+reaps the worker on both success and failure. The worker returns structured
+errors for malformed values and unknown operations and preserves finite
+subnormal inputs. Arrays, complex values, callbacks, persistent sessions,
+cancellation, and binary framing are deferred.
 The dedicated workflow builds the worker once with Cosmopolitan 5.0.0 and
 replays that same worker APE with the already-qualified x86-64 Octave core APE
 on Linux, Windows, and Intel macOS. These cross-host checks are pending.
@@ -174,9 +179,13 @@ and [Octave API version header](https://docs.octave.org/doxygen/11/df/dfc/versio
    defers the crash until the imported symbol is called. The second hosted run
    confirmed the eager-load crash; the expanded lazy-load run is pending.
 3. **Portable worker prototype:** implemented the scalar `ADD_ONE` worker and
-   M-file caller. The cross-host workflow builds one worker APE and tests it
-   with the qualified x86-64 Octave core on Linux, Windows, and Intel macOS.
-   The first hosted qualification is pending.
+   `IDENTITY` worker operations and M-file caller. The host-native protocol
+   fixture passes valid, invalid-value, unknown-operation, and subnormal
+   cases; it also rejects unterminated input frames. The cross-host workflow
+   builds one worker APE and tests it with the qualified x86-64 Octave core on
+   Linux, Windows, and Intel macOS. The first attempt exposed a staging issue:
+   `fullfile` is unavailable under `--no-init-path`; the test now constructs
+   its POSIX-style path using builtin `pwd`. Cross-host rerun is pending.
 4. **Octave ABI inventory:** substantially complete from Octave 11.3.0 loader
    source and docs; a real native module's undefined-symbol inventory remains
    a useful confirmatory step.

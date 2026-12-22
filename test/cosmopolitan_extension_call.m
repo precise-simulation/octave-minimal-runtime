@@ -1,15 +1,22 @@
-function result = cosmopolitan_extension_call (worker_path, value)
-  if (nargin != 2 || ! ischar (worker_path) || isempty (worker_path))
+function result = cosmopolitan_extension_call (worker_path, value, operation)
+  if (nargin < 2 || nargin > 3 || ! ischar (worker_path) || isempty (worker_path))
     error ("cosmopolitan_extension_call:arguments", ...
-           "expected a worker executable path and one real scalar value");
+           "expected a worker executable path, one scalar value, and an optional operation");
   endif
-  if (! isnumeric (value) || ! isscalar (value) || ! isreal (value)
-      || ! isfinite (value))
+  if (nargin < 3)
+    operation = "ADD_ONE";
+  endif
+  if (! ischar (operation) || isempty (operation))
+    error ("cosmopolitan_extension_call:operation", ...
+           "operation must be a nonempty character string");
+  endif
+  if (! (isa (value, "double") || isa (value, "single"))
+      || ! isscalar (value) || ! isreal (value) || ! isfinite (value))
     error ("cosmopolitan_extension_call:value", ...
-           "the first RPC prototype accepts one finite real numeric scalar");
+           "the first RPC prototype accepts one finite real single or double scalar");
   endif
 
-  [child_in, child_out, child_pid] = popen2 (worker_path, {});
+  [child_in, child_out, child_pid] = popen2 (worker_path, {"--rpc-worker"});
   if (child_pid < 0)
     error ("cosmopolitan_extension_call:popen2", ...
            "could not start the portable extension worker");
@@ -17,9 +24,22 @@ function result = cosmopolitan_extension_call (worker_path, value)
 
   child_reaped = false;
   unwind_protect
-    l_expect (l_read_line (child_out, 10), "READY 1");
-    l_send (child_in, sprintf ("REQ 1 ADD_ONE %.17g", value));
-    response = l_read_line (child_out, 10);
+    [ready, child_reaped, child_status, wait_message] = ...
+      l_read_line (child_out, 10, child_pid);
+    if (child_reaped)
+      error ("cosmopolitan_extension_call:child_exit", ...
+             "worker exited before READY (status %d): %s", ...
+             child_status, wait_message);
+    endif
+    l_expect (ready, "READY 1");
+    l_send (child_in, sprintf ("REQ 1 %s %.17g", operation, value));
+    [response, child_reaped, child_status, wait_message] = ...
+      l_read_line (child_out, 10, child_pid);
+    if (child_reaped)
+      error ("cosmopolitan_extension_call:child_exit", ...
+             "worker exited before its result (status %d): %s", ...
+             child_status, wait_message);
+    endif
     prefix = "RES 1 ";
     if (length (response) <= length (prefix)
         || strncmp (response, prefix, length (prefix)) != 0)
@@ -33,7 +53,14 @@ function result = cosmopolitan_extension_call (worker_path, value)
     endif
 
     l_send (child_in, "EXIT 0");
-    l_expect (l_read_line (child_out, 10), "BYE 0");
+    [bye, child_reaped, child_status, wait_message] = ...
+      l_read_line (child_out, 10, child_pid);
+    if (child_reaped)
+      error ("cosmopolitan_extension_call:child_exit", ...
+             "worker exited before BYE (status %d): %s", ...
+             child_status, wait_message);
+    endif
+    l_expect (bye, "BYE 0");
     [child_reaped, child_status, wait_message] = l_wait_child (child_pid, 5);
     if (! child_reaped)
       error ("cosmopolitan_extension_call:waitpid", ...
@@ -61,9 +88,13 @@ function l_send (fid, line)
   endif
 endfunction
 
-function line = l_read_line (fid, timeout_seconds)
+function [line, child_reaped, child_status, wait_message] = ...
+  l_read_line (fid, timeout_seconds, child_pid)
   started = tic ();
   bytes = uint8 ([]);
+  child_reaped = false;
+  child_status = 0;
+  wait_message = "";
   while (toc (started) < timeout_seconds)
     [byte, count] = fread (fid, 1, "uint8=>uint8");
     if (count == 1)
@@ -72,9 +103,24 @@ function line = l_read_line (fid, timeout_seconds)
         return;
       endif
       if (byte != 13)
+        if (numel (bytes) >= 254)
+          error ("cosmopolitan_extension_call:frame_size", ...
+                 "worker response exceeded the 254-byte frame limit");
+        endif
         bytes(end + 1) = byte;
       endif
       continue;
+    endif
+    [waited_pid, child_status, wait_message] = ...
+      waitpid (child_pid, WNOHANG ());
+    if (waited_pid == child_pid)
+      child_reaped = true;
+      line = "";
+      return;
+    elseif (waited_pid < 0)
+      error ("cosmopolitan_extension_call:waitpid", ...
+             "waitpid failed while waiting for a worker frame: %s", ...
+             wait_message);
     endif
     fclear (fid);
     l_spin_wait (0.001);

@@ -15,18 +15,21 @@ extension compatibility.
 
 `build_dlopen_probe.sh` isolates the host-loader symbol boundary on Linux
 x86-64. It builds one self-contained host DSO and another DSO that imports a
-symbol exported by the APE, then verifies that `cosmo_dlopen()` can load the
-former but cannot resolve the latter. The probe uses the pinned Cosmopolitan
-5.0.0 toolchain and runs in the dedicated
+symbol exported by the APE. With the pinned Cosmopolitan 5.0.0 toolchain, the
+self-contained DSO loads and executes; the importing DSO segfaults during
+`RTLD_NOW` loading, while `RTLD_LAZY` loads it but segfaults when the unresolved
+APE symbol is called. The probe runs in the dedicated
 `cosmopolitan-dlopen-investigation.yml` workflow. It does not enable Octave's
 dynamic loader or change the current static-DLD qualification.
 
 The same investigation includes a separate-process extension prototype:
 `extension-worker.c` is built as a portable APE and called through
 `cosmopolitan_extension_call.m`. The first API slice supports one finite real
-scalar per process; it is an explicit RPC extension interface, not a binary
-`.oct`/MEX loader. Its worker APE is replayed with the qualified Octave core
-APE on Linux, Windows, and Intel macOS.
+single/double scalar per process using binary64 text frames, with `ADD_ONE`
+and `IDENTITY` operations. The wrapper rejects integer classes, bounds reply
+frames, and checks child exit/reaping. It is an explicit RPC extension
+interface, not a binary `.oct`/MEX loader. Its worker APE is replayed with the
+qualified Octave core APE on Linux, Windows, and Intel macOS.
 
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream

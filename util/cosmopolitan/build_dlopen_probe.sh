@@ -152,15 +152,30 @@ sha256sum "$output_dir/cosmopolitan-extension-worker.com" \
 worker_output="$(printf '%s\n' \
   'REQ 1 ADD_ONE 41' \
   'REQ 2 ADD_ONE not-a-number' \
+  'REQ 3 ADD_ONE 4.9406564584124654e-324' \
+  'REQ 4 IDENTITY 4.9406564584124654e-324' \
+  'REQ 5 NOT_A_REAL_OPERATION 41' \
   'EXIT 0' \
-  | "$output_dir/cosmopolitan-extension-worker.com")"
+  | "$output_dir/cosmopolitan-extension-worker.com" --rpc-worker)"
 printf '%s\n' "$worker_output"
-expected_worker_output=$'READY 1\nRES 1 42\nERR 2 BAD_VALUE\nBYE 0'
+expected_worker_output=$'READY 1\nRES 1 42\nERR 2 BAD_VALUE\nRES 3 1\nRES 4 4.9406564584124654e-324\nERR 5 UNKNOWN_OPERATION\nBYE 0'
 if [[ "$worker_output" != "$expected_worker_output" ]]; then
   echo "portable extension worker returned an unexpected protocol transcript" >&2
   exit 1
 fi
 printf '%s\n' 'COSMOPOLITAN_EXTENSION_WORKER=protocol-pass'
+
+set +e
+truncated_output="$(printf '%s' 'REQ 3 ADD_ONE 9' \
+  | "$output_dir/cosmopolitan-extension-worker.com" --rpc-worker 2>&1)"
+truncated_status=$?
+set -e
+if [[ $truncated_status -ne 3 ]] \
+    || ! grep -Fxq 'ERR 0 UNTERMINATED_FRAME' <<< "$truncated_output"; then
+  echo "portable extension worker accepted an unterminated request frame" >&2
+  printf '%s\n' "$truncated_output" >&2
+  exit 1
+fi
 
 {
   printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"

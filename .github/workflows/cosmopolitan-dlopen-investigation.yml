@@ -137,10 +137,17 @@ jobs:
           cp "$worker" "$out/cosmopolitan-extension-worker.com"
           cp test/cosmopolitan_extension_call.m test/cosmopolitan_extension_rpc.m "$out/"
           chmod +x "$ape" "$out/cosmopolitan-extension-worker.com"
+          set +e
           output="$(cd "$out" && OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
             ./octave-cli.com --quiet --no-history --no-init-file --no-site-file \
-            --no-init-path --eval 'addpath(pwd); cosmopolitan_extension_rpc()' 2>&1)"
+            --no-init-path --eval 'disp("COSMOPOLITAN_EXTENSION_RPC:started"); addpath(pwd); cosmopolitan_extension_rpc()' 2>&1)"
+          status=$?
+          set -e
           printf '%s\n' "$output"
+          if [[ $status -ne 0 ]]; then
+            echo "portable extension worker test exited with status $status" >&2
+            exit "$status"
+          fi
           printf '%s\n' "$output" | tr -d '\r' \
             | grep -qx 'COSMOPOLITAN_EXTENSION_RPC:worker=pass'
 
@@ -170,7 +177,7 @@ jobs:
           $env:OCTAVE_PATH = ''
           Push-Location $out
           try {
-            $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'addpath(pwd); cosmopolitan_extension_rpc()' 2>&1)
+            $output = @(& $ape --quiet --no-history --no-init-file --no-site-file --no-init-path --eval 'disp("COSMOPOLITAN_EXTENSION_RPC:started"); addpath(pwd); cosmopolitan_extension_rpc()' 2>&1)
             $status = $LASTEXITCODE
           } finally {
             Pop-Location

@@ -1,5 +1,5 @@
 function cosmopolitan_extension_rpc ()
-  worker = fullfile (pwd (), "cosmopolitan-extension-worker.com");
+  worker = [pwd (), "/cosmopolitan-extension-worker.com"];
   if (exist (worker, "file") != 2)
     error ("cosmopolitan_extension_rpc:worker", ...
            "portable extension worker is missing: %s", worker);
@@ -9,6 +9,19 @@ function cosmopolitan_extension_rpc ()
   if (result != 42)
     error ("cosmopolitan_extension_rpc:result", ...
            "expected worker result 42, got %.17g", result);
+  endif
+
+  result = cosmopolitan_extension_call (worker, single (41));
+  if (result != 42)
+    error ("cosmopolitan_extension_rpc:single", ...
+           "single input did not preserve the scalar RPC result");
+  endif
+
+  subnormal = realmin * eps;
+  result = cosmopolitan_extension_call (worker, subnormal, "IDENTITY");
+  if (result != subnormal)
+    error ("cosmopolitan_extension_rpc:subnormal", ...
+           "smallest subnormal input was not accepted consistently");
   endif
 
   rejected_invalid_value = false;
@@ -21,6 +34,43 @@ function cosmopolitan_extension_rpc ()
   if (! rejected_invalid_value)
     error ("cosmopolitan_extension_rpc:validation", ...
            "public RPC entry point did not reject NaN input");
+  endif
+
+  rejected_integer = false;
+  try
+    cosmopolitan_extension_call (worker, ...
+      uint64 (9007199254740992) + uint64 (1));
+  catch err
+    rejected_integer = strcmp (err.identifier, ...
+                               "cosmopolitan_extension_call:value");
+  end_try_catch
+  if (! rejected_integer)
+    error ("cosmopolitan_extension_rpc:integer", ...
+           "RPC did not reject integer input that cannot be represented exactly as binary64");
+  endif
+
+  rejected_unknown_operation = false;
+  try
+    cosmopolitan_extension_call (worker, 41, "NOT_A_REAL_OPERATION");
+  catch err
+    rejected_unknown_operation = strcmp (err.identifier, ...
+                                         "cosmopolitan_extension_call:response");
+  end_try_catch
+  if (! rejected_unknown_operation)
+    error ("cosmopolitan_extension_rpc:operation", ...
+           "worker unknown-operation response was not rejected");
+  endif
+
+  rejected_oversized_frame = false;
+  try
+    cosmopolitan_extension_call (worker, 0, "TEST_OVERSIZED_FRAME");
+  catch err
+    rejected_oversized_frame = strcmp (err.identifier, ...
+                                       "cosmopolitan_extension_call:frame_size");
+  end_try_catch
+  if (! rejected_oversized_frame)
+    error ("cosmopolitan_extension_rpc:frame_size", ...
+           "RPC wrapper did not reject an oversized worker response");
   endif
 
   disp ("COSMOPOLITAN_EXTENSION_RPC:worker=pass");

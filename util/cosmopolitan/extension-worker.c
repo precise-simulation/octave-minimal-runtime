@@ -1,4 +1,3 @@
-#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,8 +13,11 @@ reply_error (int request_id, const char *code)
 }
 
 int
-main (void)
+main (int argc, char **argv)
 {
+  if (argc != 2 || strcmp (argv[1], "--rpc-worker"))
+    return 64;
+
   char frame[FRAME_CAPACITY];
 
   puts ("READY 1");
@@ -27,12 +29,19 @@ main (void)
       if (length == 0)
         continue;
 
-      if (frame[length - 1] != '\n' && ! feof (stdin))
+      if (frame[length - 1] != '\n')
         {
-          int ch;
-          while ((ch = fgetc (stdin)) != '\n' && ch != EOF)
-            ;
-          reply_error (0, "FRAME_TOO_LARGE");
+          if (! feof (stdin))
+            {
+              int ch;
+              while ((ch = fgetc (stdin)) != '\n' && ch != EOF)
+                ;
+              reply_error (0, "FRAME_TOO_LARGE");
+            }
+          else
+            {
+              reply_error (0, "UNTERMINATED_FRAME");
+            }
           continue;
         }
 
@@ -60,23 +69,32 @@ main (void)
           reply_error (0, "BAD_REQUEST_ID");
           continue;
         }
-      if (strcmp (operation, "ADD_ONE"))
+      if (! strcmp (operation, "TEST_OVERSIZED_FRAME"))
+        {
+          printf ("RES %d ", request_id);
+          for (int i = 0; i < 300; ++i)
+            putchar ('x');
+          putchar ('\n');
+          fflush (stdout);
+          continue;
+        }
+      int add_one = ! strcmp (operation, "ADD_ONE");
+      int identity = ! strcmp (operation, "IDENTITY");
+      if (! add_one && ! identity)
         {
           reply_error (request_id, "UNKNOWN_OPERATION");
           continue;
         }
 
-      errno = 0;
       char *end = NULL;
       double value = strtod (argument, &end);
-      if (errno == ERANGE || end == argument || ! end || *end
-          || ! isfinite (value))
+      if (end == argument || ! end || *end || ! isfinite (value))
         {
           reply_error (request_id, "BAD_VALUE");
           continue;
         }
 
-      double result = value + 1.0;
+      double result = add_one ? value + 1.0 : value;
       if (! isfinite (result))
         {
           reply_error (request_id, "RESULT_OUT_OF_RANGE");
