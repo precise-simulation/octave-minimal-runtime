@@ -72,9 +72,15 @@ test -x "$wat2wasm" || { echo "pinned WABT wat2wasm executable is missing" >&2; 
 module="$output_dir/wasm3-extension-probe.wasm"
 alternate_module="$output_dir/wasm3-extension-probe-alt.wasm"
 bad_abi_module="$output_dir/wasm3-extension-probe-bad-abi.wasm"
+oversized_memory_module="$output_dir/wasm3-extension-probe-oversized-memory.wasm"
+unbounded_memory_module="$output_dir/wasm3-extension-probe-unbounded-memory.wasm"
+import_module="$output_dir/wasm3-extension-probe-import.wasm"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe.wat" -o "$module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_bad_abi.wat" -o "$bad_abi_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_oversized_memory.wat" -o "$oversized_memory_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_unbounded_memory.wat" -o "$unbounded_memory_module"
+"$wat2wasm" "$repo_root/test/wasm3_extension_probe_import.wat" -o "$import_module"
 
 probe="$output_dir/wasm3-probe"
 if [[ "$wabt_platform" == windows-x64 ]]; then
@@ -107,12 +113,22 @@ if "$probe" "$oversized_module" 1 > "$output_dir/oversized-module.log" 2>&1; the
   echo "Wasm3 host accepted a module larger than the configured limit" >&2
   exit 1
 fi
-abi_rejection_output="$("$probe" "$bad_abi_module" 1 expect-abi-rejection)"
-printf '%s\n' "$abi_rejection_output"
-[[ "$abi_rejection_output" == "WASM3_ABI_REJECTION=pass" ]]
+for rejection in \
+  "$bad_abi_module:expect-abi-rejection" \
+  "$oversized_memory_module:expect-resource-rejection" \
+  "$unbounded_memory_module:expect-resource-rejection" \
+  "$import_module:expect-import-rejection"; do
+  rejection_module="${rejection%%:*}"
+  rejection_expectation="${rejection#*:}"
+  rejection_output="$("$probe" "$rejection_module" 1 "$rejection_expectation")"
+  printf '%s (%s)\n' "$rejection_output" "$(basename "$rejection_module")"
+  [[ "$rejection_output" == "WASM3_POLICY_REJECTION=pass" ]]
+done
 
 (cd "$output_dir" && sha256sum wasm3-probe wasm3-extension-probe.wasm \
   wasm3-extension-probe-alt.wasm wasm3-extension-probe-bad-abi.wasm \
+  wasm3-extension-probe-oversized-memory.wasm \
+  wasm3-extension-probe-unbounded-memory.wasm wasm3-extension-probe-import.wasm \
   > wasm3-probe.sha256)
 {
   printf 'wasm3_version=%s\n' "$WASM3_VERSION"
@@ -126,11 +142,17 @@ printf '%s\n' "$abi_rejection_output"
   printf 'module_sha256=%s\n' "$(sha256sum "$module" | awk '{print $1}')"
   printf 'alternate_module_sha256=%s\n' "$(sha256sum "$alternate_module" | awk '{print $1}')"
   printf 'bad_abi_module_sha256=%s\n' "$(sha256sum "$bad_abi_module" | awk '{print $1}')"
+  printf 'oversized_memory_module_sha256=%s\n' "$(sha256sum "$oversized_memory_module" | awk '{print $1}')"
+  printf 'unbounded_memory_module_sha256=%s\n' "$(sha256sum "$unbounded_memory_module" | awk '{print $1}')"
+  printf 'import_module_sha256=%s\n' "$(sha256sum "$import_module" | awk '{print $1}')"
   printf 'primary_output=%s\n' "$probe_output"
   printf 'alternate_output=%s\n' "$alternate_output"
   printf 'invalid_module_rejected=true\n'
   printf 'oversized_module_rejected=true\n'
   printf 'unsupported_abi_rejected=true\n'
+  printf 'oversized_memory_rejected=true\n'
+  printf 'unbounded_memory_rejected=true\n'
+  printf 'host_import_rejected=true\n'
 } > "$evidence_dir/wasm3-probe-build.txt"
 
 printf '%s\n' 'WASM3_RUNTIME=dynamic-module-load-pass'

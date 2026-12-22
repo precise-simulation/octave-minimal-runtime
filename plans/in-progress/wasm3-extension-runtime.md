@@ -39,8 +39,10 @@ The native host matrix targets Linux x86-64, Apple Silicon macOS, and Windows
 x86-64. Each host uses its native C compiler and a separately checksum-pinned
 WABT release archive; no Cosmopolitan compiler, APE, or runtime is involved.
 The initial versioned extension ABI is now specified and enforced at module
-load. The next engineering step is to harden runtime resource enforcement
-before integrating with any Octave-facing API.
+load. The binary preflight now rejects all imports, unbounded/shared/memory64
+memories, multiple memories, and linear-memory maxima above 16 MiB before
+Wasm3 instantiates the module. The next engineering step is to add fuel and
+wall-clock execution budgets before integrating with any Octave-facing API.
 
 The initial ABI v1 contract and compatibility rules are recorded in
 `plans/in-progress/wasm3-extension-abi-v1.md`. The host now requires an

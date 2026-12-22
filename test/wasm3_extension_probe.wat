@@ -1,5 +1,5 @@
 (module
-  (memory (export "memory") 1)
+  (memory (export "memory") 1 256)
 
   (func (export "abi_version") (result i32)
     i32.const 1)

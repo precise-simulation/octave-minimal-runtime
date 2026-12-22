@@ -14,18 +14,31 @@ main (int argc, char **argv)
   double values[] = { 1.0, 2.0, 3.0, 4.0 };
   double expected_add;
 
-  if (argc == 4 && strcmp (argv[3], "expect-abi-rejection") == 0)
+  if (argc == 4)
     {
-      wasm3_status status = wasm3_module_load (&module, argv[1], error_text,
-                                              sizeof (error_text));
-      if (status != WASM3_STATUS_ABI_MISMATCH)
+      wasm3_status expected_status;
+      wasm3_status status;
+      if (strcmp (argv[3], "expect-abi-rejection") == 0)
+        expected_status = WASM3_STATUS_ABI_MISMATCH;
+      else if (strcmp (argv[3], "expect-resource-rejection") == 0)
+        expected_status = WASM3_STATUS_RESOURCE_LIMIT;
+      else if (strcmp (argv[3], "expect-import-rejection") == 0)
+        expected_status = WASM3_STATUS_UNSUPPORTED_IMPORT;
+      else
         {
-          fprintf (stderr, "WASM3_ABI_GUARD_ERROR=status=%d error=%s\n",
-                   status, error_text);
+          fprintf (stderr, "unknown rejection expectation: %s\n", argv[3]);
+          return 64;
+        }
+      status = wasm3_module_load (&module, argv[1], error_text,
+                                  sizeof (error_text));
+      if (status != expected_status)
+        {
+          fprintf (stderr, "WASM3_REJECTION_ERROR=expected=%d status=%d error=%s\n",
+                   expected_status, status, error_text);
           wasm3_module_free (&module);
           return 9;
         }
-      puts ("WASM3_ABI_REJECTION=pass");
+      puts ("WASM3_POLICY_REJECTION=pass");
       return 0;
     }
   if (argc != 3)

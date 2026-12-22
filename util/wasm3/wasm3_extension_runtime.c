@@ -6,6 +6,129 @@
 #include <string.h>
 
 #define WASM3_MAX_MODULE_BYTES (16u * 1024u * 1024u)
+#define WASM3_MAX_LINEAR_MEMORY_PAGES 256u
+
+static void set_error (char *error_text, size_t error_capacity,
+                       const char *message);
+
+static int
+read_u32_leb (const uint8_t **cursor, const uint8_t *end, uint32_t *value)
+{
+  uint32_t result = 0;
+  unsigned int shift = 0;
+
+  for (unsigned int i = 0; i < 5; ++i)
+    {
+      uint8_t byte;
+      if (*cursor >= end)
+        return 0;
+      byte = *(*cursor)++;
+      if (i == 4 && (byte & 0xf0u) != 0)
+        return 0;
+      result |= (uint32_t) (byte & 0x7fu) << shift;
+      if ((byte & 0x80u) == 0)
+        {
+          *value = result;
+          return 1;
+        }
+      shift += 7;
+    }
+  return 0;
+}
+
+/* Apply host policy before Wasm3 allocates guest linear memory. */
+static wasm3_status
+validate_binary_policy (const uint8_t *bytes, uint32_t size,
+                        char *error_text, size_t error_capacity)
+{
+  const uint8_t *cursor;
+  const uint8_t *end;
+  int saw_memory_section = 0;
+
+  if (size < 8 || memcmp (bytes, "\0asm\1\0\0\0", 8) != 0)
+    {
+      set_error (error_text, error_capacity, "invalid WebAssembly binary header");
+      return WASM3_STATUS_INVALID_MODULE;
+    }
+
+  cursor = bytes + 8;
+  end = bytes + size;
+  while (cursor < end)
+    {
+      uint8_t section_id = *cursor++;
+      uint32_t section_size;
+      const uint8_t *section_end;
+      uint32_t count;
+
+      if (! read_u32_leb (&cursor, end, &section_size)
+          || (size_t) (end - cursor) < section_size)
+        {
+          set_error (error_text, error_capacity, "malformed WebAssembly section bounds");
+          return WASM3_STATUS_INVALID_MODULE;
+        }
+      section_end = cursor + section_size;
+
+      if (section_id == 2)
+        {
+          if (! read_u32_leb (&cursor, section_end, &count))
+            {
+              set_error (error_text, error_capacity, "malformed WebAssembly import section");
+              return WASM3_STATUS_INVALID_MODULE;
+            }
+          if (count != 0)
+            {
+              set_error (error_text, error_capacity,
+                         "WASM ABI v1 does not permit imported host capabilities");
+              return WASM3_STATUS_UNSUPPORTED_IMPORT;
+            }
+          if (cursor != section_end)
+            {
+              set_error (error_text, error_capacity, "malformed WebAssembly import section");
+              return WASM3_STATUS_INVALID_MODULE;
+            }
+        }
+      else if (section_id == 5)
+        {
+          uint32_t flags;
+          uint32_t initial_pages;
+          uint32_t maximum_pages;
+          if (saw_memory_section
+              || ! read_u32_leb (&cursor, section_end, &count) || count > 1)
+            {
+              set_error (error_text, error_capacity,
+                         "WASM ABI v1 supports at most one linear memory");
+              return WASM3_STATUS_INVALID_MODULE;
+            }
+          saw_memory_section = 1;
+          if (count == 1)
+            {
+              if (! read_u32_leb (&cursor, section_end, &flags)
+                  || flags != 1u
+                  || ! read_u32_leb (&cursor, section_end, &initial_pages)
+                  || ! read_u32_leb (&cursor, section_end, &maximum_pages))
+                {
+                  set_error (error_text, error_capacity,
+                             "WASM ABI v1 requires a memory with an explicit maximum");
+                  return WASM3_STATUS_RESOURCE_LIMIT;
+                }
+              if (initial_pages > maximum_pages
+                  || maximum_pages > WASM3_MAX_LINEAR_MEMORY_PAGES)
+                {
+                  set_error (error_text, error_capacity,
+                             "WASM linear memory exceeds the 16 MiB host limit");
+                  return WASM3_STATUS_RESOURCE_LIMIT;
+                }
+            }
+          if (cursor != section_end)
+            {
+              set_error (error_text, error_capacity, "malformed WebAssembly memory section");
+              return WASM3_STATUS_INVALID_MODULE;
+            }
+        }
+      cursor = section_end;
+    }
+  return WASM3_STATUS_OK;
+}
 
 static void
 set_error (char *error_text, size_t error_capacity, const char *message)
@@ -77,6 +200,16 @@ wasm3_module_load (wasm3_module *module, const char *path,
       return WASM3_STATUS_IO_ERROR;
     }
   fclose (file);
+
+  {
+    wasm3_status policy_status = validate_binary_policy
+      (module->wasm_bytes, module->wasm_size, error_text, error_capacity);
+    if (policy_status != WASM3_STATUS_OK)
+      {
+        wasm3_module_free (module);
+        return policy_status;
+      }
+  }
 
   module->environment = m3_NewEnvironment ();
   if (! module->environment)

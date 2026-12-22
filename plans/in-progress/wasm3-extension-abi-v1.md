@@ -57,22 +57,25 @@ must be finite binary64 values.
 ## Host surface and resource limits
 
 ABI v1 exposes no host functions or ambient filesystem, process, network, or
-clock capabilities. Modules requiring imports are not supported by this host
-probe. The current host policy is:
+clock capabilities. Modules with any imports are rejected before Wasm3 loads
+them. The current host policy is:
 
 - Maximum module file size: 16 MiB.
 - Wasm3 runtime operand/call stack allocation: 64 KiB.
+- Exactly zero or one defined linear memory; if present, it must declare an
+  explicit maximum of at most 256 64-KiB pages (16 MiB). Unbounded memory,
+  shared/memory64 flags, imported memory, and multiple memories are rejected.
 - Maximum array call length: 8 binary64 elements (64 bytes).
 - Scalar and array results must be finite.
-- Guest linear memory may grow; the host refreshes its memory pointer after a
-  call. This probe does not yet enforce a hard maximum linear-memory page
-  count, instruction/fuel budget, wall-clock deadline, or stack-exhaustion
-  recovery guarantee.
+- Guest linear memory may grow only up to its declared 16 MiB maximum; the
+  host refreshes its memory pointer after a call. The probe does not yet
+  enforce an instruction/fuel budget, wall-clock deadline, or
+  stack-exhaustion recovery guarantee.
 
 These limits are qualification guards, not a claim that Wasm3 v0.5.0 is a
 complete security sandbox for hostile modules. Do not load untrusted modules
-in a privileged process. Before production use, add enforced memory/fuel/time
-budgets, trap containment, and a reviewed import capability model.
+in a privileged process. Before production use, add enforced fuel/time
+budgets, trap containment, and a reviewed opt-in import capability model.
 
 ## Error behavior
 
@@ -81,8 +84,9 @@ The C wrapper returns `WASM3_STATUS_OK` on success and a negative
 caller supplies an error buffer. The public status categories distinguish
 invalid arguments, I/O, allocation, malformed modules, module-load errors,
 ABI mismatch, missing exports, signature mismatch, guest traps, memory bounds,
-and non-finite results. The diagnostic text is supplementary and is not a
-stable machine-readable interface.
+non-finite results, resource-limit violations, and unsupported imports. The
+diagnostic text is supplementary and is not a stable machine-readable
+interface.
 
 ## Compatibility and evolution
 
