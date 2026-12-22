@@ -59,9 +59,11 @@ validated results into caller buffers.
 The POSIX backend uses `posix_spawn`, a private `socketpair`, monotonic `poll`,
 and `waitpid`. It retries interrupted and partial I/O, places the worker in a
 dedicated process group, and kills/reaps it on timeout, protocol failure, or
-unexpected exit. The worker applies a 128 MiB address-space limit on Linux or a
-512 MiB data-segment limit on macOS, plus an 8 MiB stack and 10-second CPU
-limits. The Windows backend uses native
+unexpected exit. The worker applies a 128 MiB address-space limit on Linux,
+plus an 8 MiB stack and 10-second CPU limits. Darwin does not provide a usable
+`setrlimit` hard process-memory cap (`RLIMIT_DATA` is rejected and `RLIMIT_AS`
+aliases `RLIMIT_RSS`), so macOS workers retain the stack and CPU limits while
+guest linear memory remains capped at 16 MiB. The Windows backend uses native
 `CreateProcess`, a private local named pipe with overlapped I/O, and a Job
 Object configured for kill-on-close, one active process, 128 MiB process
 memory, and 10 seconds of process CPU time. Windows worker processes are native

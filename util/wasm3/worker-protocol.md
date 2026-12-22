@@ -117,10 +117,11 @@ diagnostic text as a machine interface.
 
 On POSIX, the implementation uses `socketpair`, `posix_spawn`,
 `poll`, `clock_gettime(CLOCK_MONOTONIC)`, `waitpid`, and child-only resource
-limits. The worker applies a 128 MiB address-space limit on Linux or a 512 MiB
-data-segment limit on macOS, plus CPU and stack limits, before module
-processing. The larger macOS data-segment ceiling accommodates Darwin's worker
-process baseline while remaining finite. The parent owns the hard wall-clock
+limits. The worker applies a 128 MiB address-space limit on Linux, plus CPU and
+stack limits, before module processing. Darwin does not provide a usable
+`setrlimit` process-memory cap: `RLIMIT_DATA` is rejected and `RLIMIT_AS` aliases
+`RLIMIT_RSS`, so macOS workers receive CPU and stack limits only. Guest linear
+memory remains capped at 16 MiB. The parent owns the hard wall-clock
 deadline and kills and reaps the worker process group on timeout or protocol
 failure. The worker is one process per module instance; no shell or mutable
 module path is involved.

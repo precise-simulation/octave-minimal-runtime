@@ -394,20 +394,13 @@ main (int argc, char **argv)
     return 64;
   worker_pipe = (int) descriptor;
   close_inherited_descriptors ();
-#if defined(__APPLE__) && defined(RLIMIT_DATA)
-  /* Darwin rejects the 128 MiB ceiling for its worker process data segment. */
-  if (!apply_resource_limit (RLIMIT_DATA, (rlim_t) 512u * 1024u * 1024u))
-    {
-      fprintf (stderr, "WASM3_WORKER_LIMIT_ERROR=RLIMIT_DATA errno=%d\n", errno);
-      return 66;
-    }
-#elif defined(RLIMIT_AS)
+#if !defined(__APPLE__) && defined(RLIMIT_AS)
   if (!apply_resource_limit (RLIMIT_AS, (rlim_t) 128u * 1024u * 1024u))
     {
       fprintf (stderr, "WASM3_WORKER_LIMIT_ERROR=RLIMIT_AS errno=%d\n", errno);
       return 66;
     }
-#elif defined(RLIMIT_DATA)
+#elif !defined(__APPLE__) && defined(RLIMIT_DATA)
   if (!apply_resource_limit (RLIMIT_DATA, (rlim_t) 128u * 1024u * 1024u))
     {
       fprintf (stderr, "WASM3_WORKER_LIMIT_ERROR=RLIMIT_DATA errno=%d\n", errno);

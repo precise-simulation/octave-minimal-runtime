@@ -270,6 +270,10 @@ if [[ "$wabt_platform" == windows-x64 ]]; then
 else
   export WASM3_WORKER_PATH="$worker"
 fi
+worker_process_memory_limit=128MiB
+if [[ "$host_os" == Darwin ]]; then
+  worker_process_memory_limit=unavailable-darwin
+fi
 
 worker_stub="$output_dir/wasm3-worker-stub"
 worker_host_test="$output_dir/wasm3-worker-host-test"
@@ -515,7 +519,10 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
     "$([[ "$wabt_platform" == windows-x64 ]] && echo windows-createprocess-job-object || echo posix-spawn-socketpair)"
   printf 'wasm3_worker_start_deadline_ms=5000\n'
   printf 'wasm3_worker_call_deadline_ms=1000\n'
-  printf 'wasm3_worker_process_memory_limit_bytes=134217728\n'
+  printf 'wasm3_worker_process_memory_limit=%s\n' "$worker_process_memory_limit"
+  if [[ "$worker_process_memory_limit" != unavailable-darwin ]]; then
+    printf 'wasm3_worker_process_memory_limit_bytes=134217728\n'
+  fi
   printf 'worker_protocol_test=%s\n' "$worker_protocol_output"
   printf 'worker_failure_tests=%s\n' "$worker_test_output"
   printf 'wasm3_start_function_index_zero_fix=true\n'

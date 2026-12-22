@@ -85,9 +85,11 @@ them. The current host policy is:
 - One persistent worker process per loaded module instance, with a 5-second
   startup deadline and a 1-second parent-enforced deadline for each execution
   request.
-- Worker process limits: 128 MiB address space or data segment, 8 MiB native
-  stack, and 10 seconds cumulative CPU time on POSIX; 128 MiB process memory
-  and 10 seconds process CPU time in a Windows Job Object.
+- Worker process limits: 128 MiB address space, 8 MiB native stack, and 10
+  seconds cumulative CPU time on Linux; 8 MiB native stack and 10 seconds
+  cumulative CPU time on macOS (Darwin has no usable `setrlimit` process-memory
+  cap); 128 MiB process memory and 10 seconds process CPU time in a Windows Job
+  Object. Guest linear memory is capped at 16 MiB on every platform.
 
 The instruction budget is enforced by a small, deterministic patch applied to
 the pinned Wasm3 0.5.0 source during the native build. The patch routes both
