@@ -1,15 +1,61 @@
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define FRAME_CAPACITY 256
+#define MAX_ARRAY_ELEMENTS 8
 
 static void
 reply_error (int request_id, const char *code)
 {
   printf ("ERR %d %s\n", request_id, code);
   fflush (stdout);
+}
+
+static char *
+next_token (char **cursor)
+{
+  while (**cursor && isspace ((unsigned char) **cursor))
+    ++*cursor;
+  if (! **cursor)
+    return NULL;
+
+  char *token = *cursor;
+  while (**cursor && ! isspace ((unsigned char) **cursor))
+    ++*cursor;
+  if (**cursor)
+    {
+      **cursor = '\0';
+      ++*cursor;
+    }
+  return token;
+}
+
+static int
+parse_long_token (const char *token, long *value)
+{
+  errno = 0;
+  char *end = NULL;
+  long parsed = strtol (token, &end, 10);
+  if (errno == ERANGE || end == token || ! end || *end)
+    return -1;
+  *value = parsed;
+  return 0;
+}
+
+static int
+parse_double_token (const char *token, double *value)
+{
+  char *end = NULL;
+  double parsed = strtod (token, &end);
+  if (end == token || ! end || *end || ! isfinite (parsed))
+    return -1;
+  *value = parsed;
+  return 0;
 }
 
 int
@@ -19,7 +65,6 @@ main (int argc, char **argv)
     return 64;
 
   char frame[FRAME_CAPACITY];
-
   puts ("READY 1");
   fflush (stdout);
 
@@ -53,24 +98,39 @@ main (int argc, char **argv)
           return 0;
         }
 
-      int request_id = 0;
-      char operation[32] = {0};
-      char argument[64] = {0};
-      char extra[2] = {0};
-      int fields = sscanf (frame, "REQ %d %31s %63s %1s",
-                           &request_id, operation, argument, extra);
-      if (fields != 3)
+      char *cursor = frame;
+      char *token = next_token (&cursor);
+      if (! token || strcmp (token, "REQ"))
         {
-          reply_error (request_id, "BAD_FRAME");
+          reply_error (0, "BAD_FRAME");
           continue;
         }
-      if (request_id < 1)
+
+      token = next_token (&cursor);
+      long parsed_id = 0;
+      if (! token || parse_long_token (token, &parsed_id)
+          || parsed_id < 1 || parsed_id > INT_MAX)
         {
           reply_error (0, "BAD_REQUEST_ID");
           continue;
         }
+      int request_id = (int) parsed_id;
+
+      char *operation = next_token (&cursor);
+      if (! operation || strlen (operation) > 31)
+        {
+          reply_error (request_id, "BAD_OPERATION");
+          continue;
+        }
+
       if (! strcmp (operation, "TEST_OVERSIZED_FRAME"))
         {
+          token = next_token (&cursor);
+          if (! token || next_token (&cursor))
+            {
+              reply_error (request_id, "BAD_FRAME");
+              continue;
+            }
           printf ("RES %d ", request_id);
           for (int i = 0; i < 300; ++i)
             putchar ('x');
@@ -78,6 +138,61 @@ main (int argc, char **argv)
           fflush (stdout);
           continue;
         }
+
+      if (! strcmp (operation, "ADD_ONE_ARRAY"))
+        {
+          token = next_token (&cursor);
+          long count = 0;
+          if (! token || parse_long_token (token, &count) || count < 1)
+            {
+              reply_error (request_id, "BAD_ARRAY_LENGTH");
+              continue;
+            }
+          if (count > MAX_ARRAY_ELEMENTS)
+            {
+              reply_error (request_id, "ARRAY_TOO_LARGE");
+              continue;
+            }
+
+          double values[MAX_ARRAY_ELEMENTS];
+          int valid = 1;
+          for (long i = 0; i < count; ++i)
+            {
+              token = next_token (&cursor);
+              if (! token || parse_double_token (token, &values[i]))
+                {
+                  valid = 0;
+                  break;
+                }
+            }
+          if (! valid || next_token (&cursor))
+            {
+              reply_error (request_id, "BAD_ARRAY_FRAME");
+              continue;
+            }
+
+          for (long i = 0; i < count; ++i)
+            {
+              values[i] += 1.0;
+              if (! isfinite (values[i]))
+                {
+                  valid = 0;
+                  break;
+                }
+            }
+          if (! valid)
+            {
+              reply_error (request_id, "RESULT_OUT_OF_RANGE");
+              continue;
+            }
+          printf ("RES %d %ld", request_id, count);
+          for (long i = 0; i < count; ++i)
+            printf (" %.17g", values[i]);
+          putchar ('\n');
+          fflush (stdout);
+          continue;
+        }
+
       int add_one = ! strcmp (operation, "ADD_ONE");
       int identity = ! strcmp (operation, "IDENTITY");
       if (! add_one && ! identity)
@@ -86,9 +201,10 @@ main (int argc, char **argv)
           continue;
         }
 
-      char *end = NULL;
-      double value = strtod (argument, &end);
-      if (end == argument || ! end || *end || ! isfinite (value))
+      token = next_token (&cursor);
+      double value = 0;
+      if (! token || parse_double_token (token, &value)
+          || next_token (&cursor))
         {
           reply_error (request_id, "BAD_VALUE");
           continue;

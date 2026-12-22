@@ -19,10 +19,18 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
              "operation may contain only uppercase ASCII letters, digits, and underscores");
     endif
   endif
+  is_array_operation = strcmp (operation, "ADD_ONE_ARRAY");
   if (! (isa (value, "double") || isa (value, "single"))
-      || ! isscalar (value) || ! isreal (value) || ! isfinite (value))
+      || ! isreal (value) || isempty (value) || ! all (isfinite (value(:))))
     error ("cosmopolitan_extension_call:value", ...
-           "the first RPC prototype accepts one finite real single or double scalar");
+           "RPC values must be finite real single or double data");
+  endif
+  if (is_array_operation && numel (value) > 8)
+    error ("cosmopolitan_extension_call:array_size", ...
+           "the first array RPC supports at most eight elements");
+  elseif (! is_array_operation && ! isscalar (value))
+    error ("cosmopolitan_extension_call:value", ...
+           "this RPC operation requires a scalar input");
   endif
 
   [child_in, child_out, child_pid] = popen2 (worker_path, {"--rpc-worker"});
@@ -41,7 +49,15 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
              child_status, wait_message);
     endif
     l_expect (ready, "READY 1");
-    l_send (child_in, sprintf ("REQ 1 %s %.17g", operation, value));
+    if (is_array_operation)
+      request = sprintf ("REQ 1 ADD_ONE_ARRAY %d", numel (value));
+      for k = 1:numel (value)
+        request = [request, sprintf (" %.17g", double (value(k)))];
+      endfor
+    else
+      request = sprintf ("REQ 1 %s %.17g", operation, double (value));
+    endif
+    l_send (child_in, request);
     [response, child_reaped, child_status, wait_message] = ...
       l_read_line (child_out, 10, child_pid);
     if (child_reaped)
@@ -55,10 +71,20 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
       error ("cosmopolitan_extension_call:response", ...
              "worker returned an invalid response frame: %s", response);
     endif
-    result = str2double (response(length (prefix) + 1:end));
-    if (! isfinite (result))
-      error ("cosmopolitan_extension_call:response", ...
-             "worker returned a non-finite result");
+    if (is_array_operation)
+      values = sscanf (response(length (prefix) + 1:end), "%f");
+      if (numel (values) != numel (value) + 1 || values(1) != numel (value)
+          || ! all (isfinite (values(2:end))))
+        error ("cosmopolitan_extension_call:response", ...
+               "worker returned an invalid array response frame");
+      endif
+      result = reshape (values(2:end), size (value));
+    else
+      result = str2double (response(length (prefix) + 1:end));
+      if (! isfinite (result))
+        error ("cosmopolitan_extension_call:response", ...
+               "worker returned a non-finite result");
+      endif
     endif
 
     l_send (child_in, "EXIT 0");
@@ -90,6 +116,10 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
 endfunction
 
 function l_send (fid, line)
+  if (length (line) > 254)
+    error ("cosmopolitan_extension_call:frame_size", ...
+           "request frame exceeded the 254-byte protocol limit");
+  endif
   status = fputs (fid, [line "\n"]);
   if (status < 0 || fflush (fid) != 0)
     error ("cosmopolitan_extension_call:write", ...

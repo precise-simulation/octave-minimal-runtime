@@ -24,12 +24,13 @@ dynamic loader or change the current static-DLD qualification.
 
 The same investigation includes a separate-process extension prototype:
 `extension-worker.c` is built as a portable APE and called through
-`cosmopolitan_extension_call.m`. The first API slice supports one finite real
-single/double scalar per process using binary64 text frames, with `ADD_ONE`
-and `IDENTITY` operations. The wrapper rejects integer classes, bounds reply
-frames, and checks child exit/reaping. It is an explicit RPC extension
-interface, not a binary `.oct`/MEX loader. Its worker APE is replayed with the
-qualified Octave core APE on Linux, Windows, and Intel macOS.
+`cosmopolitan_extension_call.m`. The first API slice supports finite real
+single/double scalars and arrays of up to eight elements per process using
+binary64 text frames, with `ADD_ONE`, `IDENTITY`, and `ADD_ONE_ARRAY`
+operations. The wrapper rejects integer classes, bounds request/reply frames,
+and checks child exit/reaping. It is an explicit RPC extension interface, not
+a binary `.oct`/MEX loader. Its worker APE is replayed with the qualified
+Octave core APE on Linux, Windows, and Intel macOS.
 
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream

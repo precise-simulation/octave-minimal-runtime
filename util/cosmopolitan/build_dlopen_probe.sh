@@ -155,10 +155,12 @@ worker_output="$(printf '%s\n' \
   'REQ 3 ADD_ONE 4.9406564584124654e-324' \
   'REQ 4 IDENTITY 4.9406564584124654e-324' \
   'REQ 5 NOT_A_REAL_OPERATION 41' \
+  'REQ 6 ADD_ONE_ARRAY 6 1 2 3 4 5 6' \
+  'REQ 7 ADD_ONE_ARRAY 9 1 2 3 4 5 6 7 8 9' \
   'EXIT 0' \
   | "$output_dir/cosmopolitan-extension-worker.com" --rpc-worker)"
 printf '%s\n' "$worker_output"
-expected_worker_output=$'READY 1\nRES 1 42\nERR 2 BAD_VALUE\nRES 3 1\nRES 4 4.9406564584124654e-324\nERR 5 UNKNOWN_OPERATION\nBYE 0'
+expected_worker_output=$'READY 1\nRES 1 42\nERR 2 BAD_VALUE\nRES 3 1\nRES 4 4.9406564584124654e-324\nERR 5 UNKNOWN_OPERATION\nRES 6 6 2 3 4 5 6 7\nERR 7 ARRAY_TOO_LARGE\nBYE 0'
 if [[ "$worker_output" != "$expected_worker_output" ]]; then
   echo "portable extension worker returned an unexpected protocol transcript" >&2
   exit 1

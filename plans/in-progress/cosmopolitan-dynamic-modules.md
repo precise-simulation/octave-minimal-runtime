@@ -108,19 +108,21 @@ The first slice now consists of:
 - `util/cosmopolitan/extension-worker.c`: a pure-C APE worker implementing a
   version-1 line protocol (`READY 1`, `REQ`, `RES`/`ERR`, `EXIT`, `BYE`).
 - `test/cosmopolitan_extension_call.m`: an M-file wrapper that starts the
-  worker with `popen2`, validates one finite real scalar, checks the response,
+  worker with `popen2`, validates finite real scalar/array inputs, checks the response,
   and reaps the child before returning.
-- `test/cosmopolitan_extension_rpc.m`: the end-to-end smoke test. Its first
-  operation asks the worker to add one to 41 and requires 42.
+- `test/cosmopolitan_extension_rpc.m`: the end-to-end smoke test. It checks a
+  scalar call, a 2-by-3 matrix round-trip, subnormal identity, malformed
+  values, oversized frames, and worker shutdown.
 
 The current protocol is deliberately narrow and process-per-call. It transfers
-single/double scalar values as binary64 text frames, not pointers or Octave/MEX
-object layouts. The wrapper rejects integer classes to avoid silent rounding
-above 2^53, caps response frames at 254 bytes, checks for early child exit, and
-reaps the worker on both success and failure. The worker returns structured
-errors for malformed values and unknown operations and preserves finite
-subnormal inputs. Arrays, complex values, callbacks, persistent sessions,
-cancellation, and binary framing are deferred.
+single/double scalar values and real arrays of up to eight elements as binary64
+text frames, not pointers or Octave/MEX object layouts. The wrapper rejects
+integer classes to avoid silent rounding above 2^53, caps request/response
+frames at 254 bytes, checks for early child exit, and reaps the worker on both
+success and failure. The worker returns structured errors for malformed
+values and unknown operations and preserves finite subnormal inputs. Complex
+values, callbacks, persistent sessions, cancellation, and binary framing are
+deferred.
 
 Octave 11.3's two-argument `popen2` defaults to asynchronous mode: POSIX pipe
 reads are nonblocking and Windows uses `PIPE_NOWAIT`. The wrapper's

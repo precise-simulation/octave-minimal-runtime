@@ -17,6 +17,13 @@ function cosmopolitan_extension_rpc ()
            "single input did not preserve the scalar RPC result");
   endif
 
+  matrix = [1, 2, 3; 4, 5, 6];
+  result = cosmopolitan_extension_call (worker, matrix, "ADD_ONE_ARRAY");
+  if (! isequal (result, matrix + 1))
+    error ("cosmopolitan_extension_rpc:array", ...
+           "worker did not preserve matrix shape and element order");
+  endif
+
   subnormal = realmin * eps;
   result = cosmopolitan_extension_call (worker, subnormal, "IDENTITY");
   if (result != subnormal)
@@ -47,6 +54,18 @@ function cosmopolitan_extension_rpc ()
   if (! rejected_integer)
     error ("cosmopolitan_extension_rpc:integer", ...
            "RPC did not reject integer input that cannot be represented exactly as binary64");
+  endif
+
+  rejected_large_array = false;
+  try
+    cosmopolitan_extension_call (worker, ones (3, 3), "ADD_ONE_ARRAY");
+  catch err
+    rejected_large_array = strcmp (err.identifier, ...
+                                   "cosmopolitan_extension_call:array_size");
+  end_try_catch
+  if (! rejected_large_array)
+    error ("cosmopolitan_extension_rpc:array_size", ...
+           "RPC wrapper accepted more than eight array elements");
   endif
 
   rejected_unknown_operation = false;
