@@ -1,0 +1,41 @@
+name: Cosmopolitan dynamic module investigation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - investigate/cosmopolitan-dynamic-modules
+    paths:
+      - .github/workflows/cosmopolitan-dlopen-investigation.yml
+      - util/cosmopolitan/arch.sh
+      - util/cosmopolitan/build_dlopen_probe.sh
+      - util/cosmopolitan/dlopen-probe/**
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64-symbol-resolution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out runtime builder
+        uses: actions/checkout@v7
+
+      - name: Build and run the pinned Cosmopolitan loader probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash util/cosmopolitan/build_dlopen_probe.sh \
+            "$RUNNER_TEMP/cosmopolitan-dlopen-investigation"
+
+      - name: Upload probe binaries and evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: cosmopolitan-dlopen-symbol-resolution-x86_64
+          path: |
+            ${{ runner.temp }}/cosmopolitan-dlopen-investigation/out/**
+            ${{ runner.temp }}/cosmopolitan-dlopen-investigation/evidence/**
+          if-no-files-found: error
+          retention-days: 14

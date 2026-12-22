@@ -6,6 +6,21 @@ toolchain bootstrap, dependency qualification ladder, and static Octave core.
 The scripts default to `COSMO_ARCH=x86_64`; Milestone 10 also qualifies
 `COSMO_ARCH=aarch64` on native Linux ARM runners.
 
+The follow-on investigation into portable user-supplied `.oct` and MEX modules
+is tracked in
+[`plans/in-progress/cosmopolitan-dynamic-modules.md`](../../plans/in-progress/cosmopolitan-dynamic-modules.md).
+The current APE intentionally rejects arbitrary dynamic modules; Cosmopolitan's
+host-native `cosmo_dlopen()` API is not assumed to provide ordinary Octave
+extension compatibility.
+
+`build_dlopen_probe.sh` isolates the host-loader symbol boundary on Linux
+x86-64. It builds one self-contained host DSO and another DSO that imports a
+symbol exported by the APE, then verifies that `cosmo_dlopen()` can load the
+former but cannot resolve the latter. The probe uses the pinned Cosmopolitan
+5.0.0 toolchain and runs in the dedicated
+`cosmopolitan-dlopen-investigation.yml` workflow. It does not enable Octave's
+dynamic loader or change the current static-DLD qualification.
+
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream
 `cosmocc-5.0.0.zip` release asset is verified against SHA-256
