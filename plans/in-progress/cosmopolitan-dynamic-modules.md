@@ -123,7 +123,12 @@ The first native-host C-API spike is implemented in
 pinned Wasm3 sources loaded both sample modules at runtime and passed scalar
 `f64`, subnormal identity, and in-place array-memory calls. The next gate is
 the same probe built with Cosmopolitan 5.0.0 and replayed on the three x86-64
-hosts; the build and workflow wiring are now in progress.
+hosts. The Cosmopolitan APE build and its two runtime module-load tests pass in
+the Linux builder. Initial consumer-host jobs exposed an artifact-mode issue:
+GitHub artifact extraction did not preserve the APE executable bit. Windows
+passed; Linux and macOS failed before process startup with `Permission denied`.
+The consumer workflow now restores the executable bit before invoking the
+probe; rerun qualification is pending.
 
 ## Portable worker prototype
 

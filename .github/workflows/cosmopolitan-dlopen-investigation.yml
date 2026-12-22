@@ -136,6 +136,7 @@ jobs:
           test -f "$ape"
           test -f "$worker"
           test -f "$wasm_probe"
+          chmod +x "$wasm_probe"
           python3 - "$ape" "$ape.sha256" "$worker" "$worker.sha256" "$wasm_probe" "$root/worker/out/cosmopolitan-wasm3-probe.sha256" <<'PY'
           from hashlib import sha256
           from pathlib import Path
