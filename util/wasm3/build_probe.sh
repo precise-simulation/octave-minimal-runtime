@@ -263,6 +263,24 @@ if "$compiler" -std=c99 -O1 -g -fsanitize=address,undefined \
     UBSAN_OPTIONS=halt_on_error=1 "$output_dir/wasm3-policy-fuzz-sanitized")"
   printf '%s (ASan/UBSan)\n' "$sanitizer_output"
   [[ "$sanitizer_output" == "WASM3_POLICY_FUZZ_ITERATIONS=40960" ]]
+  if [[ "$host_os" == Linux || "$host_os" == Darwin ]]; then
+    "$compiler" -std=c99 -O1 -g -fsanitize=address,undefined \
+      -fno-omit-frame-pointer -Wno-int-to-pointer-cast -Wno-sign-compare \
+      -I"$wasm3_source_dir/source" -I"$script_dir" \
+      -o "$output_dir/wasm3-probe-sanitized" \
+      "$script_dir/wasm3_extension_runtime.c" \
+      "$script_dir/wasm3_probe.c" \
+      "$wasm3_source_dir"/source/*.c -lm
+    if [[ "$host_os" == Darwin ]]; then
+      ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+        UBSAN_OPTIONS=halt_on_error=1 \
+        "$output_dir/wasm3-probe-sanitized" "$module" 1 expect-lifecycle-stress
+    else
+      ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+        UBSAN_OPTIONS=halt_on_error=1 \
+        "$output_dir/wasm3-probe-sanitized" "$module" 1 expect-lifecycle-stress
+    fi
+  fi
 else
   echo "WASM3_POLICY_FUZZ_SANITIZERS=unavailable"
 fi
@@ -302,6 +320,9 @@ printf '%s\n' "$alternate_output"
 independent_output="$("$probe" "$module" "$alternate_module" expect-independent-instances)"
 printf '%s\n' "$independent_output"
 [[ "$independent_output" == "WASM3_INDEPENDENT_INSTANCES=pass" ]]
+lifecycle_output="$("$probe" "$module" 1 expect-lifecycle-stress)"
+printf '%s\n' "$lifecycle_output"
+[[ "$lifecycle_output" == "WASM3_LIFECYCLE_STRESS=pass cycles=128" ]]
 
 invalid_module="$output_dir/invalid-module.wasm"
 printf 'not a WebAssembly module\n' > "$invalid_module"
@@ -450,6 +471,7 @@ printf '%s (%s)\n' "$max_memory_boundary_output" "$(basename "$max_memory_bounda
   printf 'primary_output=%s\n' "$probe_output"
   printf 'alternate_output=%s\n' "$alternate_output"
   printf 'independent_instances_output=%s\n' "$independent_output"
+  printf 'lifecycle_stress_output=%s\n' "$lifecycle_output"
   printf 'invalid_module_rejected=true\n'
   printf 'oversized_module_rejected=true\n'
   printf 'unsupported_abi_rejected=true\n'

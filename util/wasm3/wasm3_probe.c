@@ -64,6 +64,59 @@ main (int argc, char **argv)
       return 0;
     }
 
+  if (argc == 4 && strcmp (argv[3], "expect-lifecycle-stress") == 0)
+    {
+      for (uint32_t iteration = 0; iteration < 128; ++iteration)
+        {
+          wasm3_module stress_module = { 0 };
+          double scalar_output = 0.0;
+          double array_values[] = { 1.0, 2.0, 3.0, 4.0,
+                                    5.0, 6.0, 7.0, 8.0 };
+          if (wasm3_module_load (&stress_module, argv[1], error_text,
+                                 sizeof (error_text)) != WASM3_STATUS_OK
+              || wasm3_call_scalar (&stress_module, "add_one", 41.0,
+                                    &scalar_output, error_text,
+                                    sizeof (error_text)) != WASM3_STATUS_OK
+              || scalar_output != 42.0
+              || wasm3_call_array (&stress_module, "add_one_array",
+                                   array_values, 8, error_text,
+                                   sizeof (error_text)) != WASM3_STATUS_OK)
+            {
+              fprintf (stderr,
+                       "WASM3_LIFECYCLE_STRESS_ERROR=iteration=%u error=%s\n",
+                       iteration, error_text);
+              wasm3_module_free (&stress_module);
+              return 22;
+            }
+          for (uint32_t i = 0; i < 8; ++i)
+            if (array_values[i] != (double) (i + 2))
+              {
+                fprintf (stderr,
+                         "WASM3_LIFECYCLE_STRESS_ARRAY_ERROR=iteration=%u index=%u\n",
+                         iteration, i);
+                wasm3_module_free (&stress_module);
+                return 23;
+              }
+          wasm3_module_free (&stress_module);
+          if (stress_module.environment || stress_module.runtime
+              || stress_module.parsed_module || stress_module.wasm_bytes
+              || stress_module.wasm_size || stress_module.abi_version
+              || wasm3_call_scalar (&stress_module, "add_one", 1.0,
+                                    &scalar_output, error_text,
+                                    sizeof (error_text))
+                 != WASM3_STATUS_INVALID_ARGUMENT
+              || scalar_output != 42.0)
+            {
+              fprintf (stderr,
+                       "WASM3_LIFECYCLE_STRESS_CLEANUP_ERROR=iteration=%u\n",
+                       iteration);
+              return 24;
+            }
+        }
+      puts ("WASM3_LIFECYCLE_STRESS=pass cycles=128");
+      return 0;
+    }
+
   if (argc == 4)
     {
       wasm3_status expected_status;

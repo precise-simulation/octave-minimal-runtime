@@ -71,6 +71,10 @@ The parser's internal test entry point rejects null buffers and inputs above
 the 16 MiB module limit before walking section bytes. Deterministic rejection
 fixtures cover initial memory greater than its declared maximum, malformed
 empty-import sections, and overflowing section-size and memory-limit LEBs.
+The runtime probe also repeats module load, scalar/array execution, and cleanup
+for 128 cycles; Linux and macOS builds run this lifecycle stress case under
+ASan/UBSan when the compiler supports the sanitizers (with leak detection on
+Linux).
 These tests exercise the host policy parser, not Wasm3's complete binary
 validator, and do not constitute exhaustive fuzzing or a security audit.
 
