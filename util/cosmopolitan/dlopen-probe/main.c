@@ -19,9 +19,13 @@ main (int argc, char **argv)
   if (exported_function () != 40)
     return 65;
 
+  int mode = RTLD_NOW | RTLD_LOCAL;
+  if (! strcmp (argv[2], "lazy-call"))
+    mode = RTLD_LAZY | RTLD_LOCAL;
+
   fprintf (stderr, "COSMO_DLOPEN_PROBE:load-begin\n");
   fflush (stderr);
-  void *handle = cosmo_dlopen (argv[1], RTLD_NOW | RTLD_LOCAL);
+  void *handle = cosmo_dlopen (argv[1], mode);
   if (! handle)
     {
       const char *message = cosmo_dlerror ();
@@ -47,7 +51,11 @@ main (int argc, char **argv)
       return 3;
     }
 
+  fprintf (stderr, "COSMO_DLOPEN_PROBE:symbol-resolved\n");
+  fflush (stderr);
   int (*probe_value) (void) = cosmo_dltramp (symbol);
+  fprintf (stderr, "COSMO_DLOPEN_PROBE:call-begin\n");
+  fflush (stderr);
   printf ("COSMO_DLOPEN_PROBE:value=%d\n", probe_value ());
   cosmo_dlclose (handle);
   return 0;

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+ulimit -c 0 || true
 
 if [[ $# -ne 1 ]]; then
   echo "usage: $0 WORK_DIR" >&2
@@ -89,25 +90,89 @@ if [[ $import_status -eq 0 ]]; then
   echo "unexpectedly resolved a host DSO import from the APE executable" >&2
   exit 1
 fi
-grep -Fq 'COSMO_DLOPEN_PROBE:load-failed:' <<< "$import_output" || {
-  echo "the importing DSO did not fail cleanly during the dlopen step" >&2
-  exit 1
-}
-grep -Fq 'ape_exported_value' <<< "$import_output" || {
-  echo "the importing DSO failed for a reason other than its unresolved APE symbol" >&2
-  exit 1
-}
+if [[ $import_status -eq 139 ]]; then
+  grep -Fq 'COSMO_DLOPEN_PROBE:load-begin' <<< "$import_output" || {
+    echo "the importing DSO crashed before entering the dlopen probe" >&2
+    exit 1
+  }
+  if grep -Fq 'COSMO_DLOPEN_PROBE:load-succeeded' <<< "$import_output"; then
+    echo "the RTLD_NOW import probe crashed after dlopen unexpectedly succeeded" >&2
+    exit 1
+  fi
+  import_result="segfault-during-dlopen"
+else
+  grep -Fq 'COSMO_DLOPEN_PROBE:load-failed:' <<< "$import_output" || {
+    echo "the importing DSO did not return a loader error" >&2
+    exit 1
+  }
+  grep -Fq 'ape_exported_value' <<< "$import_output" || {
+    echo "the importing DSO failed for a reason other than its unresolved APE symbol" >&2
+    exit 1
+  }
+  import_result="clean-unresolved-symbol-rejection"
+fi
 
-printf '%s\n' 'COSMO_DLOPEN_SYMBOL_RESOLUTION=self-contained-pass executable-import-rejected'
+set +e
+lazy_output="$(cd "$output_dir" && ./cosmo-dlopen-probe.com ./libimports-executable.so lazy-call 2>&1)"
+lazy_status=$?
+set -e
+printf '%s\n' "$lazy_output"
+printf 'COSMO_DLOPEN_PROBE:lazy-exit-status=%s\n' "$lazy_status"
+if [[ $lazy_status -eq 0 ]]; then
+  echo "unexpectedly called a host DSO that imports an APE executable symbol" >&2
+  exit 1
+elif [[ $lazy_status -eq 139 ]]; then
+  if grep -Fq 'COSMO_DLOPEN_PROBE:call-begin' <<< "$lazy_output"; then
+    lazy_result="segfault-on-unresolved-call"
+  elif grep -Fq 'COSMO_DLOPEN_PROBE:load-begin' <<< "$lazy_output" \
+      && ! grep -Fq 'COSMO_DLOPEN_PROBE:load-succeeded' <<< "$lazy_output"; then
+    lazy_result="segfault-during-lazy-dlopen"
+  else
+    echo "the RTLD_LAZY import probe crashed at an unexpected loader stage" >&2
+    exit 1
+  fi
+else
+  grep -Fq 'ape_exported_value' <<< "$lazy_output" || {
+    echo "the RTLD_LAZY import probe failed for an unrelated reason" >&2
+    exit 1
+  }
+  lazy_result="clean-unresolved-symbol-rejection"
+fi
+
+printf 'COSMO_DLOPEN_SYMBOL_RESOLUTION=self-contained-pass executable-import=%s lazy-import=%s\n' \
+  "$import_result" "$lazy_result"
+
+"$compiler" -mcosmo -O2 \
+  -o "$output_dir/cosmopolitan-extension-worker.com" \
+  "$script_dir/extension-worker.c"
+chmod +x "$output_dir/cosmopolitan-extension-worker.com"
+sha256sum "$output_dir/cosmopolitan-extension-worker.com" \
+  > "$output_dir/cosmopolitan-extension-worker.com.sha256"
+
+worker_output="$(printf '%s\n' \
+  'REQ 1 ADD_ONE 41' \
+  'REQ 2 ADD_ONE not-a-number' \
+  'EXIT 0' \
+  | "$output_dir/cosmopolitan-extension-worker.com")"
+printf '%s\n' "$worker_output"
+expected_worker_output=$'READY 1\nRES 1 42\nERR 2 BAD_VALUE\nBYE 0'
+if [[ "$worker_output" != "$expected_worker_output" ]]; then
+  echo "portable extension worker returned an unexpected protocol transcript" >&2
+  exit 1
+fi
+printf '%s\n' 'COSMOPOLITAN_EXTENSION_WORKER=protocol-pass'
 
 {
   printf 'cosmopolitan_version=%s\n' "$COSMOPOLITAN_VERSION"
   printf 'cosmopolitan_commit=%s\n' "$COSMOPOLITAN_COMMIT"
   printf 'architecture=%s\n' "$COSMO_ARCH"
   printf 'build_host=%s\n' "$(uname -a)"
+  printf 'rtld_now_import_result=%s\n' "$import_result"
+  printf 'rtld_lazy_import_result=%s\n' "$lazy_result"
   sha256sum \
     "$output_dir/cosmo-dlopen-probe.com" \
     "$output_dir/libself-contained.so" \
     "$output_dir/libimports-executable.so" \
+    "$output_dir/cosmopolitan-extension-worker.com" \
     "$undefined_symbols"
 } > "$evidence_dir/dlopen-probe-build.txt"

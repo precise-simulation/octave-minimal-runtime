@@ -95,6 +95,42 @@ objects to the APE at build time. This preserves direct in-process Octave API
 semantics and portability, but requires rebuilding the runtime for each
 extension set and is not runtime loading.
 
+## Portable worker prototype
+
+The repository already qualifies persistent child-process communication with
+`popen2`, bounded line reads, callbacks, `waitpid`, EOF detection, and cleanup.
+That makes a separate APE worker the smallest credible portable extension
+prototype without changing Octave's C++ core or pretending that host DSOs are
+portable.
+
+The first slice now consists of:
+
+- `util/cosmopolitan/extension-worker.c`: a pure-C APE worker implementing a
+  version-1 line protocol (`READY 1`, `REQ`, `RES`/`ERR`, `EXIT`, `BYE`).
+- `test/cosmopolitan_extension_call.m`: an M-file wrapper that starts the
+  worker with `popen2`, validates one finite real scalar, checks the response,
+  and reaps the child before returning.
+- `test/cosmopolitan_extension_rpc.m`: the end-to-end smoke test. Its first
+  operation asks the worker to add one to 41 and requires 42.
+
+The current protocol is deliberately narrow and process-per-call. It transfers
+values, not pointers or Octave/MEX object layouts. Arrays, complex values,
+callbacks, persistent sessions, cancellation, and binary framing are deferred.
+The dedicated workflow builds the worker once with Cosmopolitan 5.0.0 and
+replays that same worker APE with the already-qualified x86-64 Octave core APE
+on Linux, Windows, and Intel macOS. These cross-host checks are pending.
+
+This is a new portable extension API, **not** transparent `.oct` or MEX binary
+compatibility. The architecture recommendation is therefore:
+
+- keep arbitrary in-process `.oct`/MEX loading disabled for the portable APE;
+- use static DLD registration when an extension must run in-process and use
+  Octave's native C++/MEX API;
+- use a separate APE worker and versioned IPC for extensions that can accept a
+  process boundary and a restricted data-transfer contract;
+- reserve `cosmo_dlopen()` for explicitly host-native integrations that do not
+  import symbols from Octave or the APE executable.
+
 ## Octave 11.3 extension ABI findings
 
 The upstream Octave 11.3.0 loader source and API documentation establish two
@@ -130,16 +166,25 @@ and [Octave API version header](https://docs.octave.org/doxygen/11/df/dfc/versio
    `util/cosmopolitan/build_dlopen_probe.sh` and gated by
    `.github/workflows/cosmopolitan-dlopen-investigation.yml`. It builds a
    self-contained host DSO and a DSO importing a symbol defined by the APE,
-   then checks that only the self-contained DSO can load. The first hosted run
-   is pending.
-3. **Octave ABI inventory:** substantially complete from Octave 11.3.0 loader
+   then checks both eager and lazy loading. The first hosted run passed the
+   self-contained DSO load/call (`value=23`). The importing DSO exited with
+   status 139 during `RTLD_NOW` loading, before `cosmo_dlopen` returned; this
+   was not a clean unresolved-symbol diagnostic. The probe now distinguishes
+   this crash from a normal loader error and also tests whether `RTLD_LAZY`
+   defers the crash until the imported symbol is called. The second hosted run
+   confirmed the eager-load crash; the expanded lazy-load run is pending.
+3. **Portable worker prototype:** implemented the scalar `ADD_ONE` worker and
+   M-file caller. The cross-host workflow builds one worker APE and tests it
+   with the qualified x86-64 Octave core on Linux, Windows, and Intel macOS.
+   The first hosted qualification is pending.
+4. **Octave ABI inventory:** substantially complete from Octave 11.3.0 loader
    source and docs; a real native module's undefined-symbol inventory remains
    a useful confirmatory step.
-4. **Architecture decision:** choose among a deliberately limited host-native
+5. **Architecture decision:** choose among a deliberately limited host-native
    bridge, a new portable worker API, or static registration. Keep arbitrary
    `.oct`/MEX loading rejected until the chosen path passes its acceptance
    tests.
-5. **Prototype and qualification:** build a real nontrivial extension and
+6. **Prototype and qualification:** build a real nontrivial extension and
    exercise load, call, result transfer, error handling, unload/exit, and
    repeated calls on every claimed OS/architecture. Test the exact same
    portable artifact on each host if portability is claimed.

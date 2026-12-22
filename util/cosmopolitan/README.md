@@ -21,6 +21,13 @@ former but cannot resolve the latter. The probe uses the pinned Cosmopolitan
 `cosmopolitan-dlopen-investigation.yml` workflow. It does not enable Octave's
 dynamic loader or change the current static-DLD qualification.
 
+The same investigation includes a separate-process extension prototype:
+`extension-worker.c` is built as a portable APE and called through
+`cosmopolitan_extension_call.m`. The first API slice supports one finite real
+scalar per process; it is an explicit RPC extension interface, not a binary
+`.oct`/MEX loader. Its worker APE is replayed with the qualified Octave core
+APE on Linux, Windows, and Intel macOS.
+
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream
 `cosmocc-5.0.0.zip` release asset is verified against SHA-256
