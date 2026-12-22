@@ -11,6 +11,15 @@ on:
       - test/wasm3_extension_probe*.wat
       - plans/in-progress/wasm3-extension-runtime.md
       - plans/in-progress/wasm3-extension-abi-v1.md
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/wasm3-extension-runtime.yml
+      - util/wasm3/**
+      - test/wasm3_extension_probe*.wat
+      - plans/in-progress/wasm3-extension-runtime.md
+      - plans/in-progress/wasm3-extension-abi-v1.md
 
 permissions:
   contents: read
