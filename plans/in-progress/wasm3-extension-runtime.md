@@ -42,8 +42,9 @@ The initial versioned extension ABI is now specified and enforced at module
 load. The binary preflight now rejects all imports, unbounded/shared/memory64
 memories, multiple memories, non-canonical LEB encodings, duplicate or
 out-of-order standard sections, truncated sections, and linear-memory maxima
-above 16 MiB before Wasm3 instantiates the module. Calls have a 1,000,000-operation interpreter
-budget enforced by a reproducible patch to Wasm3's dispatch path. Trap, fuel
+above 16 MiB before Wasm3 instantiates the module. Calls have a
+1,000,000-operation interpreter budget enforced by a reproducible patch to
+Wasm3's dispatch path. Trap, fuel
 exhaustion, and non-finite-result tests verify that failed calls do not modify
 caller-owned output buffers. A wall-clock deadline and native stack-exhaustion
 recovery are not implemented; these remain isolation requirements to resolve

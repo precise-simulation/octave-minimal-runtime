@@ -541,10 +541,10 @@ wasm3_call_array (wasm3_module *module, const char *export_name,
       memcpy (&guest_value, memory + memory_offset + i * sizeof (double),
               sizeof (guest_value));
       if (! isfinite (guest_value))
-      {
-        set_error (error_text, error_capacity, "WASM array export returned a non-finite value");
-        return WASM3_STATUS_NONFINITE_RESULT;
-      }
+        {
+          set_error (error_text, error_capacity, "WASM array export returned a non-finite value");
+          return WASM3_STATUS_NONFINITE_RESULT;
+        }
     }
   memcpy (values, memory + memory_offset, bytes);
   return WASM3_STATUS_OK;
