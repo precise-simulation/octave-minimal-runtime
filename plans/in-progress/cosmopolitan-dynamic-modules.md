@@ -140,11 +140,13 @@ on Linux, Windows, and Intel macOS. Workflow run `50954539884` passed the
 scalar worker baseline on all three hosts with the same worker and core
 artifacts. Small-array support and strict CR/NUL framing were added afterward;
 their first qualification build passed, but the M-file integration step in
-workflow run `50955748620` found a parser issue in the array-operation selector.
-That expression is now parenthesized; the next cross-host run is pending. The
-wrapper also validates the operation as a single uppercase ASCII token
-(maximum 31 characters), preventing line-protocol injection while still
-allowing the worker to report unknown operations.
+workflow run `50955934487` found a parser issue in the array serialization
+expression after the selector was corrected. The serializer now uses a
+separate scalar fragment, and response reads reject all unexpected control
+bytes. The next cross-host run is pending. The wrapper also validates the
+operation as a single uppercase ASCII token (maximum 31 characters),
+preventing line-protocol injection while still allowing the worker to report
+unknown operations.
 
 This is a new portable extension API, **not** transparent `.oct` or MEX binary
 compatibility. The architecture recommendation is therefore:

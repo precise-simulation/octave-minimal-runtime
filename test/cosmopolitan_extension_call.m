@@ -52,10 +52,11 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
     if (is_array_operation)
       request = sprintf ("REQ 1 %s %d", operation, numel (value));
       for k = 1:numel (value)
-        request = [request, sprintf (" %.17g", double (value(k)))];
+        fragment = sprintf (" %.17g", value(k));
+        request = [request, fragment];
       endfor
     else
-      request = sprintf ("REQ 1 %s %.17g", operation, double (value));
+      request = sprintf ("REQ 1 %s %.17g", operation, value);
     endif
     l_send (child_in, request);
     [response, child_reaped, child_status, wait_message] = ...
@@ -141,6 +142,10 @@ function [line, child_reaped, child_status, wait_message] = ...
         error ("cosmopolitan_extension_call:protocol", ...
                "worker response contained an embedded NUL byte");
       endif
+      if (byte < 32 && byte != 10 && byte != 13)
+        error ("cosmopolitan_extension_call:protocol", ...
+               "worker response contained an unexpected control byte");
+      endif
       if (byte == 10)
         if (! isempty (bytes) && bytes(end) == 13)
           bytes(end) = [];
@@ -197,8 +202,7 @@ function values = l_parse_number_list (text)
       stop += 1;
     endwhile
     token = text(start:stop - 1);
-    if (any (token == char (9)) || any (token == char (13))
-        || any (token == char (0)))
+    if (any (token < ' ') || any (token == char (127)))
       error ("cosmopolitan_extension_call:response", ...
              "worker array response contained a non-space separator");
     endif
