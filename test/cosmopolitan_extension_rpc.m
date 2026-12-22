@@ -1,5 +1,5 @@
 function cosmopolitan_extension_rpc ()
-  worker = [pwd (), "/cosmopolitan-extension-worker.com"];
+  worker = [pwd(), '/cosmopolitan-extension-worker.com'];
   if (exist (worker, "file") != 2)
     error ("cosmopolitan_extension_rpc:worker", ...
            "portable extension worker is missing: %s", worker);
