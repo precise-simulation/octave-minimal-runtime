@@ -139,16 +139,13 @@ replays that same worker APE with the already-qualified x86-64 Octave core APE
 on Linux, Windows, and Intel macOS. Workflow run `50954539884` passed the
 scalar worker baseline on all three hosts with the same worker and core
 artifacts. Small-array support and strict CR/NUL framing were added afterward;
-their first qualification build passed, but the M-file integration step in
-workflow run `50955934487` found a parser issue in the array serialization
-expression after the selector was corrected. The serializer now uses a
-separate scalar fragment, and response reads reject all unexpected control
-bytes. Workflow run `50956236379` then passed the loader/worker build but found
-that `isequal` is unavailable with `--no-init-path`; the matrix assertion now
-uses builtin `size` and `all`. The next cross-host run is pending. The wrapper also validates the
-operation as a single uppercase ASCII token (maximum 31 characters),
-preventing line-protocol injection while still allowing the worker to report
-unknown operations.
+their first qualification builds caught and fixed M-file syntax and
+`--no-init-path` assumptions. Workflow run `50956428931` now passes the full
+small-array and strict-framing integration on Linux, Windows, and Intel macOS
+with the same x86-64 worker and Octave core artifacts. The wrapper also
+validates the operation as a single uppercase ASCII token (maximum 31
+characters), preventing line-protocol injection while still allowing the
+worker to report unknown operations.
 
 This is a new portable extension API, **not** transparent `.oct` or MEX binary
 compatibility. The architecture recommendation is therefore:

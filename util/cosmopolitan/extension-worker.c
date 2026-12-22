@@ -225,6 +225,17 @@ main (int argc, char **argv)
           continue;
         }
 
+      if (! strcmp (operation, "TEST_EXIT_BEFORE_RESPONSE"))
+        {
+          token = next_token (&cursor);
+          if (! token || next_token (&cursor))
+            {
+              reply_error (request_id, "BAD_FRAME");
+              continue;
+            }
+          return 17;
+        }
+
       if (! strcmp (operation, "TEST_BAD_ARRAY_RESPONSE"))
         {
           if (! next_token (&cursor))

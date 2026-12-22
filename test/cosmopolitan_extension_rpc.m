@@ -160,5 +160,17 @@ function cosmopolitan_extension_rpc ()
            "RPC wrapper accepted trailing junk in an array response");
   endif
 
+  detected_early_exit = false;
+  try
+    cosmopolitan_extension_call (worker, 41, "TEST_EXIT_BEFORE_RESPONSE");
+  catch err
+    detected_early_exit = strcmp (err.identifier, ...
+                                  "cosmopolitan_extension_call:child_exit");
+  end_try_catch
+  if (! detected_early_exit)
+    error ("cosmopolitan_extension_rpc:child_exit", ...
+           "RPC wrapper did not detect a worker that exited before its response");
+  endif
+
   disp ("COSMOPOLITAN_EXTENSION_RPC:worker=pass");
 endfunction
