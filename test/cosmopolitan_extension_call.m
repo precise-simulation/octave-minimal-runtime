@@ -6,9 +6,18 @@ function result = cosmopolitan_extension_call (worker_path, value, operation)
   if (nargin < 3)
     operation = "ADD_ONE";
   endif
-  if (! ischar (operation) || isempty (operation))
+  if (! ischar (operation) || rows (operation) != 1
+      || isempty (operation) || length (operation) > 31)
     error ("cosmopolitan_extension_call:operation", ...
-           "operation must be a nonempty character string");
+           "operation must be a nonempty ASCII token of at most 31 characters");
+  endif
+  for k = 1:length (operation)
+    ch = operation(k);
+    if (! ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+           || ch == '_'))
+      error ("cosmopolitan_extension_call:operation", ...
+             "operation may contain only uppercase ASCII letters, digits, and underscores");
+    endif
   endif
   if (! (isa (value, "double") || isa (value, "single"))
       || ! isscalar (value) || ! isreal (value) || ! isfinite (value))

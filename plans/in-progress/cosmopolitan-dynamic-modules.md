@@ -129,7 +129,11 @@ read rather than blocking indefinitely; `waitpid(..., WNOHANG())` detects a
 child that exits before producing its next frame.
 The dedicated workflow builds the worker once with Cosmopolitan 5.0.0 and
 replays that same worker APE with the already-qualified x86-64 Octave core APE
-on Linux, Windows, and Intel macOS. These cross-host checks are pending.
+on Linux, Windows, and Intel macOS. Workflow run `50954539884` passed all three
+hosts with the same worker and core artifacts. The wrapper also validates the
+operation as a single uppercase ASCII token (maximum 31 characters), preventing
+line-protocol injection while still allowing the worker to report unknown
+operations.
 
 This is a new portable extension API, **not** transparent `.oct` or MEX binary
 compatibility. The architecture recommendation is therefore:
@@ -191,14 +195,11 @@ and [Octave API version header](https://docs.octave.org/doxygen/11/df/dfc/versio
    fixture passes valid, invalid-value, unknown-operation, and subnormal
    cases; it also rejects unterminated input frames. The cross-host workflow
    builds one worker APE and tests it with the qualified x86-64 Octave core on
-   Linux, Windows, and Intel macOS. The first attempt exposed that `fullfile`
-   is unavailable under `--no-init-path`; the next exposed a parser issue in
-   the path expression. The test now uses `pwd()` without whitespace and a
-   POSIX-style character literal. The following run successfully launched the
-   worker and received `RES 1 42`, but the wrapper treated Octave's logical
-   `strncmp` result like C's integer return and rejected the valid frame. The
-   comparison now uses Octave's boolean semantics; the next cross-host run is
-   pending.
+   Linux, Windows, and Intel macOS. Workflow run `50954539884` passed on all
+   three hosts with the same x86-64 Octave core and worker APE. Earlier runs
+   caught and fixed `--no-init-path` path construction and Octave's logical
+   `strncmp` semantics. The wrapper now also rejects line-injected and
+   overlength operation tokens before launching a worker.
 4. **Octave ABI inventory:** substantially complete from Octave 11.3.0 loader
    source and docs; a real native module's undefined-symbol inventory remains
    a useful confirmatory step.

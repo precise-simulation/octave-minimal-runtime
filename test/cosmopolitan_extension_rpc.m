@@ -61,6 +61,31 @@ function cosmopolitan_extension_rpc ()
            "worker unknown-operation response was not rejected");
   endif
 
+  rejected_injected_operation = false;
+  try
+    cosmopolitan_extension_call (worker, 41, sprintf ("ADD_ONE\nEXIT 0"));
+  catch err
+    rejected_injected_operation = strcmp (err.identifier, ...
+                                          "cosmopolitan_extension_call:operation");
+  end_try_catch
+  if (! rejected_injected_operation)
+    error ("cosmopolitan_extension_rpc:operation", ...
+           "RPC wrapper accepted a line-injected operation token");
+  endif
+
+  rejected_long_operation = false;
+  try
+    cosmopolitan_extension_call (worker, 41, ...
+      'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+  catch err
+    rejected_long_operation = strcmp (err.identifier, ...
+                                      "cosmopolitan_extension_call:operation");
+  end_try_catch
+  if (! rejected_long_operation)
+    error ("cosmopolitan_extension_rpc:operation", ...
+           "RPC wrapper accepted an operation token longer than 31 bytes");
+  endif
+
   rejected_oversized_frame = false;
   try
     cosmopolitan_extension_call (worker, 0, "TEST_OVERSIZED_FRAME");
