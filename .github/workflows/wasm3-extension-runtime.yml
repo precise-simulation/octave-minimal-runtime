@@ -19,21 +19,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native-linux-probe:
-    runs-on: ubuntu-24.04
+  native-host-probe:
+    name: native-${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+            shell: bash
+          - target: macos-arm64
+            runner: macos-15
+            shell: bash
+          - target: windows-x86_64
+            runner: windows-2025
+            shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
-      - name: Install native build prerequisites
+      - name: Install native build prerequisites on Linux
+        if: ${{ matrix.target == 'linux-x86_64' }}
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential curl ca-certificates
+      - name: Install native build prerequisites on macOS
+        if: ${{ matrix.target == 'macos-arm64' }}
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Install native build prerequisites on Windows
+        if: ${{ matrix.target == 'windows-x86_64' }}
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc curl tar coreutils
       - name: Build and execute independently loadable Wasm3 modules
+        shell: ${{ matrix.shell }}
+        env:
+          CC: gcc
         run: bash util/wasm3/build_probe.sh "$RUNNER_TEMP/wasm3-extension-runtime"
       - name: Upload probe and reproducibility evidence
         uses: actions/upload-artifact@v4
         with:
-          name: wasm3-native-linux-x86_64
+          name: wasm3-native-${{ matrix.target }}
           path: |
             ${{ runner.temp }}/wasm3-extension-runtime/out/**
             ${{ runner.temp }}/wasm3-extension-runtime/evidence/**

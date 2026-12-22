@@ -12,18 +12,36 @@ readonly WASM3_ARCHIVE="wasm3-${WASM3_VERSION}.tar.gz"
 readonly WASM3_SHA256="b778dd72ee2251f4fe9e2666ee3fe1c26f06f517c3ffce572416db067546536c"
 readonly WASM3_URL="https://github.com/wasm3/wasm3/archive/refs/tags/v${WASM3_VERSION}.tar.gz"
 readonly WABT_VERSION="1.0.42"
-readonly WABT_ARCHIVE="wabt-${WABT_VERSION}-linux-x64.tar.gz"
-readonly WABT_SHA256="84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131"
-readonly WABT_URL="https://github.com/WebAssembly/wabt/releases/download/${WABT_VERSION}/${WABT_ARCHIVE}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 compiler="${CC:-cc}"
 
-if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]]; then
-  echo "the initial Wasm3 probe currently requires Linux x86_64" >&2
-  exit 2
-fi
+host_os="$(uname -s)"
+host_arch="$(uname -m)"
+case "$host_os/$host_arch" in
+  Linux/x86_64)
+    wabt_platform="linux-x64"
+    wabt_sha256="84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131"
+    ;;
+  Linux/aarch64|Linux/arm64)
+    wabt_platform="linux-arm64"
+    wabt_sha256="a7632c1cc66f70886441842ecf5a2ffa91a98c79e026059458451234ad013ea8"
+    ;;
+  Darwin/arm64)
+    wabt_platform="macos-arm64"
+    wabt_sha256="3f654779b436c628db3ca4323c51538815f5fbc887a6d5f3bb1c18d36281e240"
+    ;;
+  MINGW64_NT*/x86_64|MSYS_NT*/x86_64)
+    wabt_platform="windows-x64"
+    wabt_sha256="62f1eb2b51aa57cf0f0b8ba333bf2c72a049930aa9c5de01dcad271c4fe48c88"
+    compiler="${CC:-gcc}"
+    ;;
+  *)
+    echo "unsupported Wasm3 probe host: $host_os/$host_arch" >&2
+    exit 2
+    ;;
+esac
 command -v "$compiler" >/dev/null 2>&1 || {
   echo "native C compiler not found: $compiler" >&2
   exit 1
@@ -42,9 +60,11 @@ curl --fail --location --retry 5 --retry-all-errors --output "$wasm3_archive" "$
 printf '%s  %s\n' "$WASM3_SHA256" "$wasm3_archive" | sha256sum --check --strict
 tar -xzf "$wasm3_archive" -C "$wasm3_source_dir" --strip-components=1
 
-wabt_archive="$download_dir/$WABT_ARCHIVE"
-curl --fail --location --retry 5 --retry-all-errors --output "$wabt_archive" "$WABT_URL"
-printf '%s  %s\n' "$WABT_SHA256" "$wabt_archive" | sha256sum --check --strict
+wabt_archive_name="wabt-${WABT_VERSION}-${wabt_platform}.tar.gz"
+wabt_archive="$download_dir/$wabt_archive_name"
+wabt_url="https://github.com/WebAssembly/wabt/releases/download/${WABT_VERSION}/${wabt_archive_name}"
+curl --fail --location --retry 5 --retry-all-errors --output "$wabt_archive" "$wabt_url"
+printf '%s  %s\n' "$wabt_sha256" "$wabt_archive" | sha256sum --check --strict
 tar -xzf "$wabt_archive" -C "$wabt_dir"
 wat2wasm="$wabt_dir/wabt-${WABT_VERSION}/bin/wat2wasm"
 test -x "$wat2wasm" || { echo "pinned WABT wat2wasm executable is missing" >&2; exit 1; }
@@ -55,6 +75,9 @@ alternate_module="$output_dir/wasm3-extension-probe-alt.wasm"
 "$wat2wasm" "$repo_root/test/wasm3_extension_probe_alt.wat" -o "$alternate_module"
 
 probe="$output_dir/wasm3-probe"
+if [[ "$wabt_platform" == windows-x64 ]]; then
+  probe+=".exe"
+fi
 "$compiler" -std=c99 -O2 -Wno-int-to-pointer-cast -Wno-sign-compare \
   -I"$wasm3_source_dir/source" -I"$script_dir" \
   -o "$probe" \
@@ -90,7 +113,8 @@ fi
   printf 'wasm3_commit=%s\n' "$WASM3_COMMIT"
   printf 'wasm3_source_sha256=%s\n' "$WASM3_SHA256"
   printf 'wabt_version=%s\n' "$WABT_VERSION"
-  printf 'wabt_archive_sha256=%s\n' "$WABT_SHA256"
+  printf 'wabt_platform=%s\n' "$wabt_platform"
+  printf 'wabt_archive_sha256=%s\n' "$wabt_sha256"
   printf 'compiler=%s\n' "$("$compiler" --version | head -n 1)"
   printf 'probe_sha256=%s\n' "$(sha256sum "$probe" | awk '{print $1}')"
   printf 'module_sha256=%s\n' "$(sha256sum "$module" | awk '{print $1}')"

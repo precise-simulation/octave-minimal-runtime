@@ -35,10 +35,10 @@ the selected runtime-loaded module rather than a hard-coded host implementation.
 
 ## Current boundary and next work
 
-The first qualification target is native Linux x86-64 using the system C
-compiler. This deliberately removes Cosmopolitan from the build and runtime
-path. Once this independent baseline is green, extend the host matrix to macOS
-and Windows, then define a versioned extension ABI with explicit memory,
+The native host matrix targets Linux x86-64, Apple Silicon macOS, and Windows
+x86-64. Each host uses its native C compiler and a separately checksum-pinned
+WABT release archive; no Cosmopolitan compiler, APE, or runtime is involved.
+The next step is to define a versioned extension ABI with explicit memory,
 ownership, limits, error, and lifecycle semantics before integrating with any
 Octave-facing API.
 
