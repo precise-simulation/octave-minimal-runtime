@@ -12,6 +12,7 @@ on:
       - util/cosmopolitan/dlopen-probe/**
       - util/cosmopolitan/extension-worker.c
       - test/cosmopolitan_extension_call.m
+      - test/cosmopolitan_extension_session.m
       - test/cosmopolitan_extension_rpc.m
       - util/cosmopolitan/README.md
       - plans/in-progress/cosmopolitan-dynamic-modules.md
@@ -137,7 +138,7 @@ jobs:
                   raise SystemExit(f"SHA-256 mismatch for {binary}: {actual} != {expected}")
           PY
           cp "$worker" "$out/cosmopolitan-extension-worker.com"
-          cp test/cosmopolitan_extension_call.m test/cosmopolitan_extension_rpc.m "$out/"
+          cp test/cosmopolitan_extension_call.m test/cosmopolitan_extension_session.m test/cosmopolitan_extension_rpc.m "$out/"
           chmod +x "$ape" "$out/cosmopolitan-extension-worker.com"
           set +e
           output="$(cd "$out" && OCTAVE_HOME= OCTAVE_EXEC_HOME= OCTAVE_PATH= \
@@ -173,6 +174,7 @@ jobs:
           if ($actualWorker -ne $expectedWorker) { throw "Extension worker checksum mismatch" }
           Copy-Item -LiteralPath $worker -Destination (Join-Path $out 'cosmopolitan-extension-worker.com') -Force
           Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_extension_call.m') -Destination $out -Force
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_extension_session.m') -Destination $out -Force
           Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'test\cosmopolitan_extension_rpc.m') -Destination $out -Force
           $env:OCTAVE_HOME = ''
           $env:OCTAVE_EXEC_HOME = ''

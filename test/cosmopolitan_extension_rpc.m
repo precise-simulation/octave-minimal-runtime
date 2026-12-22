@@ -172,5 +172,31 @@ function cosmopolitan_extension_rpc ()
            "RPC wrapper did not detect a worker that exited before its response");
   endif
 
+  session_pid = cosmopolitan_extension_session ("open", worker);
+  unwind_protect
+    pid_before = cosmopolitan_extension_session ("pid");
+    session_scalar = cosmopolitan_extension_session ("call", 41, "ADD_ONE");
+    session_matrix = cosmopolitan_extension_session ("call", matrix, "ADD_ONE_ARRAY");
+    session_subnormal = cosmopolitan_extension_session ("call", subnormal, "IDENTITY");
+    pid_after = cosmopolitan_extension_session ("pid");
+    if (pid_before != session_pid || pid_after != session_pid)
+      error ("cosmopolitan_extension_rpc:session", ...
+             "persistent RPC calls did not retain one worker process");
+    endif
+    if (session_scalar != 42
+        || any (size (session_matrix) != size (matrix))
+        || ! all (session_matrix(:) == matrix(:) + 1)
+        || session_subnormal != subnormal)
+      error ("cosmopolitan_extension_rpc:session", ...
+             "persistent RPC session returned an incorrect result");
+    endif
+  unwind_protect_cleanup
+    cosmopolitan_extension_session ("close");
+  end_unwind_protect
+  if (cosmopolitan_extension_session ("pid") != -1)
+    error ("cosmopolitan_extension_rpc:session", ...
+           "persistent RPC session did not close its worker");
+  endif
+
   disp ("COSMOPOLITAN_EXTENSION_RPC:worker=pass");
 endfunction

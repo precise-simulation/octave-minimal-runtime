@@ -107,22 +107,27 @@ The first slice now consists of:
 
 - `util/cosmopolitan/extension-worker.c`: a pure-C APE worker implementing a
   version-1 line protocol (`READY 1`, `REQ`, `RES`/`ERR`, `EXIT`, `BYE`).
-- `test/cosmopolitan_extension_call.m`: an M-file wrapper that starts the
-  worker with `popen2`, validates finite real scalar/array inputs, checks the response,
-  and reaps the child before returning.
+- `test/cosmopolitan_extension_call.m`: a process-per-call convenience wrapper
+  over the persistent session API.
+- `test/cosmopolitan_extension_session.m`: a persistent `open`/`call`/`close`
+  API that starts the worker with `popen2`, validates finite real scalar/array
+  inputs, checks responses, and reuses one worker across multiple request IDs.
 - `test/cosmopolitan_extension_rpc.m`: the end-to-end smoke test. It checks a
   scalar call, a 2-by-3 matrix round-trip, subnormal identity, malformed
   values, oversized frames, and worker shutdown.
 
-The current protocol is deliberately narrow and process-per-call. It transfers
-single/double scalar values and real arrays of up to eight elements as binary64
+The current protocol is deliberately narrow. It transfers single/double scalar
+values and real arrays of up to eight elements as binary64
 text frames, not pointers or Octave/MEX object layouts. The wrapper rejects
 integer classes to avoid silent rounding above 2^53, caps request/response
 frames at 254 bytes, checks for early child exit, and reaps the worker on both
 success and failure. The worker returns structured errors for malformed
 values and unknown operations and preserves finite subnormal inputs. Complex
-values, callbacks, persistent sessions, cancellation, and binary framing are
-deferred.
+values, callbacks, cancellation, and binary framing are deferred. The
+persistent-session API was added after the first three-host qualification and
+passed a local host-Octave `--no-init-path` integration test, including multiple
+request IDs over one stable worker PID. Its dedicated Cosmopolitan cross-host
+qualification is pending.
 
 Framing accepts LF and CRLF, strips only the single CR immediately preceding
 LF, and rejects embedded CR or NUL bytes. Array response fields are
@@ -146,6 +151,8 @@ with the same x86-64 worker and Octave core artifacts. The wrapper also
 validates the operation as a single uppercase ASCII token (maximum 31
 characters), preventing line-protocol injection while still allowing the
 worker to report unknown operations.
+The follow-up workflow run `50956595731` also passed the early-child-exit
+reaping check on Linux, Windows, and Intel macOS.
 
 This is a new portable extension API, **not** transparent `.oct` or MEX binary
 compatibility. The architecture recommendation is therefore:
