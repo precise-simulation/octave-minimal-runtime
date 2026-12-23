@@ -12,6 +12,12 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+"$FLANG" --target=wasm32-unknown-emscripten -O2 -S -emit-llvm \
+  "$root/test/flang_wasm_runtime_smoke.f90" -o "$tmp/smoke.ll"
+echo '=== Fortran runtime call signatures ==='
+grep -n -E -C 5 'FortranAioOutputInteger64|FortranAioInquireLogical' \
+  "$tmp/smoke.ll" || true
+
 "$FLANG" --target=wasm32-unknown-emscripten -O2 \
   -c "$root/test/flang_wasm_runtime_smoke.f90" -o "$tmp/smoke.o"
 emcc "$tmp/smoke.o" "$FLANG_WASM_RUNTIME" \
