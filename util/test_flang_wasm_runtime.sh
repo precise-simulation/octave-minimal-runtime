@@ -15,7 +15,7 @@ trap 'rm -rf "$tmp"' EXIT
 "$FLANG" --target=wasm32-unknown-emscripten -O2 -S -emit-llvm \
   "$root/test/flang_wasm_runtime_smoke.f90" -o "$tmp/smoke.ll"
 echo '=== Fortran runtime call signatures ==='
-grep -n -E -C 5 'FortranAioOutputInteger64|FortranAioInquireLogical' \
+grep -n -E -C 5 'FortranAioOutputInteger64|FortranAioInquireLogical|FortranAioInquireInteger64|FortranAioInquireCharacter|FortranAioSetRec|FortranAioSetPos|FortranASumInteger8|FortranASystemClockCount|FortranASize' \
   "$tmp/smoke.ll" || true
 
 "$FLANG" --target=wasm32-unknown-emscripten -O2 \
@@ -28,5 +28,9 @@ node "$tmp/smoke.js" | tee "$tmp/output.txt"
 grep -q 'sum= *15' "$tmp/output.txt"
 grep -q 'pointer= *7, *9' "$tmp/output.txt"
 grep -q 'integer8= *42' "$tmp/output.txt"
+grep -q 'sum8= *66' "$tmp/output.txt"
+grep -q 'size8= *3' "$tmp/output.txt"
+grep -q 'direct= *66' "$tmp/output.txt"
+grep -q 'stream= *66' "$tmp/output.txt"
 grep -q 'inquire= *F' "$tmp/output.txt"
 echo 'FLANG_WASM_RUNTIME_SMOKE=pass'

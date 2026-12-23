@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly LLVM_REPOSITORY="https://github.com/precsim/llvm-project.git"
-readonly LLVM_REVISION="2b9ed368ed699a99aed5277e84c323519f486308"
+readonly LLVM_REVISION="11bfdd7f05fbf92b5d10cdf35f37705ff1b382e4"
 readonly TARGET="wasm32-unknown-emscripten"
 readonly ROOT="${FLANG_BUILD_ROOT:-$PWD/.flang-wasm-build}"
 readonly PREFIX="${FLANG_PREFIX:-$ROOT/install}"
