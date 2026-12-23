@@ -21,6 +21,7 @@ grep -n -E -C 5 'FortranAioOutputInteger64|FortranAioInquireLogical' \
 "$FLANG" --target=wasm32-unknown-emscripten -O2 \
   -c "$root/test/flang_wasm_runtime_smoke.f90" -o "$tmp/smoke.o"
 emcc "$tmp/smoke.o" "$FLANG_WASM_RUNTIME" \
+  -Wl,--fatal-warnings \
   -sEXIT_RUNTIME=1 -sNODERAWFS=1 -O2 -o "$tmp/smoke.js"
 node "$tmp/smoke.js" | tee "$tmp/output.txt"
 
