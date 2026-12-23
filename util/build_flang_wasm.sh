@@ -3,8 +3,8 @@
 # Intended for CI runners with Emscripten, clang, cmake, ninja and git installed.
 set -euo pipefail
 
-readonly LLVM_REPOSITORY="https://github.com/r-wasm/llvm-project.git"
-readonly LLVM_REVISION="c2d615152b29ddd6efab74ed8be773078d3f9595"
+readonly LLVM_REPOSITORY="https://github.com/precsim/llvm-project.git"
+readonly LLVM_REVISION="2b9ed368ed699a99aed5277e84c323519f486308"
 readonly TARGET="wasm32-unknown-emscripten"
 readonly ROOT="${FLANG_BUILD_ROOT:-$PWD/.flang-wasm-build}"
 readonly PREFIX="${FLANG_PREFIX:-$ROOT/install}"
