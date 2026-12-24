@@ -1,0 +1,56 @@
+name: Probe Octave WASM toolchain
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/probe-wasm-toolchain.yml'
+      - 'profiles/wasm-core.json'
+      - 'test/validate_wasm_profile.py'
+      - 'test/wasm_dlopen_main.c'
+      - 'test/wasm_dlopen_side.c'
+      - 'test/wasm_dlopen_main.cpp'
+      - 'test/wasm_dlopen_side.cpp'
+      - 'util/test_emscripten_dlopen.sh'
+      - 'util/probe_octave_wasm_toolchain.sh'
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-probe-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  emscripten-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 5.0.7
+      - name: Verify Emscripten C/C++ toolchain
+        run: |
+          emcc --version
+          em++ --version
+          command -v emcmake
+          printf 'int main(void) { return 0; }\n' > "$RUNNER_TEMP/wasm-probe.c"
+          emcc -O2 "$RUNNER_TEMP/wasm-probe.c" -o "$RUNNER_TEMP/wasm-probe.js"
+          node "$RUNNER_TEMP/wasm-probe.js"
+      - name: Validate feature profile
+        run: python3 test/validate_wasm_profile.py
+      - name: Qualify Emscripten dynamic linking and dlopen
+        run: bash util/test_emscripten_dlopen.sh
+      - name: Report Fortran dependency gate
+        shell: bash
+        run: |
+          set +e
+          bash util/probe_octave_wasm_toolchain.sh
+          status=$?
+          if [[ "$status" -eq 3 ]]; then
+            echo "::notice::Emscripten is available; the patched Flang wasm32 compiler/runtime have not yet been provisioned."
+            exit 0
+          fi
+          exit "$status"

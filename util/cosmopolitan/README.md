@@ -6,6 +6,39 @@ toolchain bootstrap, dependency qualification ladder, and static Octave core.
 The scripts default to `COSMO_ARCH=x86_64`; Milestone 10 also qualifies
 `COSMO_ARCH=aarch64` on native Linux ARM runners.
 
+The follow-on investigation into portable user-supplied `.oct` and MEX modules
+is tracked in
+[`plans/in-progress/cosmopolitan-dynamic-modules.md`](../../plans/in-progress/cosmopolitan-dynamic-modules.md).
+The current APE intentionally rejects arbitrary dynamic modules; Cosmopolitan's
+host-native `cosmo_dlopen()` API is not assumed to provide ordinary Octave
+extension compatibility.
+
+`build_dlopen_probe.sh` isolates the host-loader symbol boundary on Linux
+x86-64. It builds one self-contained host DSO and another DSO that imports a
+symbol exported by the APE. With the pinned Cosmopolitan 5.0.0 toolchain, the
+self-contained DSO loads and executes; the importing DSO segfaults during
+`RTLD_NOW` loading, while `RTLD_LAZY` loads it but segfaults when the unresolved
+APE symbol is called. The probe runs in the dedicated
+`cosmopolitan-dlopen-investigation.yml` workflow. It does not enable Octave's
+dynamic loader or change the current static-DLD qualification.
+
+The same investigation includes a separate-process extension prototype:
+`extension-worker.c` is built as a portable APE and called through
+`cosmopolitan_extension_session.m` (`open`, `call`, `close`). The
+`cosmopolitan_extension_call.m` convenience wrapper opens a fresh session for
+one operation. The first API slice supports finite real single/double scalars
+and arrays of up to eight elements using binary64 text frames, with `ADD_ONE`,
+`IDENTITY`, and `ADD_ONE_ARRAY` operations. The wrapper rejects integer
+classes, bounds request/reply frames, and checks child exit/reaping; the
+persistent session remains usable after structured operation-level errors.
+It is an explicit RPC extension
+interface, not a binary `.oct`/MEX loader. The scalar
+and small-array version passed the same-worker cross-host qualification with
+the Octave core APE on Linux, Windows, and Intel macOS. The persistent-session
+version also passed the same three-host qualification in workflow run
+`50957242704`; structured worker-error recovery then passed on all three hosts
+in workflow run `50957573855`.
+
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream
 `cosmocc-5.0.0.zip` release asset is verified against SHA-256
