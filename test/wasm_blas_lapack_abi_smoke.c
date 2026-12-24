@@ -60,7 +60,13 @@ int main(void) {
   }
   puts("lapack-dpotrf-character-hidden-length=pass");
 
-  if (wasm_fortran_numerics() != 0) return 14;
+  {
+    int fortran_status = wasm_fortran_numerics();
+    if (fortran_status != 0) {
+      fprintf(stderr, "fortran-numerics-status=%d\\n", fortran_status);
+      return 14;
+    }
+  }
   puts("flang-fortran-to-fortran-numerics=pass");
   puts("WASM32_BLAS_LAPACK_ABI=pass");
   return 0;
