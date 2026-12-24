@@ -21,6 +21,8 @@ function result = wasm_runtime_smoke()
   spectrum = fft([1, 0, -1, 0]);
   assert(norm(real(ifft(spectrum)) - [1, 0, -1, 0]) < 1e-12);
 
+  numerical = wasm_blas_lapack_smoke();
+
   value = jsondecode(jsonencode(struct("ok", true, "n", 3)));
   assert(value.ok && value.n == 3);
 
@@ -33,7 +35,8 @@ function result = wasm_runtime_smoke()
   assert(isequal(loaded.payload.sparse, s));
 
   result = struct("octave_version", OCTAVE_VERSION, "dense", true, ...
-                  "sparse", true, "fft", true, "json", true, "mat_io", true);
+                  "sparse", true, "fft", true, "json", true, "mat_io", true, ...
+                  "blas_lapack", numerical);
 end
 
 function delete_if_present(path)

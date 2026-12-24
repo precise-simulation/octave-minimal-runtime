@@ -10,8 +10,8 @@ assert profile["target"] == "wasm32-unknown-emscripten"
 assert profile["status"] == "experimental-profile-only"
 assert {"interpreter", "dense-linear-algebra", "sparse-linear-algebra", "fft", "mat-v5-io"} <= set(profile["required_capabilities"])
 assert {"graphics", "java", "native-mex", "package-manager"} <= set(profile["deferred_capabilities"])
-assert profile["numerical_backend"]["blas"] == "unselected"
-assert profile["numerical_backend"]["lapack"] == "unselected"
+assert profile["numerical_backend"]["blas"] == "netlib-reference-3.12.1-pending-wasm32-abi-qualification"
+assert profile["numerical_backend"]["lapack"] == "netlib-reference-3.12.1-pending-wasm32-abi-qualification"
 assert {"blas", "lapack", "pcre2", "zlib", "suitesparse", "rapidjson"} <= set(profile["required_build_dependencies"])
 assert "hdf5" in profile["optional_build_dependencies"]
 print("WASM_PROFILE_CONTRACT=pass")

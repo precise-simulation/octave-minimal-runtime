@@ -30,13 +30,13 @@
     "preload_documentation": false
   },
   "numerical_backend": {
-    "blas": "unselected",
-    "lapack": "unselected",
+    "blas": "netlib-reference-3.12.1-pending-wasm32-abi-qualification",
+    "lapack": "netlib-reference-3.12.1-pending-wasm32-abi-qualification",
     "fft": "unselected",
-    "selection_gate": "must be validated for wasm32 before full Octave configure",
+    "selection_gate": "reference BLAS/LAPACK ABI qualification must pass before full Octave configure; OpenBLAS remains a separate performance candidate",
     "blas_candidate": "OpenBLAS WASM128_GENERIC (after Fortran ABI and symbol-surface validation)",
-    "blas_fallback": "Netlib reference BLAS",
-    "lapack_candidate": "Netlib LAPACK with qualified Flang or f2c",
+    "blas_fallback": "Netlib reference BLAS 3.12.1 (intended baseline; pending qualification)",
+    "lapack_candidate": "Netlib LAPACK 3.12.1 with patched Flang (pending qualification)",
     "simd_policy": "wasm-simd128; relaxed SIMD disabled for baseline browser compatibility"
   },
   "required_build_dependencies": [
