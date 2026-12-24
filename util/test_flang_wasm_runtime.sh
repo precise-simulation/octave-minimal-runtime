@@ -27,7 +27,7 @@ node "$tmp/smoke.js" | tee "$tmp/output.txt"
 
 grep -q 'sum= *15' "$tmp/output.txt"
 grep -q 'count8= *5' "$tmp/output.txt"
-grep -q 'pointer= *7, *9' "$tmp/output.txt"
+grep -q 'pointer= *7 *, *9' "$tmp/output.txt"
 grep -q 'temporary-stack=' "$tmp/output.txt"
 grep -q 'integer8= *42' "$tmp/output.txt"
 grep -q 'sum8= *66' "$tmp/output.txt"
