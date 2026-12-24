@@ -1,0 +1,101 @@
+name: Qualify wasm32 BLAS and LAPACK ABI
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/wasm32-blas-lapack.yml'
+      - 'profiles/wasm-core.json'
+      - 'util/wasm-deps.lock'
+      - 'util/build_flang_wasm.sh'
+      - 'util/build_wasm_reference_blas_lapack.sh'
+      - 'util/test_wasm_blas_lapack_abi.sh'
+      - 'test/wasm_blas_lapack_abi_smoke.c'
+      - 'test/wasm_blas_lapack_abi_smoke.f90'
+      - 'test/wasm_blas_lapack_smoke.m'
+      - 'test/validate_wasm_blas_lapack.py'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/wasm32-blas-lapack.yml'
+      - 'profiles/wasm-core.json'
+      - 'util/wasm-deps.lock'
+      - 'util/build_flang_wasm.sh'
+      - 'util/build_wasm_reference_blas_lapack.sh'
+      - 'util/test_wasm_blas_lapack_abi.sh'
+      - 'test/wasm_blas_lapack_abi_smoke.c'
+      - 'test/wasm_blas_lapack_abi_smoke.f90'
+      - 'test/wasm_blas_lapack_smoke.m'
+      - 'test/validate_wasm_blas_lapack.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm32-blas-lapack-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm32-blas-lapack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 5.0.7
+      - name: Install pinned Flang build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld cmake ninja-build git libxml2-dev zlib1g-dev python3
+      - name: Validate declared numerical ABI contract
+        run: python3 test/validate_wasm_blas_lapack.py
+      - name: Build patched wasm32 Flang and Fortran runtime
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+          FLANG_BUILD_ROOT: ${{ runner.temp }}/flang-build
+          FLANG_PREFIX: ${{ runner.temp }}/flang-install
+        run: bash util/build_flang_wasm.sh
+      - name: Re-run existing Flang runtime ABI smoke
+        env:
+          FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
+          FLANG_WASM_RUNTIME: ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
+          FLANG_PREFIX: ${{ runner.temp }}/flang-install
+        run: |
+          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
+          export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
+          bash util/test_flang_wasm_runtime.sh
+      - name: Build pinned reference BLAS and LAPACK for wasm32
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+          FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
+          FLANG_PREFIX: ${{ runner.temp }}/flang-install
+          WASM_NUMERICS_BUILD_ROOT: ${{ runner.temp }}/wasm-numerics-build
+          WASM_NUMERICS_PREFIX: ${{ runner.temp }}/wasm-numerics
+        run: |
+          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
+          export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
+          bash util/build_wasm_reference_blas_lapack.sh
+      - name: Execute 32-bit integer, CHARACTER hidden-length, BLAS and LAPACK probes
+        env:
+          FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
+          FLANG_WASM_RUNTIME: ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
+          FLANG_PREFIX: ${{ runner.temp }}/flang-install
+          WASM_NUMERICS_PREFIX: ${{ runner.temp }}/wasm-numerics
+        run: |
+          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
+          export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
+          bash util/test_wasm_blas_lapack_abi.sh
+      - name: Record Octave-level numerical acceptance fixture
+        run: |
+          echo 'Octave-level fixture: test/wasm_blas_lapack_smoke.m'
+          echo 'It exercises backslash, eig, chol, and matrix multiplication.'
+          echo 'Execution is deferred until the browser Octave interpreter is built.'
+      - name: Upload wasm32 reference numerical libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm32-reference-blas-lapack-3.12.1
+          path: ${{ runner.temp }}/wasm-numerics/lib/*.a
+          if-no-files-found: error
+          retention-days: 14

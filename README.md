@@ -519,8 +519,8 @@ included in its release artifacts.
 
 ## Experimental browser WebAssembly investigation
 
-The `feature/wasm-core` branch contains an experimental WASM feature profile,
-a pinned patched-Flang build script, and CI qualification workflows. It does
+The repository contains an experimental WASM feature profile, a pinned
+patched-Flang build script, and dedicated CI qualification workflows. It does
 **not** yet build or publish an Octave WASM runtime. The immediate gate is a
 wasm32-compatible Fortran compiler/runtime; upstream Flang WASM reports an
 unresolved INTEGER(8)/I/O ABI issue that is explicitly covered by our smoke
@@ -531,4 +531,7 @@ cannot be reused as-is.
 See [the WASM investigation plan](plans/in-progress/wasm-runtime.md),
 [the feature profile](profiles/wasm-core.json),
 [the pinned Flang build script](util/build_flang_wasm.sh), and the
-[Flang build workflow](.github/workflows/build-flang-wasm.yml).
+[Flang build workflow](.github/workflows/build-flang-wasm.yml). The dedicated
+[wasm32 BLAS/LAPACK qualification workflow](.github/workflows/wasm32-blas-lapack.yml)
+builds the pinned Netlib reference libraries and tests 32-bit integer and
+Fortran `CHARACTER` hidden-length calling conventions before Octave configure.
