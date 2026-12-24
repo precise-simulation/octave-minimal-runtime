@@ -23,6 +23,15 @@ printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum --check --status ||
   die "LAPACK ${VERSION} source archive SHA-256 mismatch"
 tar -xzf "$ARCHIVE" -C "$ROOT"
 
+# The reference build uses only the Fortran BLAS/LAPACK entry points.  LAPACK
+# still configures its optional C-interface header directories when CBLAS and
+# LAPACKE are disabled; their FortranCInterface_VERIFY link test misidentifies
+# the patched cross-target Flang symbol spelling.  The C/Fortran ABI is tested
+# directly by our wasm32 smoke executable, so skip only those unused checks.
+for cmake_file in CBLAS/include/CMakeLists.txt LAPACKE/include/CMakeLists.txt; do
+  sed -i '/FortranCInterface_VERIFY()/d' "$SOURCE/$cmake_file"
+done
+
 export EM_CACHE="${EM_CACHE:-$ROOT/emscripten-cache}"
 emcmake cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
