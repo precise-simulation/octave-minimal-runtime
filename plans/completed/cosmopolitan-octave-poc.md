@@ -237,12 +237,15 @@ Windows, Intel macOS, and Apple Silicon.
 | Gate | Linux x86-64 | Windows x86-64 | macOS x86-64 | Linux AArch64 | macOS AArch64 |
 | --- | --- | --- | --- | --- | --- |
 | Hello-world APE | required | required | observed | pass | pass |
-| Static Octave core | required | required | required | later | later |
-| Standalone runtime contract | required | required | required | later | later |
-| Numerical/optional dependency parity | required | required | required | later | later |
-| Persistent companion transport | required | required | required | later | later |
+| Static Octave core | required | required | required | pass | pass |
+| Standalone runtime contract | required | required | required | pass | pass |
+| Numerical/optional dependency parity | required | required | required | pass | pass |
+| Persistent companion transport | required | required | required | pass | later |
 | Native Tcl/Tk companion | required | not required for M9 closure | required | later | later |
-| Fat APE qualification | required | required | optional | required | required |
+| Fat APE qualification | required | required | optional | not separately gated | pass |
+
+The sparse Poisson probes are gated on the Linux, Windows, Intel macOS,
+Apple Silicon, and fat-APE replay jobs.
 
 ## Repository boundary and acceptance rules
 
@@ -262,10 +265,15 @@ Windows, Intel macOS, and Apple Silicon.
 
 Sparse performance under Cosmopolitan improved after enabling CHOLMOD: Linux
 benchmarks in workflow runs `50296854793` and `50307672517` measured symmetric
-Poisson solves faster than native Octave. The earlier recorded Windows viability
-samples remained roughly 2.3-2.8x slower than native Octave, so Windows sparse
-performance remains a tracked optimization risk rather than a functional
-blocker.
+Poisson solves faster than native Octave. A Windows confirmatory benchmark in
+workflow run `50729751881` of the exact CHOLMOD-enabled APE from run
+`50301938284` against the packaged native Windows Octave 11.3.0 runtime from run
+`49524550845` measured a symmetric Poisson median of `0.140 s` versus `0.138 s`
+native and an unsymmetric median of `0.856 s` versus `0.781 s` native over five
+samples. The earlier 2.3-2.8x Windows samples were the pre-CHOLMOD UMFPACK
+fallback for the symmetric solve; Windows sparse performance is now comparable
+to native Octave, with the ~10% unsymmetric difference consistent with OpenBLAS
+versus Intel MKL BLAS.
 
 The source adaptation is deliberately narrow and tied to the pinned Octave and
 third-party versions. Every scripted rewrite must assert the exact expected

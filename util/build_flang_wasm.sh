@@ -4,7 +4,7 @@
 set -euo pipefail
 
 readonly LLVM_REPOSITORY="https://github.com/precsim/llvm-project.git"
-readonly LLVM_REVISION="2b9ed368ed699a99aed5277e84c323519f486308"
+readonly LLVM_REVISION="72333ac4f7ddf7fff66772410e8863f08c7fe830"
 readonly TARGET="wasm32-unknown-emscripten"
 readonly ROOT="${FLANG_BUILD_ROOT:-$PWD/.flang-wasm-build}"
 readonly PREFIX="${FLANG_PREFIX:-$ROOT/install}"
@@ -43,7 +43,8 @@ cmake -G Ninja -S "$SOURCE/llvm" -B "$BUILD" \
   -DFLANG_ENABLE_FLANG_RT=OFF \
   -DCMAKE_C_COMPILER=clang \
   -DCMAKE_CXX_COMPILER=clang++ \
-  -DLLVM_USE_LINKER=lld
+  -DLLVM_USE_LINKER=lld \
+  -DCMAKE_CXX_FLAGS=-DFLANG_WASM32_ABI
 cmake --build "$BUILD" --target flang lld --parallel "$JOBS"
 
 export PATH="$BUILD/bin:$PATH"

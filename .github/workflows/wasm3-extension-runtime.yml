@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install native build prerequisites on Linux
         if: ${{ matrix.target == 'linux-x86_64' }}
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential curl ca-certificates
@@ -77,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install MinGW UCRT64 toolchain for native Windows worker
         uses: msys2/setup-msys2@v2
         with:
