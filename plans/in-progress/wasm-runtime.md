@@ -36,9 +36,11 @@ The native Linux builder requires GCC, G++, and GFortran and assembles a relocat
 - `util/probe_octave_wasm_toolchain.sh`: C/C++ and Flang/Fortran object ABI probe.
 - `util/build_flang_wasm.sh`: reproducible build of the pinned patched Flang and WASM runtime.
 - `util/wasm-deps.lock`: SHA-256-pinned candidate source archives for the minimal numerical/core dependency set; these are not yet certified as wasm32-compatible.
-- `.github/workflows/wasm32-blas-lapack.yml`: dedicated wasm32 reference BLAS/LAPACK build and ABI qualification lane.
+- `.github/workflows/wasm32-blas-lapack.yml`: dedicated wasm32 reference BLAS/LAPACK ABI and core-dependency build/smoke qualification lane.
 - `util/build_wasm_reference_blas_lapack.sh`: reproducible, SHA-256-verified Netlib BLAS/LAPACK 3.12.1 cross-build.
 - `util/test_wasm_blas_lapack_abi.sh` and `test/wasm_blas_lapack_abi_smoke.{c,f90}`: 32-bit integer, CHARACTER hidden-length, BLAS, and LAPACK ABI probes.
+- `util/build_wasm_core_deps.sh`: SHA-256-verified static wasm32 builds of PCRE2 10.49, zlib 1.3.2, SuiteSparse 7.14.1, and RapidJSON 1.1.0 against the reference numerical libraries.
+- `util/test_wasm_core_deps.sh` and `test/wasm_core_deps_smoke.cpp`: PCRE2 matching, zlib round-trip, RapidJSON parsing, AMD ordering, and UMFPACK solve smoke tests.
 - `test/wasm_blas_lapack_smoke.m`: Octave-level backslash/eig/chol/matrix-multiply acceptance fixture; it is wired into the runtime smoke but awaits an actual Octave WASM interpreter.
 - `util/test_flang_wasm_runtime.sh` and `test/flang_wasm_runtime_smoke.f90`: runtime ABI probes for descriptors and INTEGER(8)/I/O.
 - `test/wasm_runtime_smoke.m`: Octave-level numerical and persistence contract.

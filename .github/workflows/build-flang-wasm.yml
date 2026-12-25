@@ -2,6 +2,14 @@ name: Build patched Flang for WebAssembly
 
 on:
   workflow_dispatch:
+  push:
+    branches: [work/wasm-core-continuation]
+    paths:
+      - '.github/workflows/build-flang-wasm.yml'
+      - 'util/build_flang_wasm.sh'
+      - 'util/probe_octave_wasm_toolchain.sh'
+      - 'util/test_flang_wasm_runtime.sh'
+      - 'test/flang_wasm_runtime_smoke.f90'
   pull_request:
     types: [opened, synchronize, reopened]
 

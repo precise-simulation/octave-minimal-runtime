@@ -521,17 +521,19 @@ included in its release artifacts.
 
 The repository contains an experimental WASM feature profile, a pinned
 patched-Flang build script, and dedicated CI qualification workflows. It does
-**not** yet build or publish an Octave WASM runtime. The immediate gate is a
-wasm32-compatible Fortran compiler/runtime; upstream Flang WASM reports an
-unresolved INTEGER(8)/I/O ABI issue that is explicitly covered by our smoke
-tests. BLAS/LAPACK and PCRE2 must then be built for wasm32 with a consistent
-32-bit integer ABI. The native Linux build's GFortran and ELF assumptions
-cannot be reused as-is.
+**not** yet build or publish an Octave WASM runtime. The Flang compiler/runtime
+and its INTEGER(8), descriptor, and I/O ABI are covered by a dedicated smoke
+suite. A separate wasm32 lane now builds Netlib reference BLAS/LAPACK with
+32-bit integers and tests Fortran `CHARACTER` hidden lengths, then builds static
+PCRE2, zlib, SuiteSparse, and RapidJSON against that toolchain. These are
+qualification candidates until the hosted build and numerical smoke tests pass.
+The native Linux build's GFortran and ELF assumptions cannot be reused as-is.
 
 See [the WASM investigation plan](plans/in-progress/wasm-runtime.md),
 [the feature profile](profiles/wasm-core.json),
 [the pinned Flang build script](util/build_flang_wasm.sh), and the
 [Flang build workflow](.github/workflows/build-flang-wasm.yml). The dedicated
 [wasm32 BLAS/LAPACK qualification workflow](.github/workflows/wasm32-blas-lapack.yml)
-builds the pinned Netlib reference libraries and tests 32-bit integer and
-Fortran `CHARACTER` hidden-length calling conventions before Octave configure.
+builds the pinned Netlib reference libraries, tests 32-bit integer and Fortran
+`CHARACTER` hidden-length calling conventions, and compiles/smoke-tests the
+remaining required core dependencies before Octave configure.
