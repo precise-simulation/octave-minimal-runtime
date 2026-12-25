@@ -18,10 +18,14 @@ done
 command -v "$FLANG" >/dev/null 2>&1 || die "Flang compiler does not resolve: $FLANG"
 
 mkdir -p "$ROOT" "$PREFIX"
-curl --fail --location --retry 3 "$URL" --output "$ARCHIVE"
+if [[ ! -f "$ARCHIVE" ]]; then
+  curl --fail --location --retry 3 "$URL" --output "$ARCHIVE"
+fi
 printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum --check --status ||
   die "LAPACK ${VERSION} source archive SHA-256 mismatch"
-tar -xzf "$ARCHIVE" -C "$ROOT"
+if [[ ! -f "$SOURCE/CMakeLists.txt" ]]; then
+  tar -xzf "$ARCHIVE" -C "$ROOT"
+fi
 
 # LAPACK 3.12.1 unconditionally configures LAPACKE/include even when LAPACKE
 # and CBLAS are disabled. That optional header-generation directory runs
@@ -31,9 +35,11 @@ tar -xzf "$ARCHIVE" -C "$ROOT"
 # Skip only that optional header directory, leaving the Fortran numerical
 # library sources and their actual C/Fortran ABI qualification untouched.
 readonly TOP_CMAKE="$SOURCE/CMakeLists.txt"
-grep -Fqx 'add_subdirectory(LAPACKE/include)' "$TOP_CMAKE" ||
-  die "expected LAPACKE include subdirectory declaration not found in $TOP_CMAKE"
-sed -i '/^add_subdirectory(LAPACKE\/include)$/d' "$TOP_CMAKE"
+if grep -Fqx 'add_subdirectory(LAPACKE/include)' "$TOP_CMAKE"; then
+  sed -i '/^add_subdirectory(LAPACKE\/include)$/d' "$TOP_CMAKE"
+elif grep -Fq 'add_subdirectory(LAPACKE/include)' "$TOP_CMAKE"; then
+  die "unexpected LAPACKE include declaration in $TOP_CMAKE"
+fi
 
 export EM_CACHE="${EM_CACHE:-$ROOT/emscripten-cache}"
 emcmake cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
@@ -53,6 +59,10 @@ emcmake cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
   -DBUILD_TESTING=OFF \
   -DCBLAS=OFF \
   -DLAPACKE=OFF
+if [[ "${WASM_NUMERICS_CONFIGURE_ONLY:-0}" == 1 ]]; then
+  printf 'WASM_REFERENCE_LAPACK_CONFIGURE=pass\n'
+  exit 0
+fi
 cmake --build "$BUILD" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 cmake --install "$BUILD"
 

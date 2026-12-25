@@ -55,14 +55,63 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang lld cmake ninja-build git libxml2-dev zlib1g-dev python3
+      - name: Restore patched Flang toolchain cache
+        id: flang-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/flang-install/host/bin/flang
+            ${{ runner.temp }}/flang-install/host/lld
+            ${{ runner.temp }}/flang-install/host/include/flang
+            ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
+          key: wasm32-flang-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_flang_wasm.sh') }}
+      - name: Restore reference BLAS and LAPACK cache
+        id: numerics-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/wasm-numerics/lib/libblas.a
+            ${{ runner.temp }}/wasm-numerics/lib/liblapack.a
+          key: wasm32-netlib-3.12.1-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_reference_blas_lapack.sh', 'util/build_flang_wasm.sh') }}
+      - name: Restore Octave core dependency cache
+        id: core-deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/wasm-core-deps
+          key: wasm32-core-deps-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_core_deps.sh', 'util/wasm-deps.lock', 'util/build_flang_wasm.sh', 'util/build_wasm_reference_blas_lapack.sh') }}
       - name: Validate declared numerical ABI contract
         run: python3 test/validate_wasm_blas_lapack.py
       - name: Build patched wasm32 Flang and Fortran runtime
+        if: steps.flang-cache.outputs.cache-hit != 'true'
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
           FLANG_BUILD_ROOT: ${{ runner.temp }}/flang-build
           FLANG_PREFIX: ${{ runner.temp }}/flang-install
         run: bash util/build_flang_wasm.sh
+      - name: Rebind cached Flang tools to this Emscripten installation
+        env:
+          FLANG_PREFIX: ${{ runner.temp }}/flang-install
+        run: |
+          mkdir -p "$FLANG_PREFIX/host/llvm/bin"
+          if [[ -x "$FLANG_PREFIX/host/llvm/bin/lld" ]]; then
+            mv "$FLANG_PREFIX/host/llvm/bin/lld" "$FLANG_PREFIX/host/lld"
+          fi
+          rm -rf "$FLANG_PREFIX/host/llvm/bin"
+          mkdir -p "$FLANG_PREFIX/host/llvm/bin"
+          cp -as "$(em-config LLVM_ROOT)/." "$FLANG_PREFIX/host/llvm/bin/"
+          rm -f "$FLANG_PREFIX/host/llvm/bin/lld" "$FLANG_PREFIX/host/llvm/bin/wasm-ld"
+          install -m 755 "$FLANG_PREFIX/host/lld" "$FLANG_PREFIX/host/llvm/bin/lld"
+          ln -s lld "$FLANG_PREFIX/host/llvm/bin/wasm-ld"
+      - name: Save patched Flang toolchain cache
+        if: steps.flang-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/flang-install/host/bin/flang
+            ${{ runner.temp }}/flang-install/host/lld
+            ${{ runner.temp }}/flang-install/host/include/flang
+            ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
+          key: wasm32-flang-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_flang_wasm.sh') }}
       - name: Re-run existing Flang runtime ABI smoke
         env:
           FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
@@ -72,7 +121,21 @@ jobs:
           export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
           export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
           bash util/test_flang_wasm_runtime.sh
-      - name: Build pinned reference BLAS and LAPACK for wasm32
+      - name: Configure pinned reference BLAS and LAPACK for wasm32
+        if: steps.numerics-cache.outputs.cache-hit != 'true'
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+          FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
+          FLANG_PREFIX: ${{ runner.temp }}/flang-install
+          WASM_NUMERICS_BUILD_ROOT: ${{ runner.temp }}/wasm-numerics-build
+          WASM_NUMERICS_PREFIX: ${{ runner.temp }}/wasm-numerics
+          WASM_NUMERICS_CONFIGURE_ONLY: '1'
+        run: |
+          export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
+          export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
+          bash util/build_wasm_reference_blas_lapack.sh
+      - name: Compile and install pinned reference BLAS and LAPACK for wasm32
+        if: steps.numerics-cache.outputs.cache-hit != 'true'
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
           FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
@@ -83,6 +146,14 @@ jobs:
           export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
           export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
           bash util/build_wasm_reference_blas_lapack.sh
+      - name: Save reference BLAS and LAPACK cache
+        if: steps.numerics-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/wasm-numerics/lib/libblas.a
+            ${{ runner.temp }}/wasm-numerics/lib/liblapack.a
+          key: wasm32-netlib-3.12.1-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_reference_blas_lapack.sh', 'util/build_flang_wasm.sh') }}
       - name: Execute 32-bit integer, CHARACTER hidden-length, BLAS and LAPACK probes
         env:
           FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
@@ -94,6 +165,7 @@ jobs:
           export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
           bash util/test_wasm_blas_lapack_abi.sh
       - name: Build PCRE2, zlib, SuiteSparse and RapidJSON for wasm32
+        if: steps.core-deps-cache.outputs.cache-hit != 'true'
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
           FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
@@ -105,6 +177,12 @@ jobs:
           export EM_LLVM_ROOT="$FLANG_PREFIX/host/llvm/bin"
           export PATH="$FLANG_PREFIX/host/bin:$FLANG_PREFIX/host/llvm/bin:$PATH"
           bash util/build_wasm_core_deps.sh
+      - name: Save Octave core dependency cache
+        if: steps.core-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/wasm-core-deps
+          key: wasm32-core-deps-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_core_deps.sh', 'util/wasm-deps.lock', 'util/build_flang_wasm.sh', 'util/build_wasm_reference_blas_lapack.sh') }}
       - name: Execute PCRE2, zlib, SuiteSparse and RapidJSON smoke tests
         env:
           FLANG_PREFIX: ${{ runner.temp }}/flang-install

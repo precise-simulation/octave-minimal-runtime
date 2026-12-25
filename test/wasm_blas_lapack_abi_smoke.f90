@@ -7,9 +7,10 @@ integer(c_int) function wasm_fortran_numerics() bind(C, name="wasm_fortran_numer
   real(c_double) :: a(2,2), x(2), y(2), b(2,2), rhs(2,1)
   real(c_double) :: eig_a(2,2), eigenvalues(2), work(32)
 
-  status = 1_c_int
+  status = 101_c_int
   if (storage_size(n) /= 32 .or. storage_size(0_c_int) /= 32 .or. &
       storage_size(0_c_size_t) /= 32) return
+  status = 102_c_int
   n = 2
   nrhs = 1
   lda = 2
@@ -23,6 +24,7 @@ integer(c_int) function wasm_fortran_numerics() bind(C, name="wasm_fortran_numer
   call dgemv('N', n, n, 1.0_c_double, a, lda, x, inc, &
              0.0_c_double, y, inc)
   if (maxval(abs(y - [3.0_c_double, 7.0_c_double])) > 1.0e-12_c_double) return
+  status = 103_c_int
 
   ! LAPACK DGESV: solve [3 1; 1 2] * x = [9; 8], x = [2; 3].
   b(:,1) = [3.0_c_double, 1.0_c_double]
@@ -31,6 +33,7 @@ integer(c_int) function wasm_fortran_numerics() bind(C, name="wasm_fortran_numer
   call dgesv(n, nrhs, b, lda, pivots, rhs, lda, info)
   if (info /= 0 .or. &
       maxval(abs(rhs(:,1) - [2.0_c_double, 3.0_c_double])) > 1.0e-12_c_double) return
+  status = 104_c_int
 
   ! LAPACK DSYEV exercises two CHARACTER arguments and their hidden lengths.
   eig_a(:,1) = [2.0_c_double, 1.0_c_double]
