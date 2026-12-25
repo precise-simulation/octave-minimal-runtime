@@ -23,6 +23,18 @@ printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum --check --status ||
   die "LAPACK ${VERSION} source archive SHA-256 mismatch"
 tar -xzf "$ARCHIVE" -C "$ROOT"
 
+# LAPACK 3.12.1 unconditionally configures LAPACKE/include even when LAPACKE
+# and CBLAS are disabled. That optional header-generation directory runs
+# CMake's FortranCInterface_VERIFY(), which attempts a native-style C/Fortran
+# executable link and fails for the Emscripten wasm32 target. Octave links the
+# Fortran BLAS/LAPACK ABI directly; it does not consume LAPACKE headers here.
+# Skip only that optional header directory, leaving the Fortran numerical
+# library sources and their actual C/Fortran ABI qualification untouched.
+readonly TOP_CMAKE="$SOURCE/CMakeLists.txt"
+grep -Fqx 'add_subdirectory(LAPACKE/include)' "$TOP_CMAKE" ||
+  die "expected LAPACKE include subdirectory declaration not found in $TOP_CMAKE"
+sed -i '/^add_subdirectory(LAPACKE\/include)$/d' "$TOP_CMAKE"
+
 export EM_CACHE="${EM_CACHE:-$ROOT/emscripten-cache}"
 emcmake cmake -S "$SOURCE" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
