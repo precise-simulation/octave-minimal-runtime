@@ -29,6 +29,13 @@ else
   [[ "$actual" == "$LLVM_REVISION" ]] || die "existing LLVM checkout at $actual; expected $LLVM_REVISION"
 fi
 
+readonly ABI_PATCH="$PWD/util/patches/0001-wasm32-iso-c-binding-abi.patch"
+if ! grep -q 'c_size_t = c_int32_t' "$SOURCE/flang-rt/lib/runtime/iso_c_binding.f90" || \
+   ! grep -q 'c_unsigned_long = c_uint32_t' "$SOURCE/flang-rt/lib/runtime/iso_c_binding.f90"; then
+  git -C "$SOURCE" apply --check --ignore-whitespace "$ABI_PATCH" || die "wasm32 ISO_C_BINDING patch does not apply"
+  git -C "$SOURCE" apply --ignore-whitespace "$ABI_PATCH"
+fi
+
 export CMAKE_BUILD_PARALLEL_LEVEL="$JOBS"
 export EM_LLVM_ROOT="$(em-config LLVM_ROOT)"
 export PATH="$PREFIX/host/bin:$PREFIX/host/llvm/bin:$PATH"

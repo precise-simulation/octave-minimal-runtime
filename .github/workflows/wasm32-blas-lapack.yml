@@ -8,6 +8,7 @@ on:
       - 'profiles/wasm-core.json'
       - 'util/wasm-deps.lock'
       - 'util/build_flang_wasm.sh'
+      - 'util/patches/**'
       - 'util/build_wasm_reference_blas_lapack.sh'
       - 'util/build_wasm_core_deps.sh'
       - 'util/test_wasm_blas_lapack_abi.sh'
@@ -24,6 +25,7 @@ on:
       - 'profiles/wasm-core.json'
       - 'util/wasm-deps.lock'
       - 'util/build_flang_wasm.sh'
+      - 'util/patches/**'
       - 'util/build_wasm_reference_blas_lapack.sh'
       - 'util/build_wasm_core_deps.sh'
       - 'util/test_wasm_blas_lapack_abi.sh'
@@ -64,7 +66,7 @@ jobs:
             ${{ runner.temp }}/flang-install/host/lld
             ${{ runner.temp }}/flang-install/host/include/flang
             ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
-          key: wasm32-flang-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_flang_wasm.sh') }}
+          key: wasm32-flang-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_flang_wasm.sh', 'util/patches/0001-wasm32-iso-c-binding-abi.patch') }}
       - name: Restore reference BLAS and LAPACK cache
         id: numerics-cache
         uses: actions/cache/restore@v4
@@ -72,13 +74,13 @@ jobs:
           path: |
             ${{ runner.temp }}/wasm-numerics/lib/libblas.a
             ${{ runner.temp }}/wasm-numerics/lib/liblapack.a
-          key: wasm32-netlib-3.12.1-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_reference_blas_lapack.sh', 'util/build_flang_wasm.sh') }}
+          key: wasm32-netlib-3.12.1-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_reference_blas_lapack.sh', 'util/build_flang_wasm.sh', 'util/patches/0001-wasm32-iso-c-binding-abi.patch') }}
       - name: Restore Octave core dependency cache
         id: core-deps-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/wasm-core-deps
-          key: wasm32-core-deps-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_core_deps.sh', 'util/wasm-deps.lock', 'util/build_flang_wasm.sh', 'util/build_wasm_reference_blas_lapack.sh') }}
+          key: wasm32-core-deps-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_core_deps.sh', 'util/wasm-deps.lock', 'util/build_flang_wasm.sh', 'util/build_wasm_reference_blas_lapack.sh', 'util/patches/0001-wasm32-iso-c-binding-abi.patch') }}
       - name: Validate declared numerical ABI contract
         run: python3 test/validate_wasm_blas_lapack.py
       - name: Build patched wasm32 Flang and Fortran runtime
@@ -111,7 +113,7 @@ jobs:
             ${{ runner.temp }}/flang-install/host/lld
             ${{ runner.temp }}/flang-install/host/include/flang
             ${{ runner.temp }}/flang-install/wasm/lib/libFortranRuntime.a
-          key: wasm32-flang-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_flang_wasm.sh') }}
+          key: wasm32-flang-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_flang_wasm.sh', 'util/patches/0001-wasm32-iso-c-binding-abi.patch') }}
       - name: Re-run existing Flang runtime ABI smoke
         env:
           FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
@@ -153,7 +155,7 @@ jobs:
           path: |
             ${{ runner.temp }}/wasm-numerics/lib/libblas.a
             ${{ runner.temp }}/wasm-numerics/lib/liblapack.a
-          key: wasm32-netlib-3.12.1-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_reference_blas_lapack.sh', 'util/build_flang_wasm.sh') }}
+          key: wasm32-netlib-3.12.1-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_reference_blas_lapack.sh', 'util/build_flang_wasm.sh', 'util/patches/0001-wasm32-iso-c-binding-abi.patch') }}
       - name: Execute 32-bit integer, CHARACTER hidden-length, BLAS and LAPACK probes
         env:
           FLANG: ${{ runner.temp }}/flang-install/host/bin/flang
@@ -182,7 +184,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/wasm-core-deps
-          key: wasm32-core-deps-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_core_deps.sh', 'util/wasm-deps.lock', 'util/build_flang_wasm.sh', 'util/build_wasm_reference_blas_lapack.sh') }}
+          key: wasm32-core-deps-${{ runner.os }}-emsdk-5.0.7-${{ hashFiles('util/build_wasm_core_deps.sh', 'util/wasm-deps.lock', 'util/build_flang_wasm.sh', 'util/build_wasm_reference_blas_lapack.sh', 'util/patches/0001-wasm32-iso-c-binding-abi.patch') }}
       - name: Execute PCRE2, zlib, SuiteSparse and RapidJSON smoke tests
         env:
           FLANG_PREFIX: ${{ runner.temp }}/flang-install

@@ -6,6 +6,11 @@
 _Static_assert(sizeof(int32_t) == 4, "wasm32 BLAS integers must be 32-bit");
 _Static_assert(sizeof(size_t) == 4, "Flang CHARACTER hidden lengths must be 32-bit");
 _Static_assert(sizeof(void *) == 4, "qualification target must use wasm32 pointers");
+_Static_assert(sizeof(long) == 4, "Emscripten long must be 32-bit");
+_Static_assert(sizeof(unsigned long) == 4, "Emscripten unsigned long must be 32-bit");
+_Static_assert(sizeof(intptr_t) == 4, "Emscripten intptr_t must be 32-bit");
+_Static_assert(sizeof(ptrdiff_t) == 4, "Emscripten ptrdiff_t must be 32-bit");
+_Static_assert(sizeof(uintmax_t) == 8, "Emscripten uintmax_t must be 64-bit");
 
 extern int wasm_fortran_numerics(void);
 
