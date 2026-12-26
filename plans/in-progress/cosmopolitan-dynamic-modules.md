@@ -163,7 +163,7 @@ its square, rejects wrong shapes with `BAD_MATRIX_SHAPE`, and rejects
 non-finite results with `RESULT_OUT_OF_RANGE`. The cross-host test runs this
 operation through both the fresh-session and persistent-session paths. The
 same x86-64 worker artifact is replayed on Linux, Windows, and Intel macOS;
-workflow run `TBD_NEW_RUN` records the qualification for this slice.
+workflow run `51897074516` records the qualification for this slice.
 
 Framing accepts LF and CRLF, strips only the single CR immediately preceding
 LF, and rejects embedded CR or NUL bytes. Array response fields are
@@ -270,12 +270,12 @@ and [Octave API version header](https://docs.octave.org/doxygen/11/df/dfc/versio
    host-native integrations; defer the cosmoext-style pre-resolved loader
    until symbol-table packaging and loader work are separately funded.
    Arbitrary in-process `.oct`/MEX loading stays disabled.
-6. **Prototype and qualification:** in progress. The same x86-64 worker APE
-   has passed scalar, small-array, strict-framing, early-exit, and
-   persistent-session error-recovery checks on Linux, Windows, and Intel macOS.
-   The nontrivial `MATRIX_SQUARE_2X2` slice is qualified in workflow run
-   `TBD_NEW_RUN`; unload/exit and repeated-session behavior remain covered by
-   the same test.
+6. **Prototype and qualification:** complete for the portable worker slice.
+   The same x86-64 worker APE has passed scalar, small-array, strict-framing,
+   early-exit, and persistent-session error-recovery checks on Linux, Windows,
+   and Intel macOS. The nontrivial `MATRIX_SQUARE_2X2` slice is qualified in
+   workflow run `51897074516`; unload/exit and repeated-session behavior remain
+   covered by the same test.
 
 ## Non-goals and safety rails
 

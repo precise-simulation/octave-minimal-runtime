@@ -38,7 +38,8 @@ interface, not a binary `.oct`/MEX loader. The scalar
 and small-array version passed the same-worker cross-host qualification with
 the Octave core APE on Linux, Windows, and Intel macOS. The persistent-session
 version also passed the same three-host qualification in workflow run
-`50957242704`.
+`50957242704`, and the error-recovery plus nontrivial matrix-square slice
+passed in run `51897074516`.
 
 The toolchain is pinned to Cosmopolitan `5.0.0`, tag commit
 `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13`. The corresponding upstream
