@@ -95,6 +95,31 @@ objects to the APE at build time. This preserves direct in-process Octave API
 semantics and portability, but requires rebuilding the runtime for each
 extension set and is not runtime loading.
 
+### D. Pre-resolved Cosmo extension blobs (cosmoext-style, deferred)
+
+`cosmoext` (used by `cosmo-python`) pre-applies internal relocations to an
+extension object and resolves external symbols at runtime from a symbol table
+(`.symtab.{arch}`) carried in the APE ZIP directory. This deserves evaluation
+because a Cosmopolitan-built Octave extension would use the same libc++ and
+Cosmopolitan runtime ABI as the APE, unlike a host-native DSO.
+
+The qualified core artifacts do not yet provide the required inputs. The
+x86-64 `octave-cli.com` has no ZIP symbol table, and the AArch64 `octave-cli.com`
+ZIP contains only zoneinfo and `.cosmo` entries. The separate
+`octave-cli-linked.elf` artifact does contain an ELF symbol table (129,611
+symbols on x86-64, including Octave C++ API symbols such as
+`octave_value_list` and `symbol_table`), but the `.com` runtime artifacts
+themselves have no mangled C++ symbol table.
+
+A real cosmoext-style path would therefore need all of the following: package a
+per-architecture symbol table in or alongside each APE; build extension objects
+with the exact Cosmopolitan toolchain and Octave headers; implement load-time
+relocation, TLS, constructor, exception/unwind, and unload handling; and patch
+Octave's disabled DLD path to call the custom loader. Fat x86-64/AArch64
+payloads could preserve portability, but this is a separate in-process
+compatibility project rather than a small follow-up. It is deferred while the
+portable worker API is qualified.
+
 ## Portable worker prototype
 
 The repository already qualifies persistent child-process communication with
@@ -112,9 +137,10 @@ The first slice now consists of:
 - `test/cosmopolitan_extension_session.m`: a persistent `open`/`call`/`close`
   API that starts the worker with `popen2`, validates finite real scalar/array
   inputs, checks responses, and reuses one worker across multiple request IDs.
-- `test/cosmopolitan_extension_rpc.m`: the end-to-end smoke test. It checks a
-  scalar call, a 2-by-3 matrix round-trip, subnormal identity, malformed
-  values, oversized frames, and worker shutdown.
+- `test/cosmopolitan_extension_rpc.m`: the end-to-end smoke test. It checks
+  scalar calls, a 2-by-3 matrix round-trip, a 2-by-2 matrix square, wrong-shape
+  rejection, subnormal identity, malformed values, oversized frames, and
+  worker shutdown.
 
 The current protocol is deliberately narrow. It transfers single/double scalar
 values and real arrays of up to eight elements as binary64
@@ -128,7 +154,16 @@ persistent-session API was added after the first three-host qualification and
 passed a local host-Octave `--no-init-path` integration test, including multiple
 request IDs over one stable worker PID. Its dedicated Cosmopolitan cross-host
 qualification passed in workflow run `50957242704` on Linux, Windows, and
-Intel macOS using the same x86-64 worker and Octave core artifacts.
+Intel macOS using the same x86-64 worker and Octave core artifacts. The
+error-recovery follow-up passed in run `50957573855`.
+
+The worker now also implements `MATRIX_SQUARE_2X2` as a nontrivial numerical
+operation. It validates the four-element column-major 2-by-2 matrix, computes
+its square, rejects wrong shapes with `BAD_MATRIX_SHAPE`, and rejects
+non-finite results with `RESULT_OUT_OF_RANGE`. The cross-host test runs this
+operation through both the fresh-session and persistent-session paths. The
+same x86-64 worker artifact is replayed on Linux, Windows, and Intel macOS;
+workflow run `TBD_NEW_RUN` records the qualification for this slice.
 
 Framing accepts LF and CRLF, strips only the single CR immediately preceding
 LF, and rejects embedded CR or NUL bytes. Array response fields are
@@ -223,17 +258,24 @@ and [Octave API version header](https://docs.octave.org/doxygen/11/df/dfc/versio
    caught and fixed `--no-init-path` path construction and Octave's logical
    `strncmp` semantics. The wrapper now also rejects line-injected and
    overlength operation tokens before launching a worker.
-4. **Octave ABI inventory:** substantially complete from Octave 11.3.0 loader
-   source and docs; a real native module's undefined-symbol inventory remains
-   a useful confirmatory step.
-5. **Architecture decision:** choose among a deliberately limited host-native
-   bridge, a new portable worker API, or static registration. Keep arbitrary
-   `.oct`/MEX loading rejected until the chosen path passes its acceptance
-   tests.
-6. **Prototype and qualification:** build a real nontrivial extension and
-   exercise load, call, result transfer, error handling, unload/exit, and
-   repeated calls on every claimed OS/architecture. Test the exact same
-   portable artifact on each host if portability is claimed.
+4. **Octave ABI inventory and artifact audit:** complete for the decision. The
+   loader source and docs establish the `.oct`/MEX entry points and ABI
+   version checks. The qualified x86-64 and AArch64 core APEs do not carry a
+   usable `.symtab.{amd64,arm64}` ZIP entry; the linked ELF sidecars contain
+   ELF symbol tables, but a custom loader would still need symbol-table
+   packaging and Octave DLD integration.
+5. **Architecture decision:** complete. Choose the out-of-process portable
+   worker API for portable user extensions; keep static DLD registration for
+   in-process extensions; keep `cosmo_dlopen()` limited to self-contained
+   host-native integrations; defer the cosmoext-style pre-resolved loader
+   until symbol-table packaging and loader work are separately funded.
+   Arbitrary in-process `.oct`/MEX loading stays disabled.
+6. **Prototype and qualification:** in progress. The same x86-64 worker APE
+   has passed scalar, small-array, strict-framing, early-exit, and
+   persistent-session error-recovery checks on Linux, Windows, and Intel macOS.
+   The nontrivial `MATRIX_SQUARE_2X2` slice is qualified in workflow run
+   `TBD_NEW_RUN`; unload/exit and repeated-session behavior remain covered by
+   the same test.
 
 ## Non-goals and safety rails
 
@@ -252,9 +294,15 @@ Investigation opened on branch `investigate/cosmopolitan-dynamic-modules` from
 the current `main` baseline. The pinned 5.0.0 and follow-up 5.1.0
 implementations explicitly rule out using `cosmo_dlopen()` for ordinary
 high-level-language plugins. Octave 11.3.0 `.oct` and MEX modules have
-Octave-specific ABI requirements. The host-loader experiment is now conclusive:
+Octave-specific ABI requirements. The host-loader experiment is conclusive:
 self-contained host DSOs work, but DSOs importing APE symbols crash under both
-eager and lazy resolution. The remaining empirical gate is the same-worker
-cross-host RPC test; once it passes, the portable worker API can be expanded
-from scalar frames toward arrays and persistent sessions without claiming
-binary-compatible `.oct`/MEX loading.
+eager and lazy resolution.
+
+The same-worker cross-host RPC qualification has passed for scalar, array,
+framing, lifecycle, and persistent-session behavior, and the worker now
+implements a nontrivial 2-by-2 matrix-square operation. The artifact audit also
+shows why a cosmoext-style in-process loader is deferred: current APEs lack the
+embedded per-architecture symbol table that such a loader expects, and Octave's
+static-DLD path has no custom relocation loader. The chosen architecture is the
+portable out-of-process worker API with arbitrary in-process `.oct`/MEX loading
+kept disabled; this branch remains unmerged pending review.

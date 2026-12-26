@@ -26,9 +26,12 @@ The same investigation includes a separate-process extension prototype:
 `extension-worker.c` is built as a portable APE and called through
 `cosmopolitan_extension_session.m` (`open`, `call`, `close`). The
 `cosmopolitan_extension_call.m` convenience wrapper opens a fresh session for
-one operation. The first API slice supports finite real single/double scalars
-and arrays of up to eight elements using binary64 text frames, with `ADD_ONE`,
-`IDENTITY`, and `ADD_ONE_ARRAY` operations. The wrapper rejects integer
+one operation. The API slice supports finite real single/double scalars and
+arrays of up to eight elements using binary64 text frames, with `ADD_ONE`,
+`IDENTITY`, `ADD_ONE_ARRAY`, and `MATRIX_SQUARE_2X2` operations. The last
+operation is a real numerical extension: it validates a four-element
+column-major 2-by-2 matrix, computes its square, and rejects wrong shapes and
+non-finite results. The wrapper rejects integer
 classes, bounds request/reply frames, checks child exit/reaping, and preserves
 a session after structured worker errors. It is an explicit RPC extension
 interface, not a binary `.oct`/MEX loader. The scalar

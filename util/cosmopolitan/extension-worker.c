@@ -119,6 +119,40 @@ parse_double_token (const char *token, double *value)
   return 0;
 }
 
+static int
+parse_real_array (char **cursor, double *values, long *count,
+                  const char **error_code)
+{
+  char *token = next_token (cursor);
+  if (! token || parse_long_token (token, count) || *count < 1)
+    {
+      *error_code = "BAD_ARRAY_LENGTH";
+      return -1;
+    }
+  if (*count > MAX_ARRAY_ELEMENTS)
+    {
+      *error_code = "ARRAY_TOO_LARGE";
+      return -1;
+    }
+
+  int valid = 1;
+  for (long i = 0; i < *count; ++i)
+    {
+      token = next_token (cursor);
+      if (! token || parse_double_token (token, &values[i]))
+        {
+          valid = 0;
+          break;
+        }
+    }
+  if (! valid || next_token (cursor))
+    {
+      *error_code = "BAD_ARRAY_FRAME";
+      return -1;
+    }
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -250,52 +284,55 @@ main (int argc, char **argv)
           continue;
         }
 
-      if (! strcmp (operation, "ADD_ONE_ARRAY"))
+      if (! strcmp (operation, "ADD_ONE_ARRAY")
+          || ! strcmp (operation, "MATRIX_SQUARE_2X2"))
         {
-          token = next_token (&cursor);
           long count = 0;
-          if (! token || parse_long_token (token, &count) || count < 1)
-            {
-              reply_error (request_id, "BAD_ARRAY_LENGTH");
-              continue;
-            }
-          if (count > MAX_ARRAY_ELEMENTS)
-            {
-              reply_error (request_id, "ARRAY_TOO_LARGE");
-              continue;
-            }
-
           double values[MAX_ARRAY_ELEMENTS];
-          int valid = 1;
-          for (long i = 0; i < count; ++i)
+          const char *error_code = NULL;
+          if (parse_real_array (&cursor, values, &count, &error_code))
             {
-              token = next_token (&cursor);
-              if (! token || parse_double_token (token, &values[i]))
-                {
-                  valid = 0;
-                  break;
-                }
-            }
-          if (! valid || next_token (&cursor))
-            {
-              reply_error (request_id, "BAD_ARRAY_FRAME");
+              reply_error (request_id, error_code);
               continue;
             }
 
-          for (long i = 0; i < count; ++i)
+          int valid = 1;
+          if (! strcmp (operation, "ADD_ONE_ARRAY"))
             {
-              values[i] += 1.0;
-              if (! isfinite (values[i]))
-                {
-                  valid = 0;
-                  break;
-                }
+              for (long i = 0; i < count; ++i)
+                values[i] += 1.0;
             }
+          else
+            {
+              if (count != 4)
+                {
+                  reply_error (request_id, "BAD_MATRIX_SHAPE");
+                  continue;
+                }
+
+              /* Octave sends column-major values [a, c, b, d] for [a, b; c, d]. */
+              double a = values[0];
+              double c = values[1];
+              double b = values[2];
+              double d = values[3];
+              values[0] = a * a + b * c;
+              values[1] = c * a + d * c;
+              values[2] = a * b + b * d;
+              values[3] = c * b + d * d;
+            }
+
+          for (long i = 0; i < count; ++i)
+            if (! isfinite (values[i]))
+              {
+                valid = 0;
+                break;
+              }
           if (! valid)
             {
               reply_error (request_id, "RESULT_OUT_OF_RANGE");
               continue;
             }
+
           printf ("RES %d %ld", request_id, count);
           for (long i = 0; i < count; ++i)
             printf (" %.17g", values[i]);

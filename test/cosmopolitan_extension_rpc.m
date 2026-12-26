@@ -25,6 +25,29 @@ function cosmopolitan_extension_rpc ()
            "worker did not preserve matrix shape and element order");
   endif
 
+  square_matrix = [1, 2; 3, 4];
+  expected_square = square_matrix * square_matrix;
+  result = cosmopolitan_extension_call (worker, square_matrix, ...
+                                        "MATRIX_SQUARE_2X2");
+  if (any (size (result) != size (square_matrix))
+      || ! all (result(:) == expected_square(:)))
+    error ("cosmopolitan_extension_rpc:matrix_square", ...
+           "worker computed an incorrect 2-by-2 matrix square");
+  endif
+
+  rejected_matrix_shape = false;
+  try
+    cosmopolitan_extension_call (worker, [1; 2; 3], "MATRIX_SQUARE_2X2");
+  catch err
+    rejected_matrix_shape = strcmp (err.identifier, ...
+                                    "cosmopolitan_extension_call:worker_error") ...
+                            && ! isempty (strfind (err.message, "BAD_MATRIX_SHAPE"));
+  end_try_catch
+  if (! rejected_matrix_shape)
+    error ("cosmopolitan_extension_rpc:matrix_shape", ...
+           "worker accepted a 2-by-2 matrix operation with three elements");
+  endif
+
   subnormal = realmin * eps;
   result = cosmopolitan_extension_call (worker, subnormal, "IDENTITY");
   if (result != subnormal)
@@ -177,6 +200,8 @@ function cosmopolitan_extension_rpc ()
     pid_before = cosmopolitan_extension_session ("pid");
     session_scalar = cosmopolitan_extension_session ("call", 41, "ADD_ONE");
     session_matrix = cosmopolitan_extension_session ("call", matrix, "ADD_ONE_ARRAY");
+    session_square = cosmopolitan_extension_session ("call", square_matrix, ...
+                                                     "MATRIX_SQUARE_2X2");
     session_subnormal = cosmopolitan_extension_session ("call", subnormal, "IDENTITY");
     session_worker_error = false;
     try
@@ -194,6 +219,8 @@ function cosmopolitan_extension_rpc ()
     if (session_scalar != 42
         || any (size (session_matrix) != size (matrix))
         || ! all (session_matrix(:) == matrix(:) + 1)
+        || any (size (session_square) != size (square_matrix))
+        || ! all (session_square(:) == expected_square(:))
         || session_subnormal != subnormal || ! session_worker_error
         || session_recovery != 42)
       error ("cosmopolitan_extension_rpc:session", ...

@@ -201,7 +201,9 @@ endfunction
 function is_array_operation = l_validate_call (value, operation)
   l_validate_token (operation, "cosmopolitan_extension_call:operation");
 
-  is_array_operation = (strcmp (operation, "ADD_ONE_ARRAY") || strcmp (operation, "TEST_BAD_ARRAY_RESPONSE"));
+  is_array_operation = (strcmp (operation, "ADD_ONE_ARRAY") ...
+                        || strcmp (operation, "MATRIX_SQUARE_2X2") ...
+                        || strcmp (operation, "TEST_BAD_ARRAY_RESPONSE"));
   if (! (isa (value, "double") || isa (value, "single"))
       || ! isreal (value) || isempty (value) || ! all (isfinite (value(:))))
     error ("cosmopolitan_extension_call:value", ...
@@ -209,7 +211,7 @@ function is_array_operation = l_validate_call (value, operation)
   endif
   if (is_array_operation && numel (value) > 8)
     error ("cosmopolitan_extension_call:array_size", ...
-           "the first array RPC supports at most eight elements");
+           "array RPC operations support at most eight elements");
   elseif (! is_array_operation && ! isscalar (value))
     error ("cosmopolitan_extension_call:value", ...
            "this RPC operation requires a scalar input");
