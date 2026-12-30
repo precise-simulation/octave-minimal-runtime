@@ -67,8 +67,14 @@ supplying both `compiler_compare_baseline_run_id` and
 `compiler_compare_experiment_run_id` benchmarks the extracted artifacts;
 median interpreter-loop time regressed 35.3%, above the 25% acceptance budget,
 while startup (+6.9%), array (+7.1%), and string (+12.2%) stayed within budget.
-`min-size` is not promoted; default and Qt builds keep `-O2`. The `section-gc`
-variant remains available for hosted qualification.
+`min-size` is not promoted. Hosted run `52695055673` qualified the `section-gc`
+variant with all runtime checks passing: headless payload fell from 82,531,167
+to 81,645,967 bytes (-885,200 / -1.07%), gzip from 27,154,388 to 26,977,144
+bytes (-177,244 / -0.65%), and zstd from 20,846,574 to 20,698,942 bytes
+(-147,632 / -0.71%), with Qt byte-identical and ABI maxima unchanged. The
+same-runner benchmark run `52698225995` measured startup +0.1%, interpreter loop
++0.4%, array -1.6%, and string +0.6%, all within the 25% budget. `section-gc`
+is the promotion candidate; default and Qt builds still use `-O2` until promoted.
 
 ## GitHub Actions
 
