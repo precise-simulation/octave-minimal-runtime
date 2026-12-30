@@ -30,15 +30,6 @@ on:
         required: false
         type: string
         default: ''
-      dependency_experiment:
-        description: Headless dependency minimization experiment
-        required: false
-        type: choice
-        options:
-          - none
-          - linear-algebra
-          - hdf5
-        default: none
   push:
     branches:
       - main
@@ -230,67 +221,6 @@ jobs:
           printf 'LINUX_CURL_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
           printf 'LINUX_CURL_EVIDENCE=%s\n' "$evidence" >> "$GITHUB_ENV"
 
-      - name: Build pinned dependency experiment prefix
-        if: ${{ github.event_name == 'workflow_dispatch' && matrix.profile == 'headless' && (inputs.dependency_experiment == 'linear-algebra' || inputs.dependency_experiment == 'hdf5') }}
-        shell: bash
-        env:
-          DEPENDENCY_EXPERIMENT: ${{ inputs.dependency_experiment }}
-        run: |
-          set -euxo pipefail
-          sources="$RUNNER_TEMP/linux-experiment-sources"
-          prefix="/opt/octave-minimal-experiment-$DEPENDENCY_EXPERIMENT"
-          work_dir="$RUNNER_TEMP/linux-experiment-build"
-          evidence="$RUNNER_TEMP/linux-experiment-evidence"
-          rm -rf "$prefix" "$sources" "$work_dir" "$evidence"
-          mkdir -p "$sources" "$prefix" "$work_dir" "$evidence"
-
-          if [[ "$DEPENDENCY_EXPERIMENT" == linear-algebra ]]; then
-            cmake_archive="$RUNNER_TEMP/linux-experiment-cmake.tar.gz"
-            /usr/bin/curl --fail --location --retry 4 --output "$cmake_archive" \
-              https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
-            printf '%s  %s\n' \
-              5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf \
-              "$cmake_archive" | sha256sum --check --strict
-            mkdir -p "$RUNNER_TEMP/linux-experiment-cmake"
-            tar -xzf "$cmake_archive" -C "$RUNNER_TEMP/linux-experiment-cmake" --strip-components=1
-            export PATH="$RUNNER_TEMP/linux-experiment-cmake/bin:$PATH"
-          fi
-
-          while IFS=$'\t' read -r name version filename digest url; do
-            [[ -z "$name" || "$name" == \#* ]] && continue
-            case "$DEPENDENCY_EXPERIMENT:$name" in
-              linear-algebra:openblas|linear-algebra:suitesparse|linear-algebra:arpack-ng|hdf5:zlib|hdf5:hdf5) ;;
-              *) continue ;;
-            esac
-            archive="$sources/$filename"
-            /usr/bin/curl --fail --location --retry 4 --output "$archive" "$url"
-            printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
-          done < ./util/manylinux-deps.lock
-
-          bash ./util/build_manylinux_deps.sh \
-            --source-dir "$sources" \
-            --lock-file ./util/manylinux-deps.lock \
-            --prefix "$prefix" \
-            --work-dir "$work_dir" \
-            --evidence-dir "$evidence" \
-            --profile "$DEPENDENCY_EXPERIMENT" \
-            --expected-glibc "$GLIBC_BASELINE" \
-            --expected-gcc-major "$BUILD_GCC_MAJOR"
-
-          case "$DEPENDENCY_EXPERIMENT" in
-            linear-algebra)
-              test -f "$prefix/lib/libopenblas.so"
-              test -f "$prefix/lib/libarpack.so"
-              test -f "$prefix/lib/libumfpack.so"
-              ;;
-            hdf5)
-              test -f "$prefix/lib/libhdf5.so"
-              test -f "$prefix/lib/libz.so"
-              ;;
-          esac
-          printf 'LINUX_EXPERIMENT_PREFIX=%s\n' "$prefix" >> "$GITHUB_ENV"
-          printf 'LINUX_EXPERIMENT_EVIDENCE=%s\n' "$evidence" >> "$GITHUB_ENV"
-
       - name: Download and verify GNU Octave source
         shell: bash
         run: |
@@ -314,19 +244,9 @@ jobs:
           set -euxo pipefail
           build_dir="$RUNNER_TEMP/octave-linux-build"
           runtime_dir="$RUNNER_TEMP/octave-runtime-linux-x64"
-          dependency_experiment="${{ github.event_name == 'workflow_dispatch' && matrix.profile == 'headless' && inputs.dependency_experiment || 'none' }}"
           profile_args=()
-          experiment_args=()
           if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
             profile_args+=(--graphics-support)
-          fi
-          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
-            case "$dependency_experiment" in
-              none) ;;
-              linear-algebra) experiment_args+=(--linear-algebra-prefix "$LINUX_EXPERIMENT_PREFIX") ;;
-              hdf5) experiment_args+=(--hdf5-prefix "$LINUX_EXPERIMENT_PREFIX") ;;
-              *) printf 'error: unsupported dependency experiment: %s\n' "$dependency_experiment" >&2; exit 2 ;;
-            esac
           fi
           bash ./util/build_octave_runtime_linux.sh \
             --source-dir "$OCTAVE_SOURCE" \
@@ -339,7 +259,7 @@ jobs:
             --expected-build-glibc "$GLIBC_BASELINE" \
             --expected-gcc-major "$BUILD_GCC_MAJOR" \
             --curl-prefix "$LINUX_CURL_PREFIX" \
-            --validate "${experiment_args[@]}" "${profile_args[@]}"
+            --validate "${profile_args[@]}"
           printf 'LINUX_RUNTIME=%s\n' "$runtime_dir" >> "$GITHUB_ENV"
           printf 'LINUX_BUILD_DIR=%s\n' "$build_dir" >> "$GITHUB_ENV"
 
@@ -347,18 +267,12 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          dependency_experiment="${{ github.event_name == 'workflow_dispatch' && matrix.profile == 'headless' && inputs.dependency_experiment || 'none' }}"
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
             --octave-version "$OCTAVE_VERSION" \
             --expected-profile "$RUNTIME_PROFILE" \
             --smoke
-          python3 - \
-            "$LINUX_RUNTIME/runtime-manifest.json" \
-            "$LINUX_CURL_PREFIX" \
-            "$RUNTIME_PROFILE" \
-            "$dependency_experiment" \
-            "${LINUX_EXPERIMENT_PREFIX:-}" <<'PY'
+          python3 - "$LINUX_RUNTIME/runtime-manifest.json" "$LINUX_CURL_PREFIX" "$RUNTIME_PROFILE" <<'PY'
           import json
           import os
           import sys
@@ -366,8 +280,6 @@ jobs:
           manifest = json.load(open(sys.argv[1], encoding="utf-8"))
           prefix = os.path.realpath(sys.argv[2])
           profile = sys.argv[3]
-          experiment = sys.argv[4]
-          experiment_prefix = os.path.realpath(sys.argv[5]) if sys.argv[5] else ""
           provenance = {
               item["soname"]: item
               for item in manifest["runtime_dependency_provenance"]
@@ -391,51 +303,6 @@ jobs:
                   if os.path.lexists(help_db):
                       raise SystemExit(f"headless runtime retained help database: {help_db}")
               print("LINUX_HEADLESS_HELP_DATABASES=removed")
-              if experiment == "linear-algebra":
-                  for family in ("libopenblas.so.", "libarpack.so."):
-                      matches = [
-                          (soname, item)
-                          for soname, item in provenance.items()
-                          if soname.startswith(family)
-                      ]
-                      if len(matches) != 1 or not matches[0][1]["source_path"].startswith(experiment_prefix + os.sep):
-                          raise SystemExit(f"{family} did not come from the linear-algebra prefix: {matches}")
-                  suitesparse_families = (
-                      "libamd.so.",
-                      "libbtf.so.",
-                      "libcamd.so.",
-                      "libccolamd.so.",
-                      "libcholmod.so.",
-                      "libcolamd.so.",
-                      "libcxsparse.so.",
-                      "libklu.so.",
-                      "libspqr.so.",
-                      "libsuitesparseconfig.so.",
-                      "libumfpack.so.",
-                  )
-                  private_suitesparse = []
-                  for soname, item in provenance.items():
-                      if not soname.startswith(suitesparse_families):
-                          continue
-                      private_suitesparse.append(soname)
-                      if not item["source_path"].startswith(experiment_prefix + os.sep):
-                          raise SystemExit(f"SuiteSparse dependency escaped private prefix: {soname}: {item}")
-                  if not any(soname.startswith("libumfpack.so.") for soname in private_suitesparse):
-                      raise SystemExit(f"private linear-algebra closure lacks UMFPACK: {private_suitesparse}")
-                  generic_blas = {"libblas.so.3", "liblapack.so.3"} & set(provenance)
-                  if generic_blas:
-                      raise SystemExit(f"linear-algebra experiment retained generic BLAS/LAPACK: {sorted(generic_blas)}")
-                  print("LINUX_LINEAR_ALGEBRA_EXPERIMENT=pass")
-              elif experiment == "hdf5":
-                  hdf5 = [
-                      item for soname, item in provenance.items() if soname.startswith("libhdf5.so.")
-                  ]
-                  if len(hdf5) != 1 or not hdf5[0]["source_path"].startswith(experiment_prefix + os.sep):
-                      raise SystemExit(f"HDF5 did not come from the private experiment prefix: {hdf5}")
-                  system_hdf5 = [soname for soname in provenance if soname.startswith("libhdf5_serial.so.")]
-                  if system_hdf5:
-                      raise SystemExit(f"HDF5 experiment retained system HDF5: {system_hdf5}")
-                  print("LINUX_HDF5_EXPERIMENT=pass")
           PY
           curl_library="$(find "$LINUX_RUNTIME/lib/runtime-deps" -maxdepth 1 -type f -name 'libcurl.so*' -print -quit)"
           test -n "$curl_library"
@@ -452,7 +319,6 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          dependency_experiment="${{ github.event_name == 'workflow_dispatch' && matrix.profile == 'headless' && inputs.dependency_experiment || 'none' }}"
           output="$GITHUB_WORKSPACE/artifacts"
           mkdir -p "$output"
           archive="$output/$RUNTIME_ASSET.tar.gz"
@@ -497,14 +363,6 @@ jobs:
             "$output/linux-build-packages.txt"
           mkdir -p "$output/linux-curl-evidence"
           cp -a "$LINUX_CURL_EVIDENCE/." "$output/linux-curl-evidence/"
-          printf 'dependency_experiment=%s\n' "$dependency_experiment" \
-            > "$output/dependency-experiment.txt"
-          mkdir -p "$output/linux-experiment-evidence"
-          printf 'dependency_experiment=%s\n' "$dependency_experiment" \
-            > "$output/linux-experiment-evidence/experiment.txt"
-          if [[ -n "${LINUX_EXPERIMENT_EVIDENCE:-}" ]]; then
-            cp -a "$LINUX_EXPERIMENT_EVIDENCE/." "$output/linux-experiment-evidence/"
-          fi
 
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
@@ -513,13 +371,9 @@ jobs:
             --archive "$archive" \
             --smoke
 
-          size_label="$RUNTIME_ASSET"
-          if [[ "$dependency_experiment" != none ]]; then
-            size_label="$RUNTIME_ASSET-$dependency_experiment"
-          fi
           size_report_args=(
             --runtime-root "$LINUX_RUNTIME"
-            --label "$size_label"
+            --label "$RUNTIME_ASSET"
             --archive "$archive"
             --output-json "$output/$RUNTIME_ASSET.size-report.json"
             --output-text "$output/$RUNTIME_ASSET.size-report.txt"
@@ -548,11 +402,9 @@ jobs:
             artifacts/${{ env.RUNTIME_ASSET }}.manifest.json
             artifacts/${{ env.RUNTIME_ASSET }}.size-report.json
             artifacts/${{ env.RUNTIME_ASSET }}.size-report.txt
-            artifacts/dependency-experiment.txt
             artifacts/octave-${{ env.OCTAVE_VERSION }}-linux-configure.txt
             artifacts/linux-build-packages.txt
             artifacts/linux-curl-evidence/
-            artifacts/linux-experiment-evidence/
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -805,7 +657,7 @@ jobs:
           fi
 
   determinism:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.compare_run_id != '' && (github.event_name != 'workflow_dispatch' || inputs.dependency_experiment == 'none') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.compare_run_id != '' }}
     needs: [build, compatibility]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -861,7 +713,6 @@ jobs:
           for directory in "$current" "$previous"; do
             (
               cd "$directory"
-              test "$(cat dependency-experiment.txt)" = 'dependency_experiment=none'
               sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
               if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
                 sha256sum --check --strict "$RUNTIME_ASSET-runner.tar.zst.sha256"

@@ -8,15 +8,13 @@ usage() {
   cat <<'EOF'
 Usage: build_manylinux_deps.sh \
   --source-dir DIR --lock-file FILE --prefix DIR --work-dir DIR \
-  --evidence-dir DIR [--profile full|curl|linear-algebra|hdf5] \
+  --evidence-dir DIR [--profile full|curl] \
   [--expected-glibc VERSION] [--expected-gcc-major N] [--jobs N]
 
 Build the pinned native dependency stack for the standalone GNU Octave runtime.
 Source archives must already exist in --source-dir and match the SHA-256 values
 in --lock-file.  This script does not download source code.  The curl profile
 builds only zlib, OpenSSL, and libcurl for use as an auxiliary runtime prefix.
-The linear-algebra and hdf5 profiles build only the pinned candidate dependency
-closures needed for isolated hosted size/compatibility experiments.
 EOF
 }
 
@@ -55,8 +53,8 @@ for required_name in source_dir lock_file prefix work_dir evidence_dir; do
 done
 
 case "$dependency_profile" in
-  full|curl|linear-algebra|hdf5) ;;
-  *) printf 'error: --profile must be full, curl, linear-algebra, or hdf5: %s\n' "$dependency_profile" >&2; exit 2 ;;
+  full|curl) ;;
+  *) printf 'error: --profile must be full or curl: %s\n' "$dependency_profile" >&2; exit 2 ;;
 esac
 if [[ ! "$expected_glibc" =~ ^[0-9]+\.[0-9]+$ ]]; then
   printf 'error: invalid --expected-glibc: %s\n' "$expected_glibc" >&2
@@ -140,17 +138,14 @@ while IFS=$'\t' read -r name version filename digest url; do
   dep_url["$name"]="$url"
 done < "$lock_file"
 
-case "$dependency_profile" in
-  curl) dependencies=(zlib openssl curl) ;;
-  linear-algebra) dependencies=(openblas suitesparse arpack-ng) ;;
-  hdf5) dependencies=(zlib hdf5) ;;
-  full)
-    dependencies=(
-      zlib openssl ncurses readline pcre2 hdf5 qhull libtool rapidjson fast-float
-      openblas fftw suitesparse arpack-ng curl
-    )
-    ;;
-esac
+if [[ "$dependency_profile" == curl ]]; then
+  dependencies=(zlib openssl curl)
+else
+  dependencies=(
+    zlib openssl ncurses readline pcre2 hdf5 qhull libtool rapidjson fast-float
+    openblas fftw suitesparse arpack-ng curl
+  )
+fi
 
 for name in "${dependencies[@]}"; do
   if [[ -z "${dep_filename[$name]:-}" ]]; then
@@ -352,22 +347,12 @@ build_openblas() {
   local src
   src="$(extract_source openblas)"
   pushd "$src" >/dev/null
-  local options=()
-  if [[ "$dependency_profile" == linear-algebra ]]; then
-    options=(
-      CC=gcc CXX=g++ FC=gfortran HOSTCC=gcc BINARY=64 TARGET=GENERIC
-      DYNAMIC_ARCH=1 "DYNAMIC_LIST=SANDYBRIDGE HASWELL ZEN SKYLAKEX"
-      NUM_THREADS=64 USE_THREAD=1 USE_OPENMP=0 NO_AFFINITY=1 USE_TLS=0
-      INTERFACE64=0 CONSISTENT_FPCSR=1 NO_STATIC=1 COMMON_OPT="$CFLAGS"
-    )
-  else
-    options=(
-      CC=gcc CXX=g++ FC=gfortran HOSTCC=gcc BINARY=64 TARGET=GENERIC
-      DYNAMIC_ARCH=1 DYNAMIC_OLDER=1 NUM_THREADS=64 USE_THREAD=1 USE_OPENMP=0
-      NO_AFFINITY=1 USE_TLS=0 INTERFACE64=0 CONSISTENT_FPCSR=1 NO_STATIC=1
-      COMMON_OPT="$CFLAGS"
-    )
-  fi
+  local options=(
+    CC=gcc CXX=g++ FC=gfortran HOSTCC=gcc BINARY=64 TARGET=GENERIC
+    DYNAMIC_ARCH=1 DYNAMIC_OLDER=1 NUM_THREADS=64 USE_THREAD=1 USE_OPENMP=0
+    NO_AFFINITY=1 USE_TLS=0 INTERFACE64=0 CONSISTENT_FPCSR=1 NO_STATIC=1
+    COMMON_OPT="$CFLAGS"
+  )
   record_command openblas make "${options[@]}" shared
   make -j"$jobs" "${options[@]}" shared
   make PREFIX="$prefix" "${options[@]}" install
@@ -417,9 +402,7 @@ build_hdf5() {
 
   # HDF5 generates both installed settings text and a C source that embeds the
   # same configure timestamp, container hostname, and runner kernel in
-  # libhdf5.so.  Normalize those volatile fields before compilation.  The
-  # experiment profile also replaces its disposable private prefix everywhere
-  # in these settings so packaged libhdf5 cannot retain that build path.
+  # libhdf5.so.  Normalize only those volatile fields before compilation.
   local settings_file="$build/src/libhdf5.settings"
   local build_settings_source="$build/src/H5build_settings.c"
   for generated_file in "$settings_file" "$build_settings_source"; do
@@ -430,8 +413,6 @@ build_hdf5() {
   done
   HDF5_SETTINGS_FILE="$settings_file" \
     HDF5_BUILD_SETTINGS_SOURCE="$build_settings_source" \
-    HDF5_BUILD_PREFIX="$prefix" \
-    HDF5_NORMALIZE_PREFIX="$([[ "$dependency_profile" == hdf5 ]] && printf 1 || printf 0)" \
     perl -e '
     use strict;
     use warnings;
@@ -460,11 +441,6 @@ build_hdf5() {
     $settings_count += ($settings =~ s/^[ \t]*Uname information:.*$/              Uname information: manylinux2014_x86_64/m);
     die "expected three volatile fields in $settings_path, replaced $settings_count\n"
       unless $settings_count == 3;
-    if ($ENV{HDF5_NORMALIZE_PREFIX} eq "1") {
-      my $prefix = $ENV{HDF5_BUILD_PREFIX};
-      my $prefix_count = ($settings =~ s/\Q$prefix\E/\/opt\/octave-minimal-deps/g);
-      die "expected build prefix in $settings_path\n" unless $prefix_count > 0;
-    }
     write_file($settings_path, $settings);
 
     my $source_path = $ENV{HDF5_BUILD_SETTINGS_SOURCE};
@@ -475,11 +451,6 @@ build_hdf5() {
     $source_count += ($source =~ s/^[ \t]*"[ \t]*Uname information:.*\\n"$/    "              Uname information: manylinux2014_x86_64\\n"/m);
     die "expected three volatile fields in $source_path, replaced $source_count\n"
       unless $source_count == 3;
-    if ($ENV{HDF5_NORMALIZE_PREFIX} eq "1") {
-      my $prefix = $ENV{HDF5_BUILD_PREFIX};
-      my $prefix_count = ($source =~ s/\Q$prefix\E/\/opt\/octave-minimal-deps/g);
-      die "expected build prefix in $source_path\n" unless $prefix_count > 0;
-    }
     write_file($source_path, $source);
   '
   cp "$settings_file" "$evidence_dir/hdf5-lib-settings.txt"
