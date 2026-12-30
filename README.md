@@ -56,7 +56,16 @@ the headless runtime with `-Os -ffunction-sections -fdata-sections` and
 `-Wl,--gc-sections` for A/B size qualification against the default `-O2` build.
 Experiment runs still execute the normal runtime checks and record
 `compiler-experiment.txt` plus a suffixed size-report label; the Qt profile and
-default builds keep the existing compiler flags.
+default builds keep the existing compiler flags. Hosted run `52680555166`
+passed all runtime checks and reduced the headless payload from 82,531,167 to
+65,408,863 bytes (-17,122,304 / -20.75%), gzip from 27,154,388 to 22,135,641
+bytes (-5,018,747 / -18.48%), and zstd from 20,846,574 to 17,421,975 bytes
+(-3,424,599 / -16.43%) while Qt stayed byte-identical. On the same runner,
+supplying both `compiler_compare_baseline_run_id` and
+`compiler_compare_experiment_run_id` benchmarks the extracted artifacts;
+median interpreter-loop time regressed 35.3%, above the 25% acceptance budget,
+while startup (+6.9%), array (+7.1%), and string (+12.2%) stayed within budget.
+The experiment is not promoted; default and Qt builds keep `-O2`.
 
 ## GitHub Actions
 
