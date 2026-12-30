@@ -209,6 +209,37 @@ case "$destination/" in
   "$source_dir"/*|"$build_dir"/*) printf 'error: destination must not be inside source/build trees\n' >&2; exit 1 ;;
 esac
 
+# Configure auxiliary experiment dependencies through a stable alias so
+# Octave's embedded configure environment does not retain the disposable
+# experiment prefix.  Keep the real prefix for provenance and path audits.
+linear_algebra_configure_prefix="$linear_algebra_prefix"
+hdf5_configure_prefix="$hdf5_prefix"
+if [[ -n "$linear_algebra_prefix" || -n "$hdf5_prefix" ]]; then
+  if [[ -n "$linear_algebra_prefix" && -n "$hdf5_prefix" && "$linear_algebra_prefix" != "$hdf5_prefix" ]]; then
+    printf 'error: linear-algebra and HDF5 prefixes must match when combined\n' >&2
+    exit 2
+  fi
+  canonical_dependency_dir="/opt/octave-minimal-deps"
+  private_dependency_prefix="${linear_algebra_prefix:-$hdf5_prefix}"
+  if [[ -e "$canonical_dependency_dir" ]] || [[ -L "$canonical_dependency_dir" ]]; then
+    canonical_dependency_target="$(realpath "$canonical_dependency_dir" 2>/dev/null || true)"
+    if [[ "$canonical_dependency_target" != "$private_dependency_prefix" ]]; then
+      printf 'error: canonical dependency path already exists with a different target: %s\n' \
+        "$canonical_dependency_dir" >&2
+      exit 1
+    fi
+  else
+    mkdir -p "$(dirname "$canonical_dependency_dir")"
+    ln -s "$private_dependency_prefix" "$canonical_dependency_dir"
+  fi
+  if [[ -n "$linear_algebra_prefix" ]]; then
+    linear_algebra_configure_prefix="$canonical_dependency_dir"
+  fi
+  if [[ -n "$hdf5_prefix" ]]; then
+    hdf5_configure_prefix="$canonical_dependency_dir"
+  fi
+fi
+
 mkdir -p "$build_dir" "$destination"
 object_dir="$build_dir/obj"
 probe_dir="$build_dir/probe"
@@ -260,21 +291,21 @@ else
   auxiliary_cppflags=""
   auxiliary_ldflags=""
   if [[ -n "$linear_algebra_prefix" ]]; then
-    linear_ldflags="-L$linear_algebra_prefix/lib -Wl,-rpath-link,$linear_algebra_prefix/lib"
-    auxiliary_cppflags="$auxiliary_cppflags -I$linear_algebra_prefix/include -I$linear_algebra_prefix/include/suitesparse"
+    linear_ldflags="-L$linear_algebra_configure_prefix/lib -Wl,-rpath-link,$linear_algebra_configure_prefix/lib"
+    auxiliary_cppflags="$auxiliary_cppflags -I$linear_algebra_configure_prefix/include -I$linear_algebra_configure_prefix/include/suitesparse"
     auxiliary_ldflags="$auxiliary_ldflags $linear_ldflags"
     export BLAS_LIBS="$linear_ldflags -lopenblas"
     export LAPACK_LIBS="$BLAS_LIBS"
-    export LD_LIBRARY_PATH="$linear_algebra_prefix/lib:${LD_LIBRARY_PATH:-}"
+    export LD_LIBRARY_PATH="$linear_algebra_configure_prefix/lib:${LD_LIBRARY_PATH:-}"
   fi
   if [[ -n "$hdf5_prefix" ]]; then
-    hdf5_ldflags="-L$hdf5_prefix/lib -Wl,-rpath-link,$hdf5_prefix/lib"
-    auxiliary_cppflags="$auxiliary_cppflags -I$hdf5_prefix/include"
+    hdf5_ldflags="-L$hdf5_configure_prefix/lib -Wl,-rpath-link,$hdf5_configure_prefix/lib"
+    auxiliary_cppflags="$auxiliary_cppflags -I$hdf5_configure_prefix/include"
     auxiliary_ldflags="$auxiliary_ldflags $hdf5_ldflags"
-    export HDF5_CPPFLAGS="-I$hdf5_prefix/include"
+    export HDF5_CPPFLAGS="-I$hdf5_configure_prefix/include"
     export HDF5_LDFLAGS="$hdf5_ldflags"
     export HDF5_LIBS="-lhdf5"
-    export LD_LIBRARY_PATH="$hdf5_prefix/lib:${LD_LIBRARY_PATH:-}"
+    export LD_LIBRARY_PATH="$hdf5_configure_prefix/lib:${LD_LIBRARY_PATH:-}"
   fi
   base_cppflags="${CPPFLAGS:-} -I/usr/include/hdf5/serial -I/usr/include/suitesparse"
   base_ldflags="${LDFLAGS:-} -L/usr/lib/x86_64-linux-gnu/hdf5/serial"
@@ -315,16 +346,29 @@ else
     # Ubuntu system search path.
     unset PKG_CONFIG_LIBDIR
     if [[ -n "$linear_algebra_prefix" ]]; then
-      linear_pkgconfig_path=""
+      linear_pkgconfig_dir="${linear_algebra_configure_prefix}.pkgconfig"
+      rm -rf "$linear_pkgconfig_dir"
+      mkdir -p "$linear_pkgconfig_dir"
+      linear_pc_found=0
       for candidate in \
         "$linear_algebra_prefix/lib/pkgconfig" \
         "$linear_algebra_prefix/lib64/pkgconfig" \
         "$linear_algebra_prefix/share/pkgconfig"; do
         if [[ -d "$candidate" ]]; then
-          linear_pkgconfig_path="${linear_pkgconfig_path:+$linear_pkgconfig_path:}$candidate"
+          for pc in "$candidate"/*.pc; do
+            [[ -f "$pc" ]] || continue
+            sed "s|$linear_algebra_prefix|$linear_algebra_configure_prefix|g" "$pc" \
+              > "$linear_pkgconfig_dir/${pc##*/}"
+            linear_pc_found=1
+          done
         fi
       done
-      export PKG_CONFIG_PATH="$curl_pkgconfig_dir${linear_pkgconfig_path:+:$linear_pkgconfig_path}"
+      if [[ "$linear_pc_found" -ne 1 ]]; then
+        printf 'error: private linear-algebra pkg-config metadata is missing below %s\n' \
+          "$linear_algebra_prefix" >&2
+        exit 1
+      fi
+      export PKG_CONFIG_PATH="$curl_pkgconfig_dir:$linear_pkgconfig_dir"
     else
       export PKG_CONFIG_PATH="$curl_pkgconfig_dir"
     fi
@@ -391,7 +435,7 @@ if [[ -n "$linear_algebra_prefix" ]]; then
   fi
 fi
 if [[ -n "$hdf5_prefix" ]] &&
-   ! grep -F "HDF5 LDFLAGS:" "$build_dir/configure.out" | grep -F "$hdf5_prefix/lib" >/dev/null; then
+   ! grep -F "HDF5 LDFLAGS:" "$build_dir/configure.out" | grep -F "$hdf5_configure_prefix/lib" >/dev/null; then
   printf 'error: Octave configure did not select the private HDF5 prefix\n' >&2
   exit 1
 fi

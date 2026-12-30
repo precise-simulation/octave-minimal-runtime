@@ -244,6 +244,18 @@ jobs:
           rm -rf "$prefix" "$sources" "$work_dir" "$evidence"
           mkdir -p "$sources" "$prefix" "$work_dir" "$evidence"
 
+          if [[ "$DEPENDENCY_EXPERIMENT" == linear-algebra ]]; then
+            cmake_archive="$RUNNER_TEMP/linux-experiment-cmake.tar.gz"
+            /usr/bin/curl --fail --location --retry 4 --output "$cmake_archive" \
+              https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz
+            printf '%s  %s\n' \
+              5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf \
+              "$cmake_archive" | sha256sum --check --strict
+            mkdir -p "$RUNNER_TEMP/linux-experiment-cmake"
+            tar -xzf "$cmake_archive" -C "$RUNNER_TEMP/linux-experiment-cmake" --strip-components=1
+            export PATH="$RUNNER_TEMP/linux-experiment-cmake/bin:$PATH"
+          fi
+
           while IFS=$'\t' read -r name version filename digest url; do
             [[ -z "$name" || "$name" == \#* ]] && continue
             case "$DEPENDENCY_EXPERIMENT:$name" in
