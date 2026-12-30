@@ -745,7 +745,7 @@ jobs:
             test "$(jq -r .conclusion <<<"$metadata")" = success
             test "$(jq -r .workflowName <<<"$metadata")" = 'Build Linux runtime'
             (
-              cd "$root/$role/$RUNTIME_ASSET"
+              cd "$root/$role"
               sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
             )
           done
@@ -767,14 +767,14 @@ jobs:
           }
           for role in ("baseline", "experiment"):
               manifest = json.loads(
-                  (root / role / asset / f"{asset}.manifest.json").read_text(encoding="utf-8")
+                  (root / role / f"{asset}.manifest.json").read_text(encoding="utf-8")
               )
               for key, value in expected.items():
                   if manifest.get(key) != value:
                       raise SystemExit(
                           f"{role} manifest mismatch for {key}: {manifest.get(key)!r} != {value!r}"
                       )
-              experiment = (root / role / asset / "compiler-experiment.txt").read_text(
+              experiment = (root / role / "compiler-experiment.txt").read_text(
                   encoding="utf-8"
               )
               if role == "baseline":
@@ -789,9 +789,9 @@ jobs:
                       raise SystemExit(f"experiment link flags are wrong: {experiment!r}")
           print("LINUX_COMPILER_COMPARISON_IDENTITY=pass")
           PY
-          cp "$root/baseline/$RUNTIME_ASSET/compiler-experiment.txt" \
+          cp "$root/baseline/compiler-experiment.txt" \
             "$evidence/baseline-compiler-experiment.txt"
-          cp "$root/experiment/$RUNTIME_ASSET/compiler-experiment.txt" \
+          cp "$root/experiment/compiler-experiment.txt" \
             "$evidence/experiment-compiler-experiment.txt"
 
       - name: Compare startup and core workloads
@@ -801,9 +801,9 @@ jobs:
           root="$RUNNER_TEMP/compiler-compare"
           evidence="$root/evidence"
           mkdir -p "$root/baseline-runtime" "$root/experiment-runtime"
-          tar -xzf "$root/baseline/$RUNTIME_ASSET/$RUNTIME_ASSET.tar.gz" \
+          tar -xzf "$root/baseline/$RUNTIME_ASSET.tar.gz" \
             -C "$root/baseline-runtime"
-          tar -xzf "$root/experiment/$RUNTIME_ASSET/$RUNTIME_ASSET.tar.gz" \
+          tar -xzf "$root/experiment/$RUNTIME_ASSET.tar.gz" \
             -C "$root/experiment-runtime"
           python3 ./util/compare_linux_compiler_runtime.py \
             --baseline-root "$root/baseline-runtime" \
