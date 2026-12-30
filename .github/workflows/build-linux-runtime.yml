@@ -30,6 +30,14 @@ on:
         required: false
         type: string
         default: ''
+      compiler_experiment:
+        description: Headless Octave compiler size experiment
+        required: false
+        type: choice
+        options:
+          - none
+          - min-size
+        default: none
   push:
     branches:
       - main
@@ -244,9 +252,18 @@ jobs:
           set -euxo pipefail
           build_dir="$RUNNER_TEMP/octave-linux-build"
           runtime_dir="$RUNNER_TEMP/octave-runtime-linux-x64"
+          compiler_experiment="${{ github.event_name == 'workflow_dispatch' && matrix.profile == 'headless' && inputs.compiler_experiment || 'none' }}"
           profile_args=()
+          experiment_args=()
           if [[ "$RUNTIME_PROFILE" == qt-graphics ]]; then
             profile_args+=(--graphics-support)
+          fi
+          if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
+            case "$compiler_experiment" in
+              none) ;;
+              min-size) experiment_args+=(--compiler-experiment "$compiler_experiment") ;;
+              *) printf 'error: unsupported compiler experiment: %s\n' "$compiler_experiment" >&2; exit 2 ;;
+            esac
           fi
           bash ./util/build_octave_runtime_linux.sh \
             --source-dir "$OCTAVE_SOURCE" \
@@ -259,7 +276,7 @@ jobs:
             --expected-build-glibc "$GLIBC_BASELINE" \
             --expected-gcc-major "$BUILD_GCC_MAJOR" \
             --curl-prefix "$LINUX_CURL_PREFIX" \
-            --validate "${profile_args[@]}"
+            --validate "${experiment_args[@]}" "${profile_args[@]}"
           printf 'LINUX_RUNTIME=%s\n' "$runtime_dir" >> "$GITHUB_ENV"
           printf 'LINUX_BUILD_DIR=%s\n' "$build_dir" >> "$GITHUB_ENV"
 
@@ -319,6 +336,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          compiler_experiment="${{ github.event_name == 'workflow_dispatch' && matrix.profile == 'headless' && inputs.compiler_experiment || 'none' }}"
           output="$GITHUB_WORKSPACE/artifacts"
           mkdir -p "$output"
           archive="$output/$RUNTIME_ASSET.tar.gz"
@@ -363,6 +381,7 @@ jobs:
             "$output/linux-build-packages.txt"
           mkdir -p "$output/linux-curl-evidence"
           cp -a "$LINUX_CURL_EVIDENCE/." "$output/linux-curl-evidence/"
+          cp "$LINUX_BUILD_DIR/compiler-experiment.txt" "$output/compiler-experiment.txt"
 
           python3 ./util/linux_runtime_tool.py verify \
             --runtime-root "$LINUX_RUNTIME" \
@@ -371,9 +390,13 @@ jobs:
             --archive "$archive" \
             --smoke
 
+          size_label="$RUNTIME_ASSET"
+          if [[ "$compiler_experiment" != none ]]; then
+            size_label="$RUNTIME_ASSET-$compiler_experiment"
+          fi
           size_report_args=(
             --runtime-root "$LINUX_RUNTIME"
-            --label "$RUNTIME_ASSET"
+            --label "$size_label"
             --archive "$archive"
             --output-json "$output/$RUNTIME_ASSET.size-report.json"
             --output-text "$output/$RUNTIME_ASSET.size-report.txt"
@@ -405,6 +428,7 @@ jobs:
             artifacts/octave-${{ env.OCTAVE_VERSION }}-linux-configure.txt
             artifacts/linux-build-packages.txt
             artifacts/linux-curl-evidence/
+            artifacts/compiler-experiment.txt
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -657,7 +681,7 @@ jobs:
           fi
 
   determinism:
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.compare_run_id != '' }}
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.compare_run_id != '' && (github.event_name != 'workflow_dispatch' || inputs.compiler_experiment == 'none') }}
     needs: [build, compatibility]
     runs-on: ubuntu-24.04
     timeout-minutes: 15

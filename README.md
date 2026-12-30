@@ -51,6 +51,12 @@ qualified on hosted runners and rejected for size: on the headless x64 runtime,
 `linear-algebra` increased the payload by 13.2 MiB and `hdf5` by 0.16 MiB versus
 the system dependency baseline. Their experimental workflow plumbing was removed;
 the production Linux profiles continue to use the declared Ubuntu dependencies.
+The manual `compiler_experiment=min-size` workflow input instead rebuilds only
+the headless runtime with `-Os -ffunction-sections -fdata-sections` and
+`-Wl,--gc-sections` for A/B size qualification against the default `-O2` build.
+Experiment runs still execute the normal runtime checks and record
+`compiler-experiment.txt` plus a suffixed size-report label; the Qt profile and
+default builds keep the existing compiler flags.
 
 ## GitHub Actions
 

@@ -11,6 +11,7 @@ Usage: build_octave_runtime_linux.sh \
   --source-archive NAME --source-sha256 SHA256 \
   --build-image IMAGE --glibc-baseline VERSION \
   [--dependency-prefix DIR] [--curl-prefix DIR] [--python COMMAND] \
+  [--compiler-experiment none|min-size] \
   [--expected-build-glibc VERSION] [--expected-gcc-major N] \
   [--jobs N] [--graphics-support] [--validate]
 
@@ -29,6 +30,7 @@ build_image=""
 glibc_baseline=""
 dependency_prefix=""
 curl_prefix=""
+compiler_experiment="none"
 python_command="python3"
 expected_build_glibc=""
 expected_gcc_major=""
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --glibc-baseline) glibc_baseline="$2"; shift 2 ;;
     --dependency-prefix) dependency_prefix="$2"; shift 2 ;;
     --curl-prefix) curl_prefix="$2"; shift 2 ;;
+    --compiler-experiment) compiler_experiment="$2"; shift 2 ;;
     --python) python_command="$2"; shift 2 ;;
     --expected-build-glibc) expected_build_glibc="$2"; shift 2 ;;
     --expected-gcc-major) expected_gcc_major="$2"; shift 2 ;;
@@ -65,6 +68,16 @@ for required_name in source_dir build_dir destination source_archive source_sha2
     exit 2
   fi
 done
+case "$compiler_experiment" in
+  none) ;;
+  min-size)
+    if [[ "$graphics_support" -eq 1 ]]; then
+      printf 'error: --compiler-experiment min-size is headless-only\n' >&2
+      exit 2
+    fi
+    ;;
+  *) printf 'error: --compiler-experiment must be none or min-size: %s\n' "$compiler_experiment" >&2; exit 2 ;;
+esac
 
 OCTAVE_VERSION="${source_archive#octave-}"
 OCTAVE_VERSION="${OCTAVE_VERSION%.tar.xz}"
@@ -206,7 +219,13 @@ else
 fi
 printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
 
-configure_flags="-O2 -g0 -fPIC"
+if [[ "$compiler_experiment" == min-size ]]; then
+  configure_flags="-Os -g0 -fPIC -ffunction-sections -fdata-sections"
+  experiment_ldflags="-Wl,--gc-sections"
+else
+  configure_flags="-O2 -g0 -fPIC"
+  experiment_ldflags=""
+fi
 compile_flags="$configure_flags \
 -ffile-prefix-map=$source_dir=$canonical_source_dir \
 -fmacro-prefix-map=$source_dir=$canonical_source_dir \
@@ -276,6 +295,12 @@ else
     fi
   fi
 fi
+if [[ -n "$experiment_ldflags" ]]; then
+  export LDFLAGS="${LDFLAGS:-} $experiment_ldflags"
+fi
+printf 'compiler_experiment=%s\ncompile_flags=%s\nextra_link_flags=%s\n' \
+  "$compiler_experiment" "$compile_flags" "${experiment_ldflags:-none}" \
+  > "$build_dir/compiler-experiment.txt"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1780272000}"
 export TZ="UTC"
 export LANG="C"
@@ -293,6 +318,7 @@ printf 'python=%s\n' "$(command -v "$python_command")"
 "$python_command" --version
 printf 'dependency_prefix=%s\n' "${dependency_prefix:-none}"
 printf 'curl_prefix=%s\n' "${curl_prefix:-none}"
+printf 'compiler_experiment=%s\n' "$compiler_experiment"
 if [[ -n "$curl_prefix" ]]; then
   printf 'curl_pkg_config_prefix=%s\n' "$curl_pkg_prefix"
   printf 'curl_pkg_config_version=%s\n' "$curl_pkg_version"
