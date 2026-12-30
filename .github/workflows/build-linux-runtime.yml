@@ -31,12 +31,13 @@ on:
         type: string
         default: ''
       compiler_experiment:
-        description: Headless Octave compiler size experiment
+        description: Headless Octave compiler experiment
         required: false
         type: choice
         options:
           - none
           - min-size
+          - section-gc
         default: none
       compiler_compare_baseline_run_id:
         description: Optional successful default -O2 Linux runtime run for artifact-only performance comparison
@@ -44,7 +45,7 @@ on:
         type: string
         default: ''
       compiler_compare_experiment_run_id:
-        description: Optional successful min-size Linux runtime run at the same commit for performance comparison
+        description: Optional successful compiler-experiment Linux runtime run at the same commit for performance comparison
         required: false
         type: string
         default: ''
@@ -272,7 +273,9 @@ jobs:
           if [[ "$RUNTIME_PROFILE" == headless-cli-minimal ]]; then
             case "$compiler_experiment" in
               none) ;;
-              min-size) experiment_args+=(--compiler-experiment "$compiler_experiment") ;;
+              min-size|section-gc)
+                experiment_args+=(--compiler-experiment "$compiler_experiment")
+                ;;
               *) printf 'error: unsupported compiler experiment: %s\n' "$compiler_experiment" >&2; exit 2 ;;
             esac
           fi
@@ -711,7 +714,7 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ inputs.compiler_compare_baseline_run_id }}
 
-      - name: Download min-size headless runtime
+      - name: Download experiment headless runtime
         uses: actions/download-artifact@v8
         with:
           name: ${{ env.RUNTIME_ASSET }}
@@ -765,6 +768,16 @@ jobs:
               "octave_version": sys.argv[3],
               "source_sha256": sys.argv[4].lower(),
           }
+          experiments = {
+              "min-size": (
+                  "-Os -g0 -fPIC -ffunction-sections -fdata-sections",
+                  "-Wl,--gc-sections",
+              ),
+              "section-gc": (
+                  "-O2 -g0 -fPIC -ffunction-sections -fdata-sections",
+                  "-Wl,--gc-sections",
+              ),
+          }
           for role in ("baseline", "experiment"):
               manifest = json.loads(
                   (root / role / f"{asset}.manifest.json").read_text(encoding="utf-8")
@@ -774,19 +787,24 @@ jobs:
                       raise SystemExit(
                           f"{role} manifest mismatch for {key}: {manifest.get(key)!r} != {value!r}"
                       )
-              experiment = (root / role / "compiler-experiment.txt").read_text(
+              text = (root / role / "compiler-experiment.txt").read_text(
                   encoding="utf-8"
               )
+              fields = dict(
+                  line.split("=", 1) for line in text.splitlines() if "=" in line
+              )
               if role == "baseline":
-                  if "compiler_experiment=none\n" not in experiment:
-                      raise SystemExit(f"baseline is not the default build: {experiment!r}")
+                  if fields.get("compiler_experiment") != "none":
+                      raise SystemExit(f"baseline is not the default build: {text!r}")
               else:
-                  if "compiler_experiment=min-size\n" not in experiment:
-                      raise SystemExit(f"experiment is not min-size: {experiment!r}")
-                  if "-Os -g0 -fPIC -ffunction-sections -fdata-sections" not in experiment:
-                      raise SystemExit(f"experiment compile flags are wrong: {experiment!r}")
-                  if "extra_link_flags=-Wl,--gc-sections\n" not in experiment:
-                      raise SystemExit(f"experiment link flags are wrong: {experiment!r}")
+                  name = fields.get("compiler_experiment")
+                  if name not in experiments:
+                      raise SystemExit(f"experiment is not recognized: {text!r}")
+                  compile_flags, link_flags = experiments[name]
+                  if compile_flags not in fields.get("compile_flags", ""):
+                      raise SystemExit(f"experiment compile flags are wrong: {text!r}")
+                  if fields.get("extra_link_flags") != link_flags:
+                      raise SystemExit(f"experiment link flags are wrong: {text!r}")
           print("LINUX_COMPILER_COMPARISON_IDENTITY=pass")
           PY
           cp "$root/baseline/compiler-experiment.txt" \

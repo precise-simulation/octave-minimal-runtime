@@ -35,18 +35,20 @@ class LinuxCompilerExperimentTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 2)
-        self.assertIn("must be none or min-size", result.stderr)
+        self.assertIn("must be none, min-size, or section-gc", result.stderr)
 
-    def test_min_size_is_headless_only(self) -> None:
-        result = subprocess.run(
-            BASE_ARGS + ["--compiler-experiment", "min-size", "--graphics-support"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("headless-only", result.stderr)
+    def test_experiments_are_headless_only(self) -> None:
+        for experiment in ("min-size", "section-gc"):
+            with self.subTest(experiment=experiment):
+                result = subprocess.run(
+                    BASE_ARGS + ["--compiler-experiment", experiment, "--graphics-support"],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("headless-only", result.stderr)
 
 
 if __name__ == "__main__":

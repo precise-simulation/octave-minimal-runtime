@@ -51,9 +51,11 @@ qualified on hosted runners and rejected for size: on the headless x64 runtime,
 `linear-algebra` increased the payload by 13.2 MiB and `hdf5` by 0.16 MiB versus
 the system dependency baseline. Their experimental workflow plumbing was removed;
 the production Linux profiles continue to use the declared Ubuntu dependencies.
-The manual `compiler_experiment=min-size` workflow input instead rebuilds only
-the headless runtime with `-Os -ffunction-sections -fdata-sections` and
-`-Wl,--gc-sections` for A/B size qualification against the default `-O2` build.
+The manual `compiler_experiment` workflow input instead rebuilds only the
+headless runtime for A/B qualification against the default `-O2` build:
+`min-size` uses `-Os -ffunction-sections -fdata-sections` and
+`-Wl,--gc-sections`, while `section-gc` keeps `-O2` and adds only
+`-ffunction-sections -fdata-sections` and `-Wl,--gc-sections`.
 Experiment runs still execute the normal runtime checks and record
 `compiler-experiment.txt` plus a suffixed size-report label; the Qt profile and
 default builds keep the existing compiler flags. Hosted run `52680555166`
@@ -65,7 +67,8 @@ supplying both `compiler_compare_baseline_run_id` and
 `compiler_compare_experiment_run_id` benchmarks the extracted artifacts;
 median interpreter-loop time regressed 35.3%, above the 25% acceptance budget,
 while startup (+6.9%), array (+7.1%), and string (+12.2%) stayed within budget.
-The experiment is not promoted; default and Qt builds keep `-O2`.
+`min-size` is not promoted; default and Qt builds keep `-O2`. The `section-gc`
+variant remains available for hosted qualification.
 
 ## GitHub Actions
 

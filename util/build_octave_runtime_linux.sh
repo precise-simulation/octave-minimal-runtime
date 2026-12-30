@@ -11,7 +11,7 @@ Usage: build_octave_runtime_linux.sh \
   --source-archive NAME --source-sha256 SHA256 \
   --build-image IMAGE --glibc-baseline VERSION \
   [--dependency-prefix DIR] [--curl-prefix DIR] [--python COMMAND] \
-  [--compiler-experiment none|min-size] \
+  [--compiler-experiment none|min-size|section-gc] \
   [--expected-build-glibc VERSION] [--expected-gcc-major N] \
   [--jobs N] [--graphics-support] [--validate]
 
@@ -70,13 +70,13 @@ for required_name in source_dir build_dir destination source_archive source_sha2
 done
 case "$compiler_experiment" in
   none) ;;
-  min-size)
+  min-size|section-gc)
     if [[ "$graphics_support" -eq 1 ]]; then
-      printf 'error: --compiler-experiment min-size is headless-only\n' >&2
+      printf 'error: --compiler-experiment %s is headless-only\n' "$compiler_experiment" >&2
       exit 2
     fi
     ;;
-  *) printf 'error: --compiler-experiment must be none or min-size: %s\n' "$compiler_experiment" >&2; exit 2 ;;
+  *) printf 'error: --compiler-experiment must be none, min-size, or section-gc: %s\n' "$compiler_experiment" >&2; exit 2 ;;
 esac
 
 OCTAVE_VERSION="${source_archive#octave-}"
@@ -219,13 +219,20 @@ else
 fi
 printf '%s\n' "${configure_args[@]}" > "$build_dir/configure-args.txt"
 
-if [[ "$compiler_experiment" == min-size ]]; then
-  configure_flags="-Os -g0 -fPIC -ffunction-sections -fdata-sections"
-  experiment_ldflags="-Wl,--gc-sections"
-else
-  configure_flags="-O2 -g0 -fPIC"
-  experiment_ldflags=""
-fi
+case "$compiler_experiment" in
+  min-size)
+    configure_flags="-Os -g0 -fPIC -ffunction-sections -fdata-sections"
+    experiment_ldflags="-Wl,--gc-sections"
+    ;;
+  section-gc)
+    configure_flags="-O2 -g0 -fPIC -ffunction-sections -fdata-sections"
+    experiment_ldflags="-Wl,--gc-sections"
+    ;;
+  *)
+    configure_flags="-O2 -g0 -fPIC"
+    experiment_ldflags=""
+    ;;
+esac
 compile_flags="$configure_flags \
 -ffile-prefix-map=$source_dir=$canonical_source_dir \
 -fmacro-prefix-map=$source_dir=$canonical_source_dir \
