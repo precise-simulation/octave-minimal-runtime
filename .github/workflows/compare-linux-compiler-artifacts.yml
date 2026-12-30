@@ -1,0 +1,150 @@
+name: Compare Linux compiler artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_run_id:
+        description: Successful default -O2 Linux runtime run
+        required: true
+        type: string
+      experiment_run_id:
+        description: Successful min-size Linux runtime run at the same commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  OCTAVE_VERSION: '11.3.0'
+  OCTAVE_SHA256: 2b80f3149b2de6d1f4f2fcb4fe6515a17eb363b52111bf57b90f37bf6f5e12e1
+  RUNTIME_ASSET: octave-minimal-runtime-linux-x64-headless
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out comparison tool
+        uses: actions/checkout@v7
+
+      - name: Download baseline headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.RUNTIME_ASSET }}
+          path: ${{ runner.temp }}/compiler-compare/baseline
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.baseline_run_id }}
+
+      - name: Download min-size headless runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.RUNTIME_ASSET }}
+          path: ${{ runner.temp }}/compiler-compare/experiment
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.experiment_run_id }}
+
+      - name: Validate comparison artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_RUN_ID: ${{ inputs.baseline_run_id }}
+          EXPERIMENT_RUN_ID: ${{ inputs.experiment_run_id }}
+        run: |
+          set -euxo pipefail
+          root="$RUNNER_TEMP/compiler-compare"
+          evidence="$root/evidence"
+          mkdir -p "$evidence"
+          for role in baseline experiment; do
+            if [[ "$role" = baseline ]]; then
+              run_id="$BASELINE_RUN_ID"
+            else
+              run_id="$EXPERIMENT_RUN_ID"
+            fi
+            metadata="$(gh run view "$run_id" \
+              --repo "$GITHUB_REPOSITORY" \
+              --json headSha,status,conclusion,workflowName,url)"
+            printf '%s\n' "$metadata" > "$evidence/$role-run.json"
+            test "$(jq -r .status <<<"$metadata")" = completed
+            test "$(jq -r .conclusion <<<"$metadata")" = success
+            test "$(jq -r .workflowName <<<"$metadata")" = 'Build Linux runtime'
+            (
+              cd "$root/$role/$RUNTIME_ASSET"
+              sha256sum --check --strict "$RUNTIME_ASSET.tar.gz.sha256"
+            )
+          done
+          test "$(jq -r .headSha "$evidence/baseline-run.json")" = \
+            "$(jq -r .headSha "$evidence/experiment-run.json")"
+          python3 - "$root" "$RUNTIME_ASSET" "$OCTAVE_VERSION" "$OCTAVE_SHA256" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          root = pathlib.Path(sys.argv[1])
+          asset = sys.argv[2]
+          expected = {
+              "artifact": "octave-minimal-runtime-linux-x64",
+              "platform": "linux-x64",
+              "profile": "headless-cli-minimal",
+              "octave_version": sys.argv[3],
+              "source_sha256": sys.argv[4].lower(),
+          }
+          for role in ("baseline", "experiment"):
+              manifest = json.loads(
+                  (root / role / asset / f"{asset}.manifest.json").read_text(encoding="utf-8")
+              )
+              for key, value in expected.items():
+                  if manifest.get(key) != value:
+                      raise SystemExit(
+                          f"{role} manifest mismatch for {key}: {manifest.get(key)!r} != {value!r}"
+                      )
+              experiment = (root / role / asset / "compiler-experiment.txt").read_text(
+                  encoding="utf-8"
+              )
+              if role == "baseline":
+                  if "compiler_experiment=none\n" not in experiment:
+                      raise SystemExit(f"baseline is not the default build: {experiment!r}")
+              else:
+                  if "compiler_experiment=min-size\n" not in experiment:
+                      raise SystemExit(f"experiment is not min-size: {experiment!r}")
+                  if "-Os -g0 -fPIC -ffunction-sections -fdata-sections" not in experiment:
+                      raise SystemExit(f"experiment compile flags are wrong: {experiment!r}")
+                  if "extra_link_flags=-Wl,--gc-sections\n" not in experiment:
+                      raise SystemExit(f"experiment link flags are wrong: {experiment!r}")
+          print("LINUX_COMPILER_COMPARISON_IDENTITY=pass")
+          PY
+          cp "$root/baseline/$RUNTIME_ASSET/compiler-experiment.txt" \
+            "$evidence/baseline-compiler-experiment.txt"
+          cp "$root/experiment/$RUNTIME_ASSET/compiler-experiment.txt" \
+            "$evidence/experiment-compiler-experiment.txt"
+
+      - name: Compare startup and core workloads
+        shell: bash
+        run: |
+          set -euxo pipefail
+          root="$RUNNER_TEMP/compiler-compare"
+          evidence="$root/evidence"
+          mkdir -p "$root/baseline-runtime" "$root/experiment-runtime"
+          tar -xzf "$root/baseline/$RUNTIME_ASSET/$RUNTIME_ASSET.tar.gz" \
+            -C "$root/baseline-runtime"
+          tar -xzf "$root/experiment/$RUNTIME_ASSET/$RUNTIME_ASSET.tar.gz" \
+            -C "$root/experiment-runtime"
+          python3 ./util/compare_linux_compiler_runtime.py \
+            --baseline-root "$root/baseline-runtime" \
+            --experiment-root "$root/experiment-runtime" \
+            --evidence-dir "$evidence" \
+            | tee "$evidence/summary.txt"
+
+      - name: Upload compiler comparison evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: octave-minimal-runtime-linux-x64-compiler-comparison
+          path: ${{ runner.temp }}/compiler-compare/evidence/
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
